@@ -51,8 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -216,7 +216,9 @@ internal fun LensGroupSelector(
     }
     val doubleTapVariants = LensDoubleTapSettings.enabled
     val lenses = lensesOnRow(state)
-    val maxWidthDp = LocalConfiguration.current.screenWidthDp - 24
+    val density = LocalDensity.current
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val maxWidthDp = (with(density) { containerWidthPx.toDp().value.toInt() } - 24).coerceAtLeast(120)
     val flatFits = lenses.size * ((58 * state.lensBarSize.scale) + 6) <= maxWidthDp
     val flat = when (state.lensBarGrouping) {
         LensBarGrouping.Flat -> true

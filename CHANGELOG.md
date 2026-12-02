@@ -4,6 +4,23 @@ Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
 Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
 first and moves to `xiaomi-17u` once verified.
 
+## 0.5.1-redesigned.1
+
+First redesigned release of **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), rebuilt with Material 3 Expressive surfaces, dynamic Monet theming, and 120 Hz UI/camera responsiveness while preserving all camera/HAL/DNG functionality.
+
+### Material 3 Capture & Settings Redesign
+
+- **Material 3 Expressive UI & Monet Theme**: Added dynamic Android 12+ Material You (`Monet`) theme preset + system accent follow toggle alongside Leica, Hasselblad, Neutral, and Classic themes, including live theme color swatch previews, tonal pill controls (`SmallChoice`, `CaptureSegmentedCapsuleTrack`), and Material 3 top bar / capture sheets (`Film`, `Look`, `White Balance`, `Exposure`, `Focus`, `Monitor`).
+- **Pixel Camera Mode Switch & Physical Detented SliderBar**: Updated `Photo | Video` capsule switch with the app accent color and horizontal/vertical swipe support (world vertical swipe in landscape), and refined `SliderBar` with engraved tick detents, classic shutter speed steps (`1/50`, `1/60`, etc.), zero label clipping, and crisp center hairline.
+- **Lens Squircle Bar & Horizontal Variant Tray**: Replaced dropdown menus and small triangle indicators with centered Material 3 squircle lens buttons (`14mm`, `23mm`, `69mm`, `95mm 50MP HR Q`, `21mm front`) and an animated horizontal variant popup strip.
+- **Landscape (`Keep the bottom layout`) Fixes**: Fixed lens label clipping, two-line `WB` (`4650K` / `-12`) rendering without ellipsis, and swipe-to-dismiss gestures in both `keptLandscape` and `sideways` modes.
+- **Settings Search & Predictive Back**: Reorganized Material 3 Settings hubs, added instant keyword search across all Settings items, and verified Predictive Back cancellation/completion behavior.
+
+### iPhone-Style Focus Reticle & 120 Hz Smoothness
+
+- **Focus Reticle, Smooth EV Sun Dial & Backend-Synced AF/AE Lock**: Enlarged `AfTarget` (`58.dp`), enabled immediate `FocusExposureRail` visibility while settling (in both portrait and landscape), widened and smoothed the EV sun drag (`210.dp` travel, animated tracking, gentle sun rotation), and added `"AF LOCK"` / `"AE/AF LOCK"` badges synced with `FocusMode.AfLock` and Shutter/ISO lock state.
+- **120 Hz Lock With Active Camera & Split Vulkan Preview**: Isolated live camera telemetry, split Vulkan preview submits, preferred fixed 120 Hz display mode on Xiaomi HyperOS, applied `Surface.setFrameRate` on `RawPreviewSurface`, and wired `TouchRefreshBoost` across all `CaptureTheme` roots and popups.
+
 ## Unreleased
 
 - Multiframe at full size: the merge base is now the sharpest frame of the first 500 ms instead of the first one, which the shutter press can shake (Ed's #171). The 15 Ultra 95mm 50MP HR and HR Q take the same base.
