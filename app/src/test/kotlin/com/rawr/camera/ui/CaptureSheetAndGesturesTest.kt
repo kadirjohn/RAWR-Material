@@ -397,6 +397,49 @@ class CaptureSheetAndGesturesTest {
     }
 
     @Test
+    fun lensButtonCentersTextWithoutDropdownArrowAndStillOpensVariants() {
+        val wide = com.rawr.camera.model.LensCapability(
+            id = "tele_1",
+            displayName = "69mm",
+            group = "tele"
+        )
+        val tele50 = com.rawr.camera.model.LensCapability(
+            id = "tele_2",
+            displayName = "69mm 50MP",
+            group = "tele"
+        )
+        val caps = CaptureFixtures.baseline().copy(lenses = listOf(wide, tele50))
+        compose.setContent {
+            CaptureTheme {
+                LensGroupSelector(
+                    state = CaptureUiState(
+                        capabilities = caps,
+                        selectedLensId = "tele_1",
+                        lensBarGrouping = com.rawr.camera.settings.model.LensBarGrouping.Grouped
+                    ),
+                    dispatch = {},
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        compose.waitForIdle()
+        val buttonBounds = compose.onNodeWithTag(CaptureTestTags.lens("tele_1"))
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val textBounds = compose.onNodeWithText("69mm")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val buttonCenterX = (buttonBounds.left + buttonBounds.right) / 2f
+        val textCenterX = (textBounds.left + textBounds.right) / 2f
+        assertEquals(buttonCenterX, textCenterX, 2f)
+
+        compose.onNodeWithTag(CaptureTestTags.lens("tele_1")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertIsDisplayed()
+    }
+
+    @Test
     fun monetPresetAndFollowSystemToggleActivateDynamicAppTheme() {
         val previousPreset = CapturePalette.preset
         val previousDynamic = CapturePalette.dynamicColors

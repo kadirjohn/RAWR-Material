@@ -5,7 +5,6 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -50,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalConfiguration
@@ -63,6 +61,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
@@ -73,7 +72,6 @@ import com.rawr.camera.model.LensCapability
 import com.rawr.camera.settings.model.LensBarGrouping
 import com.rawr.camera.settings.model.LensDoubleTapSettings
 import com.rawr.camera.ui.icons.Icons
-import com.rawr.camera.ui.icons.rounded.ArrowDropDown
 import com.rawr.camera.ui.icons.rounded.Tune
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -95,8 +93,6 @@ internal fun LensButtonFace(
     state: CaptureUiState,
     modifier: Modifier = Modifier,
     outlined: Boolean = false,
-    moreVariants: Boolean = false,
-    variantsExpanded: Boolean = false,
     drawBacking: Boolean = true,
     onVariantSurface: Boolean = false
 ) {
@@ -143,11 +139,6 @@ internal fun LensButtonFace(
         snappySpring(),
         label = "group lens elevation"
     )
-    val arrowRotation by animateFloatAsState(
-        if (variantsExpanded) 180f else 0f,
-        snappySpring(),
-        label = "lens variant arrow"
-    )
     val scale = state.lensBarSize.scale
     val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
     Surface(
@@ -172,35 +163,21 @@ internal fun LensButtonFace(
         Box(contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
                 modifier = Modifier
                     .uprightPanelInLandscape(state.orientation)
-                    .padding(horizontal = if (landscape) 4.dp else 10.dp)
+                    .padding(horizontal = if (landscape) 5.dp else 9.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        top,
-                        color = topColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
-                        lineHeight = 16.sp,
-                        maxLines = 1
-                    )
-                    if (moreVariants) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDropDown,
-                            contentDescription = null,
-                            tint = detailColor,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .graphicsLayer { rotationZ = arrowRotation }
-                        )
-                    }
-                }
+                Text(
+                    top,
+                    color = topColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    lineHeight = 15.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
                 if (bottom.isNotEmpty()) {
                     Text(
                         bottom,
@@ -208,6 +185,7 @@ internal fun LensButtonFace(
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp,
                         lineHeight = 10.sp,
+                        textAlign = TextAlign.Center,
                         maxLines = 1
                     )
                 }
@@ -304,8 +282,6 @@ internal fun LensGroupSelector(
                     selected = isActive,
                     enabled = enabled,
                     state = state,
-                    moreVariants = members.size > 1,
-                    variantsExpanded = isTargetOpen,
                     drawBacking = true,
                     modifier = Modifier
                         .testTag(CaptureTestTags.lens(shown.id))
