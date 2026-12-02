@@ -201,7 +201,7 @@ internal fun CompactExposureButton(
                     sliderCandidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
                 },
                 majors = sliderMajors,
-                spacingDp = if (magnetic && !isVideoShutter) 16f else 14f
+                spacingDp = if (magnetic && !isVideoShutter) 22f else 14f
             ),
             sliderSeedIndex
         )

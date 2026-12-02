@@ -30,6 +30,7 @@ internal fun ExposeTestTags(content: @Composable () -> Unit) {
 
 @Composable
 fun CaptureTheme(content: @Composable () -> Unit) {
+    ApplyTouchRefreshRateBoost()
     val context = LocalContext.current
     CapturePalette.init(context)
     val dynamicScheme = if (CapturePalette.isMonetActive) {

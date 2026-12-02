@@ -391,7 +391,12 @@ class MainActivity : ComponentActivity() {
         val active = currentDisplay.mode
         val best = currentDisplay.supportedModes
             .filter { it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight }
-            .maxByOrNull { it.refreshRate } ?: return
+            // Prefer exact non-downswitching peak modes (alternativeRefreshRates empty) on HyperOS/Android 15+
+            // so active camera SurfaceView streams do not drag the viewfinder UI down to 60 Hz.
+            .maxWithOrNull(
+                compareBy<android.view.Display.Mode> { it.refreshRate }
+                    .thenBy { it.alternativeRefreshRates.isEmpty() }
+            ) ?: return
         val lp = window.attributes
         if (lp.preferredDisplayModeId != best.modeId || lp.preferredRefreshRate != best.refreshRate) {
             lp.preferredDisplayModeId = best.modeId

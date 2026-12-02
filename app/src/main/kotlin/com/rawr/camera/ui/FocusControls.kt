@@ -88,11 +88,11 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
         else targetColor(state.focus.status),
         captureColorSpec(), label = "focus reticle color"
     )
-    val snap = remember { Animatable(1.38f) }
+    val snap = remember { Animatable(1.44f) }
     val reveal = remember { Animatable(0f) }
     val confirmation = remember { Animatable(1f) }
     LaunchedEffect(state.focus.target) {
-        snap.snapTo(1.38f)
+        snap.snapTo(1.44f)
         reveal.snapTo(0f)
         coroutineScope {
             launch { reveal.animateTo(1f, captureColorSpec()) }
@@ -101,15 +101,15 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
     }
     LaunchedEffect(state.focus.status, locked) {
         if (!locked && state.focus.status == TargetStatus.Settled) {
-            confirmation.snapTo(.965f)
+            confirmation.snapTo(.93f)
             confirmation.animateTo(1f, snappySpring())
         }
     }
     val lockScale by animateFloatAsState(if (locked) .92f else 1f, snappySpring(), label = "focus lock scale")
     val pulse = if (state.focus.status == TargetStatus.Settling && !locked) {
         rememberInfiniteTransition(label = "focus settling").animateFloat(
-            initialValue = 1.04f, targetValue = .97f,
-            animationSpec = infiniteRepeatable(tween(430), RepeatMode.Reverse),
+            initialValue = 1.05f, targetValue = .95f,
+            animationSpec = infiniteRepeatable(tween(400), RepeatMode.Reverse),
             label = "focus pulse"
         )
     } else null
@@ -117,8 +117,8 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
             Modifier
-                .offset(x = maxWidth * target.x - 22.dp, y = maxHeight * target.y - 22.dp)
-                .size(44.dp)
+                .offset(x = maxWidth * target.x - 29.dp, y = maxHeight * target.y - 29.dp)
+                .size(58.dp)
                 .testTag(CaptureTestTags.AF_TARGET)
                 .semantics { contentDescription = tr("Autofocus target") + ", " + tr(state.focus.status.name.lowercase()) }
                 .pointerInput(state.focus.mode, state.focus.status) {
@@ -144,8 +144,8 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                 scaleX = snap.value * lockScale * confirmation.value * (pulse?.value ?: 1f)
                 scaleY = scaleX
             }) {
-                val inset = 1.dp.toPx()
-                val segment = 11.dp.toPx()
+                val inset = 1.5.dp.toPx()
+                val segment = 14.dp.toPx()
                 val corners = listOf(
                     Offset(inset, inset) to Offset(1f, 1f),
                     Offset(size.width - inset, inset) to Offset(-1f, 1f),
@@ -155,12 +155,12 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                 for ((corner, direction) in corners) {
                     val xEnd = corner + Offset(segment * direction.x, 0f)
                     val yEnd = corner + Offset(0f, segment * direction.y)
-                    drawLine(Color.Black.copy(alpha = .6f), corner, xEnd, 3.dp.toPx(), StrokeCap.Round)
-                    drawLine(Color.Black.copy(alpha = .6f), corner, yEnd, 3.dp.toPx(), StrokeCap.Round)
-                    drawLine(color, corner, xEnd, 1.5.dp.toPx(), StrokeCap.Round)
-                    drawLine(color, corner, yEnd, 1.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color.Black.copy(alpha = .65f), corner, xEnd, 3.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color.Black.copy(alpha = .65f), corner, yEnd, 3.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, corner, xEnd, 2.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, corner, yEnd, 2.dp.toPx(), StrokeCap.Round)
                 }
-                drawCircle(color, radius = 1.dp.toPx())
+                drawCircle(color, radius = 1.8.dp.toPx())
             }
             AnimatedVisibility(
                 visible = locked, modifier = Modifier.align(Alignment.TopCenter).offset(y = (-24).dp),
@@ -187,14 +187,14 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
             val x = maxWidth * target.x
             val y = maxHeight * target.y
             // Keep the control beside the focus mark, including focus points near the right edge.
-            val left = if (x + 74.dp > maxWidth) x - 74.dp else x + 26.dp
+            val left = if (x + 82.dp > maxWidth) x - 82.dp else x + 34.dp
             AnimatedVisibility(
-                visible = state.focus.status == TargetStatus.Settled || locked,
+                visible = state.focus.status != TargetStatus.Hidden,
                 modifier = Modifier.offset(
                     x = left.coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)),
                     y = (y - 60.dp).coerceIn(0.dp, (maxHeight - 120.dp).coerceAtLeast(0.dp))
                 ),
-                enter = fadeIn(tween(155)) + scaleIn(panelSpring(), initialScale = .88f),
+                enter = fadeIn(tween(140)) + scaleIn(panelSpring(), initialScale = .86f),
                 exit = fadeOut(tween(110))
             ) {
                 FocusExposureRail(
@@ -212,6 +212,7 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
 private fun FocusExposureRail(
     selected: Int, candidates: List<ExposureCandidate>, color: Color, onSelect: (Int) -> Unit
 ) {
+    val haptics = LocalCaptureHaptics.current
     val index = selected.coerceIn(candidates.indices)
     val latestIndex by rememberUpdatedState(index)
     val latestOnSelect by rememberUpdatedState(onSelect)
@@ -228,7 +229,8 @@ private fun FocusExposureRail(
             settledIndex.animateTo(index.toFloat(), detentSpring())
         }
     }
-    val trackAlpha by animateFloatAsState(if (dragging) .85f else .26f, captureColorSpec(), label = "focus exposure track")
+    val trackAlpha by animateFloatAsState(if (dragging) .92f else .42f, captureColorSpec(), label = "focus exposure track")
+    val sunScale by animateFloatAsState(if (dragging) 1.24f else 1f, snappySpring(), label = "focus sun scale")
     Canvas(
         Modifier
             .size(width = 48.dp, height = 120.dp)
@@ -251,6 +253,7 @@ private fun FocusExposureRail(
                         val next = dragIndex.roundToInt()
                         if (next != applied) {
                             applied = next
+                            haptics.sliderTick()
                             latestOnSelect(next)
                         }
                     }
@@ -266,6 +269,7 @@ private fun FocusExposureRail(
                                 applied = latestIndex
                                 dragIndex = applied.toFloat()
                                 dragging = true
+                                haptics.sliderTick()
                             },
                             onDragEnd = { finish(commit = true) },
                             onDragCancel = { finish(commit = false) },
@@ -292,18 +296,25 @@ private fun FocusExposureRail(
         val inset = 15.dp.toPx()
         val position = if (dragging) dragIndex else releaseIndex ?: settledIndex.value
         val knob = Offset(x, size.height - inset - position / candidates.lastIndex * (size.height - 2 * inset))
-        val gap = 10.dp.toPx()
+        val gap = (10.dp * sunScale).toPx()
         val faded = color.copy(alpha = trackAlpha)
-        if (knob.y - gap > inset) drawLine(faded, Offset(x, inset), Offset(x, knob.y - gap), 1.dp.toPx(), StrokeCap.Round)
+        val trackStroke = (if (dragging) 2.dp else 1.25.dp).toPx()
+        if (knob.y - gap > inset) drawLine(faded, Offset(x, inset), Offset(x, knob.y - gap), trackStroke, StrokeCap.Round)
         if (knob.y + gap < size.height - inset) {
-            drawLine(faded, Offset(x, knob.y + gap), Offset(x, size.height - inset), 1.dp.toPx(), StrokeCap.Round)
+            drawLine(faded, Offset(x, knob.y + gap), Offset(x, size.height - inset), trackStroke, StrokeCap.Round)
         }
-        drawCircle(Color(0xB3121318), 9.dp.toPx(), knob)
-        drawCircle(color, 3.dp.toPx(), knob, style = Stroke(1.dp.toPx()))
+        val haloRadius = (10.5.dp * sunScale).toPx()
+        val coreRadius = (3.4.dp * sunScale).toPx()
+        val rayInner = (5.4.dp * sunScale).toPx()
+        val rayOuter = (7.8.dp * sunScale).toPx()
+        val rayStroke = (if (dragging) 1.55.dp else 1.2.dp).toPx()
+        val spin = (position - candidates.lastIndex / 2f) * 0.55f
+        drawCircle(Color(0xC8121318), haloRadius, knob)
+        drawCircle(color, coreRadius, knob, style = Stroke(rayStroke))
         repeat(8) { ray ->
-            val angle = ray * kotlin.math.PI / 4
+            val angle = ray * kotlin.math.PI / 4 + spin
             val direction = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
-            drawLine(color, knob + direction * 5.dp.toPx(), knob + direction * 7.dp.toPx(), 1.dp.toPx(), StrokeCap.Round)
+            drawLine(color, knob + direction * rayInner, knob + direction * rayOuter, rayStroke, StrokeCap.Round)
         }
     }
 }

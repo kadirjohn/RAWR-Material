@@ -408,14 +408,19 @@ class NativeCameraPresentationTest {
             snapshot().copy(exposureTimeMinNs = 125_000L, exposureTimeMaxNs = 1_000_000_000L)
         )
         val labels = projected.capabilities.shutter.candidates.map { it.displayLabel }
+        val magneticLabels = projected.capabilities.shutter.candidates
+            .filter { it.id in projected.capabilities.shutter.magneticSnapAnchorIds }
+            .map { it.displayLabel }
         val fullStopLabels = projected.capabilities.shutter.candidates
             .filter { it.id in projected.capabilities.shutter.fullStopAnchorIds }
             .map { it.displayLabel }
         assertTrue("1/50" in labels)
         assertTrue("1/60" in labels)
+        assertTrue("1/50" in magneticLabels)
+        assertTrue("1/100" in magneticLabels)
         assertFalse("1/49" in labels)
         assertFalse("1/51" in labels)
-        assertTrue("1/50" in fullStopLabels)
+        assertFalse("1/50" in fullStopLabels)
         assertTrue("1/60" in fullStopLabels)
         assertFalse("1/47" in fullStopLabels)
     }

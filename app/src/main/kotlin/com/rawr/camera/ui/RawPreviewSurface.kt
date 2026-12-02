@@ -1,5 +1,7 @@
 package com.rawr.camera.ui
 
+import android.os.Build
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
@@ -14,10 +16,24 @@ import com.rawr.camera.integration.RawPreviewCoordinator
 internal fun RawPreviewSurface(coordinator: RawPreviewCoordinator, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val view = remember { SurfaceView(context).apply { setZOrderOnTop(false) } }
+    fun votePreviewSurfacePeakHz() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val surface = view.holder.surface
+        if (!surface.isValid) return
+        val rate = TouchRefreshBoost.peakHz(view)
+        runCatching {
+            surface.setFrameRate(
+                rate,
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+            )
+        }
+    }
     DisposableEffect(view, coordinator) {
         val callback =
             object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
+                    votePreviewSurfacePeakHz()
                     coordinator.onSurfaceAvailable(
                         holder.surface,
                         (
@@ -28,6 +44,7 @@ internal fun RawPreviewSurface(coordinator: RawPreviewCoordinator, modifier: Mod
                 }
 
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    votePreviewSurfacePeakHz()
                     coordinator.onSurfaceAvailable(
                         holder.surface,
                         (

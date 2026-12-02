@@ -448,7 +448,7 @@ internal fun CompactParamShell(
                     fontWeight = FontWeight.Medium,
                     fontSize = 8.sp,
                     lineHeight = 10.sp,
-                    letterSpacing = .65.sp,
+                    letterSpacing = if (PanelPlace.keptLandscape) .2.sp else .65.sp,
                     maxLines = 1,
                     style = ViewfinderTextStyle
                 )
@@ -457,8 +457,12 @@ internal fun CompactParamShell(
                     color = valueColor,
                     fontFamily = CaptureMono,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = if (!kept && narrow && valueText.length > 7) 9.5.sp else 12.sp,
-                    lineHeight = 14.sp,
+                    fontSize = when {
+                        !kept && narrow && valueText.length > 7 -> 9.5.sp
+                        PanelPlace.keptLandscape -> 11.sp
+                        else -> 12.sp
+                    },
+                    lineHeight = if (PanelPlace.keptLandscape) 12.5.sp else 14.sp,
                     textAlign = if (kept) androidx.compose.ui.text.style.TextAlign.Center else null,
                     maxLines = if (kept) 2 else 1,
                     softWrap = false,

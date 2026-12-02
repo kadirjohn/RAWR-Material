@@ -496,18 +496,8 @@ internal fun ModeSelectorStrip(
     val haptics = LocalCaptureHaptics.current
     val indicator = remember { CaptureSelectionIndicator() }
     val pillShape = CircleShape
-    // Pixel Camera inspired tonal switch: warm accent-tinted sliding circle on dark track,
-    // contrasting dark icon inside the active pill and crisp white icon on inactive.
-    val activePillColor = androidx.compose.ui.graphics.lerp(
-        CaptureColors.Accent,
-        Color.White,
-        .78f
-    ).copy(alpha = if (enabled) 1f else .5f)
-    val activeIconColor = androidx.compose.ui.graphics.lerp(
-        CaptureColors.Accent,
-        Color.Black,
-        .82f
-    )
+    val activePillColor = CaptureColors.Accent.copy(alpha = if (enabled) 1f else .5f)
+    val activeIconColor = CaptureColors.OnAccent
     Surface(
         modifier = modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)

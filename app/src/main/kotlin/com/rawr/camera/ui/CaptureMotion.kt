@@ -167,7 +167,7 @@ internal object TouchRefreshBoost {
         LaunchedEffect(active) {
             while (active) {
                 val elapsed = android.os.SystemClock.uptimeMillis() - lastPokeMs
-                val remaining = 1_500L - elapsed
+                val remaining = 2_500L - elapsed
                 if (remaining <= 0L) {
                     active = false
                     break

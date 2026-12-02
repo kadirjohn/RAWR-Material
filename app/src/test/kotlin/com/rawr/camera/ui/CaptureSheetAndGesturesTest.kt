@@ -288,12 +288,37 @@ class CaptureSheetAndGesturesTest {
         assertEquals(firstVariant.top, secondVariant.top, 2f)
         assertTrue(secondVariant.left > firstVariant.left)
         anchor.performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(200)
         compose.waitForIdle()
         compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertDoesNotExist()
         anchor.performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeBy(350)
         compose.waitForIdle()
         compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertIsDisplayed()
+    }
+
+    @Test
+    fun afTargetShowsExposureRailImmediatelyWhileSettling() {
+        val caps = CaptureFixtures.baseline()
+        compose.setContent {
+            CaptureTheme {
+                Box(Modifier.width(400.dp).height(600.dp)) {
+                    AfTarget(
+                        state = CaptureUiState(
+                            capabilities = caps,
+                            focus = com.rawr.camera.model.FocusUiState(
+                                status = com.rawr.camera.model.TargetStatus.Settling
+                            )
+                        ),
+                        dispatch = {}
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.AF_TARGET).assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.FOCUS_EV_RAIL).assertIsDisplayed()
     }
 
     @Test

@@ -2,9 +2,17 @@ package com.rawr.camera.ui
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -141,6 +149,7 @@ internal fun LensButtonFace(
         label = "lens variant arrow"
     )
     val scale = state.lensBarSize.scale
+    val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
     Surface(
         shape = shape,
         color = containerColor,
@@ -156,8 +165,8 @@ internal fun LensButtonFace(
         tonalElevation = if (boxed && !filled) 2.dp else 0.dp,
         shadowElevation = elevation,
         modifier = Modifier
-            .widthIn(min = 52.dp * scale)
-            .height(40.dp * scale)
+            .widthIn(min = if (landscape) 44.dp * scale else 52.dp * scale)
+            .height(if (landscape) 56.dp * scale else 40.dp * scale)
             .then(modifier)
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -165,8 +174,8 @@ internal fun LensButtonFace(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .padding(horizontal = 10.dp)
-                    .uprightInLandscape(state.orientation)
+                    .uprightPanelInLandscape(state.orientation)
+                    .padding(horizontal = if (landscape) 4.dp else 10.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -263,8 +272,18 @@ internal fun LensGroupSelector(
     }
 
     val squircleShape = CapturePalette.shape(11.dp)
+    val buttonHeight = (if (state.orientation == com.rawr.camera.model.Orientation.Landscape) 56.dp else 40.dp) * state.lensBarSize.scale
     val variantRowOffsetPx = with(LocalDensity.current) {
-        (40.dp * state.lensBarSize.scale + 10.dp).roundToPx()
+        (buttonHeight + 10.dp).roundToPx()
+    }
+    var renderedGroup by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(expandedGroup) {
+        if (expandedGroup != null) {
+            renderedGroup = expandedGroup
+        } else if (renderedGroup != null) {
+            delay(130L)
+            renderedGroup = null
+        }
     }
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
@@ -350,7 +369,7 @@ internal fun LensGroupSelector(
                             if (!enabled) disabled()
                         }
                 )
-                if (members.size > 1 && isTargetOpen) {
+                if (members.size > 1 && renderedGroup == key) {
                     val variantTrayShape = CapturePalette.shape(14.dp)
                     Popup(
                         alignment = Alignment.BottomCenter,
@@ -362,74 +381,91 @@ internal fun LensGroupSelector(
                             expandedGroup = null
                         }
                     ) {
-                        Surface(
-                            shape = variantTrayShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
-                            tonalElevation = 6.dp,
-                            shadowElevation = 8.dp,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
-                            )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isTargetOpen,
+                            enter = fadeIn(tween(150)) +
+                                scaleIn(
+                                    snappySpring(),
+                                    initialScale = .88f,
+                                    transformOrigin = TransformOrigin(0.5f, 1f)
+                                ) +
+                                expandHorizontally(snappySpring(), expandFrom = Alignment.CenterHorizontally),
+                            exit = fadeOut(tween(110)) +
+                                scaleOut(
+                                    tween(110),
+                                    targetScale = .92f,
+                                    transformOrigin = TransformOrigin(0.5f, 1f)
+                                )
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = variantTrayShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 8.dp,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
+                                )
                             ) {
-                                members.forEach { variant ->
-                                    val current = variant.id == state.selectedLensId
-                                    val label = com.rawr.camera.model.TeleOpticalZoom.displayName(
-                                        variant,
-                                        state.teleZoomMm
-                                    )
-                                    val variantInteraction = remember(variant.id) { MutableInteractionSource() }
-                                    LensButtonFace(
-                                        displayName = label,
-                                        selected = current,
-                                        enabled = true,
-                                        state = state,
-                                        drawBacking = true,
-                                        onVariantSurface = true,
-                                        modifier = Modifier
-                                            .testTag(CaptureTestTags.lens(variant.id) + "_variant")
-                                            .clip(squircleShape)
-                                            .combinedClickable(
-                                                interactionSource = variantInteraction,
-                                                indication = ripple(bounded = true),
-                                                onLongClickLabel = "${variant.displayName} lens settings",
-                                                onLongClick = {
-                                                    popupTouch++
-                                                    haptics.selection()
-                                                    expandedGroup = null
-                                                    onOpenLensSettings(variant.id)
-                                                },
-                                                onClick = {
-                                                    popupTouch++
-                                                    haptics.selection()
-                                                    expandedGroup = null
-                                                    if (!current) dispatch(SelectLens(variant.id))
-                                                }
-                                            )
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        popupTouch++
-                                        haptics.selection()
-                                        expandedGroup = null
-                                        onOpenLensSettings(shown.id)
-                                    },
-                                    modifier = Modifier.size(36.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "${shown.displayName} settings",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    members.forEach { variant ->
+                                        val current = variant.id == state.selectedLensId
+                                        val label = com.rawr.camera.model.TeleOpticalZoom.displayName(
+                                            variant,
+                                            state.teleZoomMm
+                                        )
+                                        val variantInteraction = remember(variant.id) { MutableInteractionSource() }
+                                        LensButtonFace(
+                                            displayName = label,
+                                            selected = current,
+                                            enabled = true,
+                                            state = state,
+                                            drawBacking = true,
+                                            onVariantSurface = true,
+                                            modifier = Modifier
+                                                .testTag(CaptureTestTags.lens(variant.id) + "_variant")
+                                                .clip(squircleShape)
+                                                .combinedClickable(
+                                                    interactionSource = variantInteraction,
+                                                    indication = ripple(bounded = true),
+                                                    onLongClickLabel = "${variant.displayName} lens settings",
+                                                    onLongClick = {
+                                                        popupTouch++
+                                                        haptics.selection()
+                                                        expandedGroup = null
+                                                        onOpenLensSettings(variant.id)
+                                                    },
+                                                    onClick = {
+                                                        popupTouch++
+                                                        haptics.selection()
+                                                        expandedGroup = null
+                                                        if (!current) dispatch(SelectLens(variant.id))
+                                                    }
+                                                )
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            popupTouch++
+                                            haptics.selection()
+                                            expandedGroup = null
+                                            onOpenLensSettings(shown.id)
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "${shown.displayName} settings",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
