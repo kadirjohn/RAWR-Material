@@ -166,7 +166,7 @@ private fun SliderBarContent(
         label = "slider value pill"
     )
     val pillTextColor by animateColorAsState(
-        if (rulerDragging) Color.White else MaterialTheme.colorScheme.onSurface,
+        if (rulerDragging) CaptureColors.OnAccent else MaterialTheme.colorScheme.onSurface,
         captureColorSpec(),
         label = "slider value text"
     )
@@ -495,7 +495,7 @@ private fun SliderRuler(
             if (distFromCenter >= handleGap + 4.dp.toPx()) {
                 val onActiveSide = x < cx
                 val dotRadius = if (major) 2.2.dp.toPx() else 1.1.dp.toPx()
-                val dotColor = if (onActiveSide) Color.White.copy(alpha = if (major) .82f else .35f)
+                val dotColor = if (onActiveSide) CaptureColors.OnAccent.copy(alpha = if (major) .82f else .35f)
                     else stopColor.copy(alpha = if (major) .72f else .32f)
                 drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
             }

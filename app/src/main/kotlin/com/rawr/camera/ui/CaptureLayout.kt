@@ -129,7 +129,10 @@ internal fun PhysicalCaptureLayout(
         // Rawr 17U fork: "Keep the bottom layout in landscape" (LandscapeLayoutSettings, asked for by KavasCr) keeps
         // the portrait arrangement held sideways, with only the labels turned: no panel beside the picture.
         val layoutContext = androidx.compose.ui.platform.LocalContext.current
-        androidx.compose.runtime.remember { com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext) }
+        androidx.compose.runtime.remember(layoutContext) {
+            com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext)
+            true
+        }
         val keepBottom = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout
         // U5: an open FILM / LOOK sheet takes the tiles' and the lens row's room.
         val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
@@ -297,7 +300,11 @@ internal fun PhysicalCaptureLayout(
                                     .verticalScroll(androidx.compose.foundation.rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                MonitorPanel(state.copy(orientation = com.rawr.camera.model.Orientation.Portrait), dispatch, Modifier)
+                                MonitorPanel(
+                                    state.copy(orientation = com.rawr.camera.model.Orientation.Portrait),
+                                    dispatch,
+                                    Modifier.swipeDownToDismiss { dispatch(com.rawr.camera.architecture.ToggleMonitorPanel) }
+                                )
                                 if (quick.eyeControls) {
                                     VfControlsPanel(quick, com.rawr.camera.model.Orientation.Portrait, onQuickEvent)
                                 }

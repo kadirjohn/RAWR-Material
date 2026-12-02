@@ -2,6 +2,7 @@ package com.rawr.camera.settings.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,6 +27,6 @@ object LandscapeLayoutSettings {
 
     fun update(value: Boolean) {
         keepBottomLayout = value
-        prefs?.edit()?.putBoolean("keep_bottom", value)?.apply()
+        prefs?.edit { putBoolean("keep_bottom", value) }
     }
 }

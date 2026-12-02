@@ -2,6 +2,7 @@ package com.rawr.camera.settings.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +26,6 @@ object LensDoubleTapSettings {
 
     fun update(value: Boolean) {
         enabled = value
-        prefs?.edit()?.putBoolean("enabled", value)?.apply()
+        prefs?.edit { putBoolean("enabled", value) }
     }
 }

@@ -32,7 +32,7 @@ object TapFocusSettings {
 
     fun update(holdMs: Int) {
         flow.value = holdMs
-        prefs?.edit()?.putInt("holdMs", holdMs)?.apply()
+        prefs?.edit { putInt("holdMs", holdMs) }
     }
 
     fun setLockOnHold(enabled: Boolean) {

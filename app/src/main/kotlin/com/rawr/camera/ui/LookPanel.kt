@@ -202,9 +202,9 @@ internal fun LookPanelChipTabs(
     tabs: List<String>,
     selectedTab: String,
     tagFor: (String) -> String,
-    labelFor: (String) -> String = { it },
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelFor: (String) -> String = { it }
 ) {
     val haptics = LocalCaptureHaptics.current
     LazyRow(

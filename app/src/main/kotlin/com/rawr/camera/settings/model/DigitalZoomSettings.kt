@@ -2,6 +2,7 @@ package com.rawr.camera.settings.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +35,7 @@ object DigitalZoomSettings {
 
     fun setEnabled(on: Boolean) {
         enabledFlow.value = on
-        prefs?.edit()?.putBoolean("pinch", on)?.apply()
+        prefs?.edit { putBoolean("pinch", on) }
         if (!on) zoomsFlow.value = emptyMap()
     }
 

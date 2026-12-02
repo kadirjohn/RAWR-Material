@@ -2,10 +2,13 @@ package com.rawr.camera.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,17 +20,22 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.CaptureAction
 import com.rawr.camera.architecture.CloseFocusSelector
 import com.rawr.camera.architecture.SetCaptureMode
 import com.rawr.camera.architecture.SetTeleZoomMm
 import com.rawr.camera.architecture.ToggleMonitorPanel
 import com.rawr.camera.fixtures.CaptureFixtures
+import com.rawr.camera.model.CaptureControlLayout
 import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.CaptureUiState
+import com.rawr.camera.model.Orientation
+import com.rawr.camera.model.RenderProfileQuickState
 import com.rawr.camera.model.TeleZoomStyle
 import com.rawr.camera.model.ViewfinderQuickState
 import com.rawr.camera.registerComposeTestActivity
+import com.rawr.camera.settings.model.LandscapeLayoutSettings
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -342,5 +350,69 @@ class CaptureSheetAndGesturesTest {
         compose.mainClock.advanceTimeBy(300)
         compose.waitForIdle()
         assertTrue(actions.contains(CloseFocusSelector))
+    }
+
+    @Test
+    fun physicalCaptureLayoutRendersClassicCompactSidewaysAndKeptLandscape() {
+        var layoutMode by mutableStateOf(CaptureControlLayout.Classic)
+        var orientation by mutableStateOf(Orientation.Portrait)
+        var keepBottom by mutableStateOf(false)
+        val caps = CaptureFixtures.baseline()
+        compose.setContent {
+            val ctx = LocalContext.current
+            LandscapeLayoutSettings.load(ctx)
+            LandscapeLayoutSettings.update(keepBottom)
+            CaptureTheme {
+                Box(Modifier.width(400.dp).height(800.dp)) {
+                    PhysicalCaptureLayout(
+                        state = CaptureUiState(
+                            capabilities = caps,
+                            captureLayout = layoutMode,
+                            orientation = orientation
+                        ),
+                        dispatch = {},
+                        renderProfiles = RenderProfileQuickState(),
+                        onSelectRenderProfile = {},
+                        onOpenSettings = {},
+                        latestImageUri = null,
+                        onOpenLatestImage = {},
+                        onOpenRenderer = {},
+                        onOpenFilmSimSettings = {},
+                        modifier = Modifier.width(400.dp).height(800.dp)
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.SHUTTER).assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.MODE_SELECTOR).assertIsDisplayed()
+        assertFalse(PanelPlace.below)
+
+        layoutMode = CaptureControlLayout.Compact
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.SHUTTER).assertIsDisplayed()
+        if (ValuesBelowPicture.enabled) {
+            assertTrue(PanelPlace.below)
+            assertFalse(PanelPlace.sideways)
+        }
+
+        orientation = Orientation.Landscape
+        keepBottom = false
+        compose.runOnIdle { LandscapeLayoutSettings.update(false) }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.SHUTTER).assertIsDisplayed()
+        if (ValuesBelowPicture.enabled) {
+            assertTrue(PanelPlace.sideways)
+            assertFalse(PanelPlace.keptLandscape)
+        }
+
+        keepBottom = true
+        compose.runOnIdle { LandscapeLayoutSettings.update(true) }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.SHUTTER).assertIsDisplayed()
+        if (ValuesBelowPicture.enabled) {
+            assertFalse(PanelPlace.sideways)
+            assertTrue(PanelPlace.keptLandscape)
+        }
     }
 }

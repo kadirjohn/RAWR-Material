@@ -2,6 +2,7 @@ package com.rawr.camera.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -164,17 +165,17 @@ internal object CapturePalette {
 
     private fun save() {
         val p = prefs ?: return
-        p.edit()
-            .putString(KEY_PRESET, preset.name)
-            .putString(KEY_SHAPE, buttonShape.name)
-            .putBoolean(KEY_BACKGROUNDS, valueBackgrounds)
-            .putBoolean(KEY_DRAG_SCALE, dragScale)
-            .putBoolean(KEY_TAP_BAR, tapSliderBar)
-            .putString(KEY_SURFACE, surface.name)
-            .putString(KEY_COLORS, overrides.entries.joinToString(",") { (k, v) ->
+        p.edit {
+            putString(KEY_PRESET, preset.name)
+            putString(KEY_SHAPE, buttonShape.name)
+            putBoolean(KEY_BACKGROUNDS, valueBackgrounds)
+            putBoolean(KEY_DRAG_SCALE, dragScale)
+            putBoolean(KEY_TAP_BAR, tapSliderBar)
+            putString(KEY_SURFACE, surface.name)
+            putString(KEY_COLORS, overrides.entries.joinToString(",") { (k, v) ->
                 k.name + "=" + "%08X".format(v.toArgb())
             })
-            .apply()
+        }
     }
 
     fun hex(color: Color): String = "%06X".format(color.toArgb() and 0xFFFFFF)

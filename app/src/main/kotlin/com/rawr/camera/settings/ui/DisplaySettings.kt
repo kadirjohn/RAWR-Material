@@ -2,9 +2,12 @@ package com.rawr.camera.settings.ui
 
 import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.core.content.edit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -81,7 +84,10 @@ internal fun DisplayControlsSettings(state: SettingsUiState, dispatch: SettingsD
             SettingDivider()
             // Rawr 17U fork: held sideways, keep the portrait arrangement and turn only the labels (KavasCr's request).
             val landscapeContext = androidx.compose.ui.platform.LocalContext.current
-            androidx.compose.runtime.remember { com.rawr.camera.settings.model.LandscapeLayoutSettings.load(landscapeContext) }
+            androidx.compose.runtime.remember(landscapeContext) {
+                com.rawr.camera.settings.model.LandscapeLayoutSettings.load(landscapeContext)
+                true
+            }
             SettingsSwitchRow(
                 title = "Keep the bottom layout in landscape",
                 checked = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout,
@@ -97,7 +103,10 @@ internal fun DisplayControlsSettings(state: SettingsUiState, dispatch: SettingsD
             SettingDivider()
             // Rawr 17U fork: a double tap on the lens in use steps to its next variant (iG0Lka's request).
             val doubleTapContext = androidx.compose.ui.platform.LocalContext.current
-            androidx.compose.runtime.remember { com.rawr.camera.settings.model.LensDoubleTapSettings.load(doubleTapContext) }
+            androidx.compose.runtime.remember(doubleTapContext) {
+                com.rawr.camera.settings.model.LensDoubleTapSettings.load(doubleTapContext)
+                true
+            }
             SettingsSwitchRow(
                 title = "Double tap for the next variant",
                 checked = com.rawr.camera.settings.model.LensDoubleTapSettings.enabled,
@@ -264,7 +273,7 @@ internal fun MonitoringSettings(state: SettingsUiState, dispatch: SettingsDispat
 internal fun ControlStyleSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
     val haptics = LocalSettingsHaptics.current
     val appearance = LocalSettingsAppearance.current
-    SettingsPageContainer {
+    SettingsPageContainer(testTag = SettingsTestTags.sectionRoot("ControlStyle")) {
         if (appearance != null) {
             SettingsGroup(title = "Settings appearance") {
                 SettingsSwitchRow(
@@ -378,13 +387,37 @@ internal fun ControlStyleSettings(state: SettingsUiState, dispatch: SettingsDisp
         ) {
             com.rawr.camera.ui.ThemePreset.entries.forEachIndexed { index, preset ->
                 if (index > 0) SettingDivider()
-                SettingsSelectionRow(
+                val selected = com.rawr.camera.ui.CapturePalette.preset == preset
+                val swatchColor = if (preset == com.rawr.camera.ui.ThemePreset.Monet &&
+                    com.rawr.camera.ui.CapturePalette.isMonetActive
+                ) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color(preset.accent)
+                }
+                SettingsRow(
                     title = preset.label,
-                    selected = com.rawr.camera.ui.CapturePalette.preset == preset,
+                    supportingText = if (preset == com.rawr.camera.ui.ThemePreset.Monet) {
+                        "Follow Android wallpaper colors (Material You)."
+                    } else null,
                     testTag = SettingsTestTags.row("ControlStyle", "theme_${preset.name.lowercase()}"),
                     onClick = {
                         haptics.detent()
                         com.rawr.camera.ui.CapturePalette.selectPreset(preset)
+                    },
+                    trailing = {
+                        Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(20.dp)
+                                    .background(swatchColor, CircleShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            )
+                            SelectedCheck(selected, true)
+                        }
                     }
                 )
             }
@@ -587,7 +620,7 @@ private fun ExposureMemoryGroup() {
             onClick = {
                 haptics.detent()
                 shared = false
-                prefs.edit().putBoolean("shared", false).apply()
+                prefs.edit { putBoolean("shared", false) }
             }
         )
         SettingDivider()
@@ -599,7 +632,7 @@ private fun ExposureMemoryGroup() {
             onClick = {
                 haptics.detent()
                 shared = true
-                prefs.edit().putBoolean("shared", true).apply()
+                prefs.edit { putBoolean("shared", true) }
             }
         )
     }

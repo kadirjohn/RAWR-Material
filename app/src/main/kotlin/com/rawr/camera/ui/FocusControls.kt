@@ -564,8 +564,8 @@ private fun FocusModeSelector(
     mfSupported: Boolean,
     orientation: Orientation,
     dispatch: CaptureDispatch,
-    tof: TofFocus? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tof: TofFocus? = null
 ) {
     val haptics = LocalCaptureHaptics.current
     val shape = RoundedCornerShape(CaptureDimens.GlassControlRadius)

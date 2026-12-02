@@ -123,7 +123,7 @@ internal fun controlTag(kind: String, name: String, explicit: String? = null): S
  */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-internal fun settingsHighlightModifier(title: String?): Modifier {
+internal fun Modifier.settingsHighlightModifier(title: String?): Modifier {
     val highlight = LocalSettingsHighlight.current
     val target = highlight?.title
     val on = title != null && target != null && target.equals(title, ignoreCase = true)
@@ -140,7 +140,7 @@ internal fun settingsHighlightModifier(title: String?): Modifier {
             if (highlight?.title.equals(title, ignoreCase = true)) highlight?.title = null
         }
     }
-    return Modifier.bringIntoViewRequester(requester).background(color)
+    return this.bringIntoViewRequester(requester).background(color)
 }
 
 @Composable
@@ -185,7 +185,7 @@ internal fun SettingsGroup(
         if (title != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().then(settingsHighlightModifier(title)).padding(start = SettingsRowHorizontalPadding)
+                modifier = Modifier.fillMaxWidth().settingsHighlightModifier(title).padding(start = SettingsRowHorizontalPadding)
             ) {
                 Text(
                     tr(title),
@@ -270,7 +270,7 @@ internal fun SettingsRow(
             Modifier
                 .fillMaxWidth()
                 .then(if (LocalSettingsCardGroup.current) Modifier.clip(RoundedCornerShape(6.dp)) else Modifier)
-                .then(settingsHighlightModifier(title))
+                .settingsHighlightModifier(title)
                 .testTag(tag)
                 .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
                 .heightIn(min = SettingsRowMinHeight)
@@ -452,7 +452,7 @@ internal fun StandaloneNumericSliderRow(
     CompositionLocalProvider(LocalSettingsControlTag provides tag) {
     Column(
         Modifier.fillMaxWidth()
-            .then(settingsHighlightModifier(label))
+            .settingsHighlightModifier(label)
             .testTag(tag)
             .padding(
                 start = SettingsSliderHorizontalPadding,
@@ -652,8 +652,8 @@ private fun SettingsSliderTrack(
 
 /** One-step fine adjustment beside a slider. */
 @Composable
-private fun SliderNudge(symbol: String, enabled: Boolean, tag: Modifier, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = tag.size(44.dp)) {
+private fun SliderNudge(symbol: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(44.dp)) {
         Text(symbol, style = MaterialTheme.typography.titleLarge)
     }
 }

@@ -172,12 +172,21 @@ internal fun SmallChoice(
     // detection mid-tap and swallow the tap.
     val latestOnClick by rememberUpdatedState(onClick)
     val latestOnLongClick by rememberUpdatedState(onLongClick)
-    val shape = RoundedCornerShape(10.dp)
+    val shape = CircleShape
+    val container = if (active) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = .92f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .85f)
+    }
+    val textColor = if (active) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Surface(
         modifier =
             modifier
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-                .captureControlSurface(shape = shape, active = active, textureStrength = .65f)
                 .captureCombinedClickable(
                     shape = shape,
                     enabled = enabled,
@@ -185,15 +194,22 @@ internal fun SmallChoice(
                     onLongClick = latestOnLongClick?.let { cb -> { cb() } }
                 ),
         shape = shape,
-        color = Color.Transparent,
-        border = null
+        color = container,
+        border = BorderStroke(
+            width = if (active) 1.dp else 0.75.dp,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary.copy(alpha = .72f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
+            }
+        )
     ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .46f),
+                color = textColor.copy(alpha = if (enabled) 1f else .4f),
                 fontFamily = CaptureMono,
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

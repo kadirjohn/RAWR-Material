@@ -216,7 +216,10 @@ internal fun LensGroupSelector(
     val haptics = LocalCaptureHaptics.current
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rawr_lens_groups", Context.MODE_PRIVATE) }
-    remember { LensDoubleTapSettings.load(context) }
+    remember(context) {
+        LensDoubleTapSettings.load(context)
+        true
+    }
     val doubleTapVariants = LensDoubleTapSettings.enabled
     val lenses = lensesOnRow(state)
     val maxWidthDp = LocalConfiguration.current.screenWidthDp - 24

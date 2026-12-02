@@ -1,6 +1,7 @@
 package com.rawr.camera.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -47,7 +48,7 @@ internal fun MonitorPanel(
             ) {
                 Text(
                     "OVERLAY · ARM AUTO",
-                    color = Color.White.copy(alpha = .35f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
                     fontSize = 8.sp,
@@ -100,7 +101,7 @@ internal fun MonitorPanel(
             ) {
                 Text(
                     "SCOPES",
-                    color = Color.White.copy(alpha = .35f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
                     fontSize = 8.sp
@@ -250,7 +251,7 @@ internal fun VfControlsPanel(
 private fun PanelCaption(text: String) {
     Text(
         text,
-        color = Color.White.copy(alpha = .35f),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontFamily = CaptureMono,
         fontWeight = FontWeight.Bold,
         fontSize = 8.sp,
