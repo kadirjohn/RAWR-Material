@@ -1,5 +1,17 @@
 package com.rawr.camera.settings.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.graphicsLayer
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.ChevronRight
+import com.rawr.camera.ui.panelSpring
+import com.rawr.camera.ui.snappySpring
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -182,15 +194,23 @@ internal fun CollapsibleSettingsCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val rotation by animateFloatAsState(
+        if (expanded) -90f else 90f, snappySpring(), label = "settings group chevron"
+    )
     Column {
         SettingsRow(
             title = title,
             value = summary,
-            trailing = { Text(if (expanded) "−" else "+", style = MaterialTheme.typography.titleMedium) },
+            trailing = {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = rotation })
+            },
             onClick = { expanded = !expanded }
         )
-        if (expanded) {
-            content()
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded, enter = expandVertically(panelSpring()) + fadeIn(),
+            exit = shrinkVertically(panelSpring()) + fadeOut()
+        ) {
+            Column(content = content)
         }
     }
 }

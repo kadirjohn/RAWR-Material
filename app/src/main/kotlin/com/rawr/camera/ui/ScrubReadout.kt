@@ -1,15 +1,19 @@
 package com.rawr.camera.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -20,14 +24,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -43,13 +57,17 @@ internal object ScrubReadout {
     /** Neighbouring values for the scale under the readout (empty: no scale) and the current one's index. */
     var scale by mutableStateOf<List<String>>(emptyList())
     var scaleIndex by mutableStateOf(-1)
+    var fractionalOffset by mutableFloatStateOf(0f)
+        private set
 
-    fun publish(tag: String, title: String, value: String, scale: List<String> = emptyList(), scaleIndex: Int = -1) {
+    fun publish(tag: String, title: String, value: String, scale: List<String> = emptyList(), scaleIndex: Int = -1,
+                fractionalOffset: Float = 0f) {
         activeTag = tag
         this.title = title
         this.value = value
         this.scale = scale
         this.scaleIndex = scaleIndex
+        this.fractionalOffset = fractionalOffset.coerceIn(-1f, 1f)
     }
 }
 
@@ -62,7 +80,9 @@ internal fun scaleAround(labels: List<String>, index: Int, radius: Int = 3): Pai
 }
 
 /** Translucent rounded backing for a viewfinder control; red outline while it is being scrubbed. */
+@Composable
 internal fun Modifier.viewfinderChip(active: Boolean = false): Modifier {
+    if (LocalLookPanel.current) return this
     val shape = CapturePalette.shape()
     // Ornaments off: an inactive control is just its (shadowed) text; the active one keeps its outline.
     if (!CapturePalette.valueBackgrounds) {
@@ -82,20 +102,25 @@ internal fun Modifier.viewfinderChip(active: Boolean = false): Modifier {
  * Marks this control as scrubbed once the finger moves past touch slop, until it lifts. Observes the
  * Initial pass only, so the control's own drag handling is untouched.
  */
-internal fun Modifier.observeScrub(tag: String): Modifier = pointerInput(tag) {
+internal fun Modifier.observeScrub(tag: String, onPressed: (Boolean) -> Unit): Modifier = pointerInput(tag) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var moved = false
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-            if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                moved = true
-                ScrubReadout.activeTag = tag
+        try {
+            onPressed(true)
+            var moved = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                    moved = true
+                    ScrubReadout.activeTag = tag
+                }
             }
+        } finally {
+            onPressed(false)
+            if (ScrubReadout.activeTag == tag) ScrubReadout.activeTag = null
         }
-        if (ScrubReadout.activeTag == tag) ScrubReadout.activeTag = null
     }
 }
 
@@ -107,6 +132,11 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
     var shownScale by remember { mutableStateOf<List<String>>(emptyList()) }
     var shownIndex by remember { mutableStateOf(-1) }
     val visible = ScrubReadout.activeTag != null
+    val offset by animateFloatAsState(
+        if (visible) ScrubReadout.fractionalOffset else 0f,
+        if (visible) snap() else detentSpring(),
+        label = "scrub settle"
+    )
     if (visible) {
         shownTitle = ScrubReadout.title
         shownValue = ScrubReadout.value
@@ -115,8 +145,8 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(90)),
-        exit = fadeOut(tween(220, delayMillis = 450)),
+        enter = fadeIn(tween(90)) + scaleIn(snappySpring(), initialScale = .92f),
+        exit = fadeOut(tween(180, delayMillis = 250)) + scaleOut(tween(180, delayMillis = 250), targetScale = .96f),
         modifier = modifier
     ) {
         // Rawr 17U fork: a slim capsule - title and value on one line - over a fine tick ruler (the scale's
@@ -153,24 +183,37 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
                 )
             }
             if (CapturePalette.dragScale && shownScale.size > 1 && shownIndex in shownScale.indices) {
-                Row(
-                    Modifier.padding(top = 5.dp).height(7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.Top
+                val accent = CaptureColors.Accent
+                val measurer = rememberTextMeasurer()
+                val labelStyle = TextStyle(fontSize = 8.sp, fontFamily = CaptureMono, color = Color.White.copy(alpha = .78f))
+                val labels = remember(shownScale, labelStyle, measurer) {
+                    shownScale.map { measurer.measure(it, labelStyle, maxLines = 1) }
+                }
+                Canvas(
+                    Modifier.padding(top = 4.dp).size(width = 216.dp, height = 22.dp).rulerEdgeFade()
                 ) {
-                    shownScale.indices.forEach { i ->
-                        val current = i == shownIndex
-                        Box(
-                            Modifier
-                                .size(width = if (current) 1.5.dp else 1.dp, height = if (current) 7.dp else 4.dp)
-                                .background(
-                                    if (current) CaptureColors.Accent else Color.White.copy(alpha = .5f),
-                                    RoundedCornerShape(1.dp)
-                                )
-                        )
+                    val centerX = size.width / 2f
+                    val spacing = 34.dp.toPx()
+                    for ((i, label) in labels.withIndex()) {
+                        val x = centerX + (i - shownIndex - offset) * spacing
+                        drawLine(Color.White.copy(alpha = .5f), Offset(x, 1.dp.toPx()), Offset(x, 5.dp.toPx()), 1.dp.toPx())
+                        if (i != shownIndex && kotlin.math.abs(x - centerX) > spacing * .65f) {
+                            drawText(label, topLeft = Offset(x - label.size.width / 2f, 7.dp.toPx()))
+                        }
                     }
+                    drawLine(accent, Offset(centerX, 0f), Offset(centerX, 7.dp.toPx()), 1.5.dp.toPx())
                 }
             }
         }
     }
+}
+
+internal fun Modifier.rulerEdgeFade(): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithContent {
+    drawContent()
+    drawRect(
+        Brush.horizontalGradient(0f to Color.Transparent, .13f to Color.White, .87f to Color.White, 1f to Color.Transparent),
+        blendMode = BlendMode.DstIn
+    )
 }

@@ -1,11 +1,26 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
+import com.rawr.camera.i18n.tr
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.Lock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,12 +36,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,10 +59,15 @@ import com.rawr.camera.architecture.MoveSpotAe
 import com.rawr.camera.architecture.OpenFocusSelector
 import com.rawr.camera.architecture.Refocus
 import com.rawr.camera.architecture.SetFocusMode
+import com.rawr.camera.architecture.SetExposureCandidate
 import com.rawr.camera.architecture.SetManualFocus
 import androidx.compose.ui.draw.clipToBounds
 import com.rawr.camera.model.*
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Rawr 17U fork: the viewfinder's digital zoom (DigitalZoomSettings); the markers sit where their point shows. */
 internal val LocalViewfinderZoom = androidx.compose.runtime.compositionLocalOf { 1f }
@@ -61,8 +85,38 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
     if (state.focus.status == TargetStatus.Hidden || state.focus.mode == FocusMode.Mf) return
     val haptics = LocalCaptureHaptics.current
     val target = state.focus.target.shownAt(LocalViewfinderZoom.current)
-    val color = targetColor(state.focus.status)
-    val alpha = pulsingAlpha(state.focus.status)
+    val locked = state.focus.mode == FocusMode.AfLock
+    val color by animateColorAsState(
+        if (locked && state.focus.status != TargetStatus.Failed) FocusAmber
+        else if (state.focus.status == TargetStatus.Settling) Color(0xFFE8DB99)
+        else targetColor(state.focus.status),
+        captureColorSpec(), label = "focus reticle color"
+    )
+    val snap = remember { Animatable(1.38f) }
+    val reveal = remember { Animatable(0f) }
+    val confirmation = remember { Animatable(1f) }
+    LaunchedEffect(state.focus.target) {
+        snap.snapTo(1.38f)
+        reveal.snapTo(0f)
+        coroutineScope {
+            launch { reveal.animateTo(1f, captureColorSpec()) }
+            snap.animateTo(1f, snappySpring())
+        }
+    }
+    LaunchedEffect(state.focus.status, locked) {
+        if (!locked && state.focus.status == TargetStatus.Settled) {
+            confirmation.snapTo(.965f)
+            confirmation.animateTo(1f, snappySpring())
+        }
+    }
+    val lockScale by animateFloatAsState(if (locked) .92f else 1f, snappySpring(), label = "focus lock scale")
+    val pulse = if (state.focus.status == TargetStatus.Settling && !locked) {
+        rememberInfiniteTransition(label = "focus settling").animateFloat(
+            initialValue = 1.04f, targetValue = .97f,
+            animationSpec = infiniteRepeatable(tween(430), RepeatMode.Reverse),
+            label = "focus pulse"
+        )
+    } else null
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
@@ -70,14 +124,15 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                 .offset(x = maxWidth * target.x - 22.dp, y = maxHeight * target.y - 22.dp)
                 .size(44.dp)
                 .testTag(CaptureTestTags.AF_TARGET)
-                .semantics { contentDescription = "Autofocus target, ${state.focus.status.name.lowercase()}" }
+                .semantics { contentDescription = tr("Autofocus target") + ", " + tr(state.focus.status.name.lowercase()) }
                 .pointerInput(state.focus.mode, state.focus.status) {
                     detectTapGestures(
                         onTap = {
-                            haptics.selection()
                             if (state.focus.mode == FocusMode.Af) {
+                                haptics.selection()
                                 dispatch(ClearAutofocus)
                             } else {
+                                haptics.focusStart()
                                 dispatch(Refocus)
                             }
                         },
@@ -86,39 +141,204 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                             dispatch(OpenFocusSelector)
                         }
                     )
-                }.border(1.5.dp, color.copy(alpha = alpha), RoundedCornerShape(6.dp))
+                }
         ) {
-            Canvas(Modifier.matchParentSize()) {
-                drawLine(
-                    color.copy(alpha = alpha),
-                    Offset(size.width / 2, size.height * .24f),
-                    Offset(
-                        size.width / 2,
-                        size.height * .76f
-                    ),
-                    1f
+            Canvas(Modifier.matchParentSize().graphicsLayer {
+                alpha = reveal.value
+                scaleX = snap.value * lockScale * confirmation.value * (pulse?.value ?: 1f)
+                scaleY = scaleX
+            }) {
+                val inset = 1.dp.toPx()
+                val segment = 11.dp.toPx()
+                val corners = listOf(
+                    Offset(inset, inset) to Offset(1f, 1f),
+                    Offset(size.width - inset, inset) to Offset(-1f, 1f),
+                    Offset(inset, size.height - inset) to Offset(1f, -1f),
+                    Offset(size.width - inset, size.height - inset) to Offset(-1f, -1f)
                 )
-                drawLine(
-                    color.copy(alpha = alpha),
-                    Offset(size.width * .24f, size.height / 2),
-                    Offset(
-                        size.width * .76f,
-                        size.height / 2
-                    ),
-                    1f
-                )
+                for ((corner, direction) in corners) {
+                    val xEnd = corner + Offset(segment * direction.x, 0f)
+                    val yEnd = corner + Offset(0f, segment * direction.y)
+                    drawLine(Color.Black.copy(alpha = .6f), corner, xEnd, 3.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color.Black.copy(alpha = .6f), corner, yEnd, 3.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, corner, xEnd, 1.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, corner, yEnd, 1.5.dp.toPx(), StrokeCap.Round)
+                }
+                drawCircle(color, radius = 1.dp.toPx())
             }
-            if (state.focus.mode == FocusMode.AfLock) {
-                Text(
-                    "L",
+            AnimatedVisibility(
+                visible = locked, modifier = Modifier.align(Alignment.TopCenter).offset(y = (-24).dp),
+                enter = scaleIn(snappySpring(), initialScale = .85f) + fadeIn(), exit = fadeOut(tween(120))
+            ) {
+                Row(
+                    Modifier.testTag("capture_af_lock_badge").background(Color(0xD4121318), CircleShape)
+                        .border(.75.dp, FocusAmber.copy(alpha = .5f), CircleShape)
+                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                        .uprightInLandscape(state.orientation),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = FocusAmber, modifier = Modifier.size(9.dp))
+                    Text(tr("AF-L"), color = FocusAmber, fontFamily = CaptureMono, fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+        val evCandidates = state.capabilities.capabilityFor(ExposureParameter.Ev).candidates
+        val canAdjustEv = !state.whiteBalancePickArmed && state.exposureControl.mode != ExposureMode.Manual &&
+            evCandidates.size > 1 && state.orientation == Orientation.Portrait
+        if (canAdjustEv) {
+            val x = maxWidth * target.x
+            val y = maxHeight * target.y
+            // Keep the control beside the focus mark, including focus points near the right edge.
+            val left = if (x + 74.dp > maxWidth) x - 74.dp else x + 26.dp
+            AnimatedVisibility(
+                visible = state.focus.status == TargetStatus.Settled || locked,
+                modifier = Modifier.offset(
+                    x = left.coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)),
+                    y = (y - 60.dp).coerceIn(0.dp, (maxHeight - 120.dp).coerceAtLeast(0.dp))
+                ),
+                enter = fadeIn(tween(155)) + scaleIn(panelSpring(), initialScale = .88f),
+                exit = fadeOut(tween(110))
+            ) {
+                FocusExposureRail(
+                    selected = state.requestedCandidateIndexFor(ExposureParameter.Ev),
+                    candidates = evCandidates,
                     color = color,
-                    fontFamily = CaptureMono,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 8.sp,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).uprightInLandscape(state.orientation)
+                    onSelect = { dispatch(SetExposureCandidate(ExposureParameter.Ev, evCandidates[it].id)) }
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FocusExposureRail(
+    selected: Int, candidates: List<ExposureCandidate>, color: Color, onSelect: (Int) -> Unit
+) {
+    val index = selected.coerceIn(candidates.indices)
+    val latestIndex by rememberUpdatedState(index)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    var dragging by remember { mutableStateOf(false) }
+    var dragIndex by remember { mutableFloatStateOf(index.toFloat()) }
+    var releaseIndex by remember { mutableStateOf<Float?>(null) }
+    val settledIndex = remember { Animatable(index.toFloat()) }
+    LaunchedEffect(dragging, index) {
+        if (!dragging) {
+            releaseIndex?.let {
+                settledIndex.snapTo(it)
+                releaseIndex = null
+            }
+            settledIndex.animateTo(index.toFloat(), detentSpring())
+        }
+    }
+    val trackAlpha by animateFloatAsState(if (dragging) .85f else .26f, captureColorSpec(), label = "focus exposure track")
+    Canvas(
+        Modifier
+            .size(width = 48.dp, height = 120.dp)
+            .testTag(CaptureTestTags.FOCUS_EV_RAIL)
+            .semantics {
+                contentDescription = tr("Exposure compensation")
+                stateDescription = candidates[index].displayLabel
+                progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..candidates.lastIndex.toFloat(), candidates.size - 2)
+                setProgress { value ->
+                    latestOnSelect(value.roundToInt().coerceIn(candidates.indices))
+                    true
+                }
+            }
+            .pointerInput(candidates) {
+                coroutineScope {
+                    val travel = 120.dp.toPx()
+                    var applied = 0
+                    var pending: Job? = null
+                    fun applyLatest() {
+                        val next = dragIndex.roundToInt()
+                        if (next != applied) {
+                            applied = next
+                            latestOnSelect(next)
+                        }
+                    }
+                    fun finish(commit: Boolean) {
+                        pending?.cancel()
+                        if (commit) applyLatest()
+                        releaseIndex = dragIndex
+                        dragging = false
+                    }
+                    try {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                applied = latestIndex
+                                dragIndex = applied.toFloat()
+                                dragging = true
+                            },
+                            onDragEnd = { finish(commit = true) },
+                            onDragCancel = { finish(commit = false) },
+                            onVerticalDrag = { change, delta ->
+                                change.consume()
+                                dragIndex = (dragIndex - delta / travel * candidates.lastIndex)
+                                    .coerceIn(0f, candidates.lastIndex.toFloat())
+                                // Keep the handle responsive without queueing a camera request for every move.
+                                if (pending?.isActive != true && applied != dragIndex.roundToInt()) {
+                                    pending = launch {
+                                        delay(45)
+                                        applyLatest()
+                                    }
+                                }
+                            }
+                        )
+                    } finally {
+                        if (dragging) finish(commit = false)
+                    }
+                }
+            }
+    ) {
+        val x = center.x
+        val inset = 15.dp.toPx()
+        val position = if (dragging) dragIndex else releaseIndex ?: settledIndex.value
+        val knob = Offset(x, size.height - inset - position / candidates.lastIndex * (size.height - 2 * inset))
+        val gap = 10.dp.toPx()
+        val faded = color.copy(alpha = trackAlpha)
+        if (knob.y - gap > inset) drawLine(faded, Offset(x, inset), Offset(x, knob.y - gap), 1.dp.toPx(), StrokeCap.Round)
+        if (knob.y + gap < size.height - inset) {
+            drawLine(faded, Offset(x, knob.y + gap), Offset(x, size.height - inset), 1.dp.toPx(), StrokeCap.Round)
+        }
+        drawCircle(Color(0xB3121318), 9.dp.toPx(), knob)
+        drawCircle(color, 3.dp.toPx(), knob, style = Stroke(1.dp.toPx()))
+        repeat(8) { ray ->
+            val angle = ray * kotlin.math.PI / 4
+            val direction = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+            drawLine(color, knob + direction * 5.dp.toPx(), knob + direction * 7.dp.toPx(), 1.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+internal const val FocusHoldDurationMillis = 380L
+private val FocusAmber = Color(0xFFF3BE66)
+
+internal suspend fun AwaitPointerEventScope.awaitViewfinderTap(down: PointerInputChange): PointerInputChange? {
+    while (true) {
+        val event = awaitPointerEvent()
+        if (event.changes.any { it.id != down.id && it.pressed }) return null
+        val change = event.changes.firstOrNull { it.id == down.id } ?: return null
+        if (change.isConsumed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) return null
+        if (change.changedToUp()) return change
+    }
+}
+
+@Composable
+internal fun BoxScope.FocusHoldRing(point: NormalizedPoint) {
+    val progress = remember(point) { Animatable(0f) }
+    LaunchedEffect(point) {
+        progress.animateTo(1f, tween(FocusHoldDurationMillis.toInt(), easing = LinearEasing))
+    }
+    Canvas(Modifier.matchParentSize()) {
+        val radius = 28.dp.toPx()
+        val center = Offset(size.width * point.x, size.height * point.y)
+        val origin = center - Offset(radius, radius)
+        val diameter = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
+        val stroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(FocusAmber.copy(alpha = .22f), -90f, 360f, false, origin, diameter, style = stroke)
+        drawArc(FocusAmber, -90f, 360f * progress.value, false, origin, diameter, style = stroke)
     }
 }
 

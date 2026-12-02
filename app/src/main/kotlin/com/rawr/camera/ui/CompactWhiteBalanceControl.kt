@@ -54,6 +54,8 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
     var lockedAxis by remember { mutableIntStateOf(-1) }
     var lastTempBucket by remember { mutableIntStateOf(latestTemp / 500) }
     var lastTintBucket by remember { mutableIntStateOf(latestTint / 5) }
+    var lastTapMs by remember { mutableStateOf(0L) }
+    val doubleTapMs = LocalViewConfiguration.current.doubleTapTimeoutMillis
 
     fun enterManualIfNeeded() {
         if (!manualSupported || latestLocked) return
@@ -66,6 +68,8 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
         (WhiteBalanceMode.TEMP_MIN_K..WhiteBalanceMode.TEMP_MAX_K step 100).toList()
     }
     val barLabels = remember(barTemps) { barTemps.map { "${it}K" } }
+    val fineTempLabels = remember { (WhiteBalanceMode.TEMP_MIN_K..WhiteBalanceMode.TEMP_MAX_K step 25).map { "${it}K" } }
+    val tintLabels = remember { (WhiteBalanceMode.TINT_MIN..WhiteBalanceMode.TINT_MAX).map { formatTint(it) } }
     val barIndex = barTemps.indexOfFirst { it >= state.whiteBalanceTemperatureK }.let { if (it < 0) barTemps.lastIndex else it }
     androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_WB, barIndex) }
     fun openBar() {
@@ -94,25 +98,41 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
         title = "WB",
         valueText = valueText,
         locked = locked,
+        scaleLabels = if (lockedAxis == 1) tintLabels else fineTempLabels,
+        scaleIndex = if (lockedAxis == 1) gestureTint - WhiteBalanceMode.TINT_MIN
+            else ((if (dragging) gestureTemp else state.whiteBalanceTemperatureK) - WhiteBalanceMode.TEMP_MIN_K) / 25,
+        fractionalOffset = if (lockedAxis == 1) accumulatedTintPx / stepPxTint else accumulatedTempPx / stepPxTemp,
         testTag = CaptureTestTags.COMPACT_WB,
         semanticsDescription =
             "White balance, $tempText tint $tintText, ${if (locked) "locked" else "auto"}. " +
                 "Scrub horizontally for temperature, vertically for tint; the first direction wins. " +
                 "Long press to lock, double tap for auto.",
         modifier = modifier
-            .pointerInput(manualSupported) {
+            .pointerInput(manualSupported, CapturePalette.tapSliderBar, doubleTapMs) {
+                fun resetToAuto() {
+                    if (latestLocked) {
+                        haptics.selection()
+                        dispatch(SetWhiteBalanceMode(WhiteBalanceMode.Auto))
+                    }
+                }
                 detectTapGestures(
                     onTap = {
                         if (!dragging && manualSupported && CapturePalette.tapSliderBar) {
-                            haptics.selection()
-                            openBar()
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastTapMs < doubleTapMs) {
+                                lastTapMs = 0L
+                                resetToAuto()
+                                SliderBar.close()
+                            } else {
+                                lastTapMs = now
+                                haptics.selection()
+                                openBar()
+                            }
                         }
                     },
-                    onDoubleTap = {
-                        if (!dragging && latestLocked) {
-                            haptics.selection()
-                            dispatch(SetWhiteBalanceMode(WhiteBalanceMode.Auto))
-                        }
+                    // Omit onDoubleTap when tapSliderBar is on so onTap fires immediately on release without waiting 300ms.
+                    onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
+                        if (!dragging) resetToAuto()
                     },
                     onLongPress = {
                         if (!dragging && manualSupported && !latestLocked) {

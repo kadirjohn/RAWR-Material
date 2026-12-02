@@ -106,95 +106,180 @@ internal fun FilmStrip(
         ?: section?.subsections?.firstOrNull()
     if (subsection != null && subsection.key != subsectionKey) subsectionKey = subsection.key
     if (onCloseSheet != null) {
-        if (!open) return
         // Opened from the LOOK button: the film sheet, never the FILM and PARAMS chips.
         if (mode == FilmStripMode.Collapsed || mode == FilmStripMode.Quick) mode = FilmStripMode.Profiles
     }
     val closeSheet: () -> Unit = { onCloseSheet?.invoke() ?: run { mode = FilmStripMode.Collapsed } }
-    Column(
-        modifier.testTag(CaptureTestTags.FILM_STRIP),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        when (mode) {
-            FilmStripMode.Collapsed -> {
-                // Same layout as LOOK/PARAMS: FILM above PARAMS; FILM opens the film sheet in their place.
-                FilmFixedColumn(
-                    quick = quick,
-                    presetsOpen = false,
-                    onToggleProfiles = { mode = FilmStripMode.Profiles },
-                    onOpenParams = { mode = FilmStripMode.Quick }
-                )
-            }
-            FilmStripMode.Profiles -> {
-                // Rawr 17U fork: the film sheet (FilmStockSheet.kt) takes the place of FILM and PARAMS; it stays
-                // open after a pick for quick A/B comparison, ✕ closes it.
-                FilmSheetPanel(
-                    quick = quick,
-                    onClose = closeSheet,
-                    onSelectPreset = onSelectPreset,
-                    onApply = onApplyLook,
-                    onHold = onHoldLook,
-                    groupCard = { group ->
-                        val groups = FilmQuickGroups.filter { it.first == group }
-                        if (groups.isNotEmpty()) FilmQuickCard(
-                            quick = quick,
-                            onScrubParam = onScrubParam,
-                            onResetParam = onResetParam,
-                            onToggleFlag = onToggleFlag,
-                            onAdvanced = { mode = FilmStripMode.Config },
-                            groups = groups,
-                            helpFor = ::filmSheetSettingHelp
-                        )
-                    },
-                    onAllParams = { mode = FilmStripMode.Config },
-                    onImportPhoto = if (onImportPhotoLook != null) importPhoto else null
-                )
-            }
-            FilmStripMode.Quick -> {
-                FilmFixedColumn(
-                    quick = quick,
-                    presetsOpen = false,
-                    onToggleProfiles = { mode = FilmStripMode.Profiles },
-                    onOpenParams = { mode = FilmStripMode.Collapsed },
-                    paramsActive = true,
-                    card = {
-                        FilmQuickCard(
-                            quick = quick,
-                            onScrubParam = onScrubParam,
-                            onResetParam = onResetParam,
-                            onToggleFlag = onToggleFlag,
-                            onAdvanced = { mode = FilmStripMode.Config }
-                        )
-                    }
-                )
-            }
-            FilmStripMode.Config -> {
-                FilmAdvBlock(
-                    quick = quick,
-                    sectionKey = section?.key ?: "film",
-                    subsectionKey = subsection?.key,
-                    onSection = {
-                        sectionKey = it
-                        subsectionKey = null
-                        l4Key = null
-                    },
-                    onSubsection = {
-                        subsectionKey = it
-                        l4Key = null
-                    },
-                    // Rawr 17U fork: "‹" goes back to the film sheet ALL PARAMS opens from.
-                    onBack = {
+    if (onCloseSheet != null) {
+        if (open) {
+            var holdingLook by remember { mutableStateOf(false) }
+            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+            LookModalBottomSheet(
+                onDismiss = closeSheet,
+                scrimAlpha = if (holdingLook) 0f else .16f,
+                containerAlpha = if (holdingLook) 0f else 1f,
+                onBackIntercept = {
+                    if (mode == FilmStripMode.Config) {
                         l4Key = null
                         mode = FilmStripMode.Profiles
-                    },
-                    l4Key = l4Key,
-                    onOpenDiscrete = { l4Key = it },
-                    onCloseL4 = { l4Key = null },
-                    onScrubParam = onScrubParam,
-                    onResetParam = onResetParam,
-                    onScrubDiscrete = onScrubDiscrete,
-                    onToggleFlag = onToggleFlag
-                )
+                        true
+                    } else {
+                        false
+                    }
+                }
+            ) { dismissAnimated ->
+                Column(
+                    modifier.testTag(CaptureTestTags.FILM_STRIP),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    when (mode) {
+                        FilmStripMode.Config -> {
+                            FilmAdvBlock(
+                                quick = quick,
+                                sectionKey = section?.key ?: "film",
+                                subsectionKey = subsection?.key,
+                                onSection = {
+                                    sectionKey = it
+                                    subsectionKey = null
+                                    l4Key = null
+                                },
+                                onSubsection = {
+                                    subsectionKey = it
+                                    l4Key = null
+                                },
+                                onBack = {
+                                    l4Key = null
+                                    mode = FilmStripMode.Profiles
+                                },
+                                l4Key = l4Key,
+                                onOpenDiscrete = { l4Key = it },
+                                onCloseL4 = { l4Key = null },
+                                onScrubParam = onScrubParam,
+                                onResetParam = onResetParam,
+                                onScrubDiscrete = onScrubDiscrete,
+                                onToggleFlag = onToggleFlag
+                            )
+                        }
+                        else -> {
+                            FilmSheetPanel(
+                                quick = quick,
+                                onClose = dismissAnimated,
+                                onSelectPreset = onSelectPreset,
+                                onApply = onApplyLook,
+                                onHold = { held ->
+                                    holdingLook = held != null
+                                    onHoldLook(held)
+                                },
+                                groupCard = { group ->
+                                    val groups = FilmQuickGroups.filter { it.first == group }
+                                    if (groups.isNotEmpty()) FilmQuickCard(
+                                        quick = quick,
+                                        onScrubParam = onScrubParam,
+                                        onResetParam = onResetParam,
+                                        onToggleFlag = onToggleFlag,
+                                        onAdvanced = { mode = FilmStripMode.Config },
+                                        groups = groups,
+                                        helpFor = ::filmSheetSettingHelp,
+                                        standalone = false
+                                    )
+                                },
+                                onAllParams = { mode = FilmStripMode.Config },
+                                onImportPhoto = if (onImportPhotoLook != null) importPhoto else null
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    CapturePanelVisibility(true) {
+        Column(
+            modifier.testTag(CaptureTestTags.FILM_STRIP),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            when (mode) {
+                FilmStripMode.Collapsed -> {
+                    // Same layout as LOOK/PARAMS: FILM above PARAMS; FILM opens the film sheet in their place.
+                    FilmFixedColumn(
+                        quick = quick,
+                        presetsOpen = false,
+                        onToggleProfiles = { mode = FilmStripMode.Profiles },
+                        onOpenParams = { mode = FilmStripMode.Quick }
+                    )
+                }
+                FilmStripMode.Profiles -> {
+                    // Rawr 17U fork: the film sheet (FilmStockSheet.kt) takes the place of FILM and PARAMS; it stays
+                    // open after a pick for quick A/B comparison, ✕ closes it.
+                    FilmSheetPanel(
+                        quick = quick,
+                        onClose = closeSheet,
+                        onSelectPreset = onSelectPreset,
+                        onApply = onApplyLook,
+                        onHold = onHoldLook,
+                        groupCard = { group ->
+                            val groups = FilmQuickGroups.filter { it.first == group }
+                            if (groups.isNotEmpty()) FilmQuickCard(
+                                quick = quick,
+                                onScrubParam = onScrubParam,
+                                onResetParam = onResetParam,
+                                onToggleFlag = onToggleFlag,
+                                onAdvanced = { mode = FilmStripMode.Config },
+                                groups = groups,
+                                helpFor = ::filmSheetSettingHelp,
+                                standalone = false
+                            )
+                        },
+                        onAllParams = { mode = FilmStripMode.Config },
+                        onImportPhoto = if (onImportPhotoLook != null) importPhoto else null
+                    )
+                }
+                FilmStripMode.Quick -> {
+                    FilmFixedColumn(
+                        quick = quick,
+                        presetsOpen = false,
+                        onToggleProfiles = { mode = FilmStripMode.Profiles },
+                        onOpenParams = { mode = FilmStripMode.Collapsed },
+                        paramsActive = true,
+                        card = {
+                            FilmQuickCard(
+                                quick = quick,
+                                onScrubParam = onScrubParam,
+                                onResetParam = onResetParam,
+                                onToggleFlag = onToggleFlag,
+                                onAdvanced = { mode = FilmStripMode.Config }
+                            )
+                        }
+                    )
+                }
+                FilmStripMode.Config -> {
+                    FilmAdvBlock(
+                        quick = quick,
+                        sectionKey = section?.key ?: "film",
+                        subsectionKey = subsection?.key,
+                        onSection = {
+                            sectionKey = it
+                            subsectionKey = null
+                            l4Key = null
+                        },
+                        onSubsection = {
+                            subsectionKey = it
+                            l4Key = null
+                        },
+                        // Rawr 17U fork: "‹" goes back to the film sheet ALL PARAMS opens from.
+                        onBack = {
+                            l4Key = null
+                            mode = FilmStripMode.Profiles
+                        },
+                        l4Key = l4Key,
+                        onOpenDiscrete = { l4Key = it },
+                        onCloseL4 = { l4Key = null },
+                        onScrubParam = onScrubParam,
+                        onResetParam = onResetParam,
+                        onScrubDiscrete = onScrubDiscrete,
+                        onToggleFlag = onToggleFlag
+                    )
+                }
             }
         }
     }
@@ -312,14 +397,15 @@ internal fun FilmQuickCard(
     tagPrefix: String = "film",
     advDescription: String = "All film parameters",
     /** Long-press text per key; null keeps the generic hint. */
-    helpFor: (String) -> String? = { null }
+    helpFor: (String) -> String? = { null },
+    standalone: Boolean = true
 ) {
     val haptics = LocalCaptureHaptics.current
     val gap = CaptureDimens.ControlGap
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .flatSheet(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .then(if (standalone) Modifier.flatSheet() else Modifier)
             .padding(gap)
     ) {
         val cell = (maxWidth - gap * 2) / 3
@@ -486,49 +572,46 @@ private fun FilmAdvBlock(
             .padding(bottom = gap),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        if (drill != null) {
-            FilmDiscreteOptionsRow(
-                dropdownKey = drill.first,
-                entry = drill.second,
-                onBack = onCloseL4,
-                onSelect = { onScrubDiscrete(drill.first, it) }
-            )
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .flatSheet(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                .padding(vertical = 6.dp)
-                .testTag("film_adv_panel"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item(key = "back") {
-                    FilmAdvChip("‹", selected = false, off = false, tag = "film_adv_back",
-                        description = "Back to the film sheet", onClick = onBack)
-                }
-                items(quick.sections.size, key = { quick.sections[it].key }) { i ->
-                    val sec = quick.sections[i]
-                    FilmAdvChip(sec.label, selected = sec.key == section?.key, off = FilmSectionGates.isOff(quick, sec.key),
-                        tag = CaptureTestTags.filmSection(sec.key)) { onSection(sec.key) }
+        LookPanel(Modifier.testTag("film_adv_panel")) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                LookPanelAction("Back", "film_adv_back", onClick = onBack)
+                Text(tr("Film parameters"), style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            }
+            if (drill != null) {
+                FilmDiscreteOptionsRow(
+                    dropdownKey = drill.first,
+                    entry = drill.second,
+                    onBack = onCloseL4,
+                    onSelect = { onScrubDiscrete(drill.first, it) }
+                )
+            }
+            if (quick.sections.isNotEmpty()) {
+                LookPanelTabs(quick.sections.indexOfFirst { it.key == section?.key }.coerceAtLeast(0)) {
+                    quick.sections.forEach { choice ->
+                        LookPanelAction(
+                            label = tr(choice.label) + if (FilmSectionGates.isOff(quick, choice.key)) " · " + tr("OFF") else "",
+                            tag = CaptureTestTags.filmSection(choice.key),
+                            tabSelected = choice.key == section?.key,
+                            onClick = { onSection(choice.key) }
+                        )
+                    }
                 }
             }
             if (section != null && section.subsections.size > 1) {
                 LazyRow(
                     Modifier.testTag(CaptureTestTags.filmSubsectionRow(section.key)),
                     contentPadding = PaddingValues(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(section.subsections.size, key = { section.subsections[it].key }) { i ->
                         val sub = section.subsections[i]
-                        FilmAdvChip(sub.label, selected = sub.key == subsection?.key,
-                            off = section.key == "diffusion" && FilmSectionGates.isOff(quick, section.key, sub.key),
-                            tag = CaptureTestTags.filmSubsection(section.key, sub.key)) { onSubsection(sub.key) }
+                        val off = section.key == "diffusion" && FilmSectionGates.isOff(quick, section.key, sub.key)
+                        LookPanelAction(
+                            label = tr(sub.label) + if (off) " · " + tr("OFF") else "",
+                            tag = CaptureTestTags.filmSubsection(section.key, sub.key),
+                            tabSelected = sub.key == subsection?.key,
+                            onClick = { onSubsection(sub.key) }
+                        )
                     }
                 }
             }
@@ -622,56 +705,6 @@ private fun FilmAdvBlock(
     }
 }
 
-/** Rawr 17U fork: a chip of the ALL PARAMS rows, in the film sheet's tab style; [off] adds "OFF" under the label. */
-@Composable
-private fun FilmAdvChip(
-    label: String,
-    selected: Boolean,
-    off: Boolean,
-    tag: String,
-    description: String = label,
-    onClick: () -> Unit
-) {
-    val haptics = LocalCaptureHaptics.current
-    Box(
-        Modifier
-            .height(30.dp)
-            .viewfinderChip(active = selected)
-            .captureClickable(shape = CaptureTextRippleShape) {
-                haptics.selection()
-                onClick()
-            }
-            .padding(horizontal = 8.dp)
-            .semantics {
-                contentDescription = description + (if (off) ", off" else "") + if (selected) ", active" else ""
-                role = Role.Tab
-                this.selected = selected
-            }
-            .testTag(tag),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                tr(label),
-                color = if (selected) CaptureColors.Accent else Color.White.copy(alpha = if (off) .5f else .8f),
-                fontFamily = CaptureMono,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
-                maxLines = 1,
-                style = ViewfinderTextStyle
-            )
-            if (off) Text(
-                tr("OFF"),
-                color = Color.White.copy(alpha = .45f),
-                fontFamily = CaptureMono,
-                fontWeight = FontWeight.Bold,
-                fontSize = 7.sp,
-                maxLines = 1,
-                style = ViewfinderTextStyle
-            )
-        }
-    }
-}
 
 @Composable
 internal fun FilmConfigBlock(
@@ -1122,7 +1155,8 @@ internal fun FilmAdvCard(
     onBackToQuick: () -> Unit,
     sectionTag: (String) -> String,
     subsectionTag: (String, String) -> String,
-    backTag: String
+    backTag: String,
+    standalone: Boolean = true
 ) {
     val gap = CaptureDimens.ControlGap
     val tile = (cardWidth - gap * 4) / 3
@@ -1131,7 +1165,7 @@ internal fun FilmAdvCard(
     Column(
         Modifier
             .width(cardWidth)
-            .flatSheet(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .then(if (standalone) Modifier.flatSheet() else Modifier)
             .padding(gap),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

@@ -1,8 +1,13 @@
 package com.rawr.camera.ui
 
 import com.rawr.camera.i18n.tr
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -215,7 +221,7 @@ private fun TonemapFixedRow(
             Column(
                 Modifier
                     .width(gridWidth)
-                    .flatSheet(RoundedCornerShape(14.dp))
+                    .flatSheet()
                     .padding(gap),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
@@ -534,6 +540,7 @@ private fun signedTone(value: Int): String = if (value >= 0) "+$value" else "$va
  * COLOUR, OUTPUT), or the AgX quick groups (RANGE, CURVE, LOOK) with ADV for every AgX parameter. It reuses Ed's
  * controls ([TonemapParamItem], [RenderExposureParamItem], [FilmQuickCard], [FilmAdvCard]); only the layout is new.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LookSheetPanel(
     profiles: RenderProfileQuickState,
@@ -544,8 +551,6 @@ internal fun LookSheetPanel(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCaptureHaptics.current
-    val showHelp = rememberControlHelp()
-    val gap = CaptureDimens.ControlGap
     val profileLabel = profiles.options.firstOrNull { it.id == profiles.selectedId }?.label ?: "RAWR NTRL"
     val agxQuick = profiles.agx?.let { agxStripState(it, state.renderExposureTenths, profileLabel) }
     val paramTabs: List<String> = when {
@@ -569,182 +574,257 @@ internal fun LookSheetPanel(
             undo = null
         }
     }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-            .padding(bottom = gap),
-        verticalArrangement = Arrangement.spacedBy(gap)
-    ) {
-        // The open PARAMS group: above the sheet, or (U5, values under the picture: PanelPlace) in the cards' row.
-        val groupBlock: @Composable () -> Unit = {
-            val toneGroup = LookToneTabs.firstOrNull { it.first == tab }
-            if (toneGroup != null && agxQuick == null && !profiles.log) {
-                BoxWithConstraints(
-                    Modifier
-                        .fillMaxWidth()
-                        .flatSheet(RoundedCornerShape(14.dp))
-                        .padding(gap)
-                ) {
-                    val widths = paramsCellWidths(maxWidth)
-                    LazyRow(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(StripDimens.ParamRowHeight)
-                            .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(gap)
-                    ) {
-                        itemsIndexed(toneGroup.second, key = { _, item -> item.jsonKey }) { index, descriptor ->
-                            val cell = Modifier.width(widths[index % widths.size])
-                            if (descriptor.param == null) {
-                                RenderExposureParamItem(descriptor, state, dispatch, cell)
-                            } else {
-                                TonemapParamItem(descriptor, state, dispatch, cell)
-                            }
+    LookModalBottomSheet(
+        onDismiss = onClose,
+        modifier = modifier.testTag(CaptureTestTags.TONEMAP_STRIP),
+        onBackIntercept = {
+            if (tab != LOOK_SHEET_LOOKS) {
+                tab = LOOK_SHEET_LOOKS
+                true
+            } else {
+                false
+            }
+        }
+    ) { dismissAnimated ->
+        LookPanelHeader("Looks", "Close Looks", "look_sheet_close", dismissAnimated) {
+            val pending = undo
+            if (modified || pending != null) {
+                LookSheetHeaderButton(
+                    label = if (pending != null) "Undo" else "Reset",
+                    tag = "look_sheet_reset",
+                    onClick = {
+                        if (pending != null) {
+                            pending.restore(dispatch)
+                            undo = null
+                        } else {
+                            undo = LookSnapshot.of(state, agxQuick)
+                            resetLook(state, agxQuick, dispatch)
                         }
                     }
-                }
-            } else if (agxQuick != null && tab == LOOK_SHEET_ADV) {
-                val section = agxQuick.sections.firstOrNull { it.key == agxSection } ?: agxQuick.sections.firstOrNull()
-                val subsection = section?.let { sec -> sec.subsections.firstOrNull { it.key == agxSubsection } ?: sec.subsections.firstOrNull() }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val widths = paramsCellWidths(maxWidth)
-                    val cardWidth = maxWidth
-                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                        FilmAdvCard(
-                            quick = agxQuick,
-                            sectionKey = section?.key,
-                            subsectionKey = subsection?.key,
-                            cardWidth = cardWidth,
-                            onSection = {
-                                agxSection = it
-                                agxSubsection = null
-                            },
-                            onSubsection = { agxSubsection = it },
-                            onBackToQuick = { tab = AgxQuickGroups.first().first },
-                            sectionTag = { "capture_agx_section_$it" },
-                            subsectionTag = { sec, sub -> "capture_agx_subsection_${sec}_$sub" },
-                            backTag = "agx_adv_back"
-                        )
-                        if (subsection != null) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(StripDimens.ParamRowHeight)
-                            ) {
-                                FilmNumericRow(
-                                    quick = agxQuick,
-                                    items = subsection.items,
-                                    widths = widths,
-                                    onScrubParam = { key, value -> dispatchAgx(dispatch, key, value) },
-                                    onResetParam = { key -> dispatchAgx(dispatch, key, null) },
-                                    modifier = Modifier.fillMaxSize(),
-                                    helpFor = ::agxHelp
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (agxQuick != null && tab != LOOK_SHEET_LOOKS) {
-                FilmQuickCard(
-                    quick = agxQuick,
-                    onScrubParam = { key, value -> dispatchAgx(dispatch, key, value) },
-                    onResetParam = { key -> dispatchAgx(dispatch, key, null) },
-                    onToggleFlag = { _, _ -> },
-                    onAdvanced = { tab = LOOK_SHEET_ADV },
-                    groups = AgxQuickGroups.filter { it.first == tab },
-                    tagPrefix = "agx",
-                    advDescription = "All AgX parameters",
-                    helpFor = ::agxHelp
                 )
             }
         }
-        if (!PanelPlace.below) groupBlock()
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .flatSheet(RoundedCornerShape(14.dp))
-                .padding(vertical = 6.dp)
-                .testTag(CaptureTestTags.TONEMAP_STRIP),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                item(key = "close") {
-                    LookSheetChip("✕", active = false, tag = "look_sheet_close", help = "Close: hides the look sheet; LOOK opens it again.", onHelp = showHelp) {
-                        haptics.selection()
-                        onClose()
-                    }
-                }
-                val pending = undo
-                if (modified || pending != null) {
-                    item(key = "reset") {
-                        LookSheetChip(
-                            if (pending != null) "UNDO" else "RESET",
-                            active = pending != null,
-                            tag = "look_sheet_reset",
-                            help = "Reset: the parameters of $profileLabel back to its defaults (the look stays). " +
-                                "UNDO brings the previous values back for 5 seconds.",
-                            onHelp = showHelp
-                        ) {
-                            haptics.selection()
-                            if (pending != null) {
-                                pending.restore(dispatch)
-                                undo = null
-                            } else {
-                                undo = LookSnapshot.of(state, agxQuick)
-                                resetLook(state, agxQuick, dispatch)
+        val tabs = listOf(LOOK_SHEET_LOOKS) + paramTabs
+        LookPanelChipTabs(
+            tabs = tabs,
+            selectedTab = tab,
+            tagFor = { "look_sheet_tab:$it" },
+            labelFor = ::lookTabDisplayName,
+            onSelect = { tab = it }
+        )
+        androidx.compose.animation.AnimatedContent(
+            targetState = tab, transitionSpec = { capturePanelContentTransform() }, label = "look tab"
+        ) { selectedTab ->
+            val toneGroup = LookToneTabs.firstOrNull { it.first == selectedTab }
+            when {
+                selectedTab == LOOK_SHEET_LOOKS -> {
+                    val options = profiles.options
+                    val start = options.indexOfFirst { it.id == profiles.selectedId }.coerceAtLeast(0)
+                    val list = remember { androidx.compose.foundation.lazy.LazyListState((start - 1).coerceAtLeast(0)) }
+                    LazyRow(
+                        state = list,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(options.size, key = { options[it].id.key }) { i ->
+                            val option = options[i]
+                            LookCard(
+                                top = lookCardKind(option.id),
+                                name = option.label,
+                                selected = option.id == profiles.selectedId,
+                                enabled = !profiles.locked,
+                                tag = CaptureTestTags.renderProfile(option.id.key)
+                            ) {
+                                haptics.selection()
+                                onSelectProfile(option.id)
                             }
                         }
                     }
                 }
-                val tabs = listOf(LOOK_SHEET_LOOKS) + paramTabs
-                items(tabs.size, key = { "tab_${tabs[it]}" }) { i ->
-                    val t = tabs[i]
-                    LookSheetChip(
-                        t,
-                        active = t == tab,
-                        tag = "look_sheet_tab:$t",
-                        help = if (t == LOOK_SHEET_LOOKS) "Looks: the render profile (tone curve and colour) for the JPEG and preview. Tap a card to use it."
-                        else "$t: the look's parameters for this stage. Drag a value to change it; double-tap resets it.",
-                        onHelp = showHelp
+                toneGroup != null && agxQuick == null && !profiles.log -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS)
                     ) {
-                        haptics.selection()
-                        tab = t
+                        toneGroup.second.forEach { descriptor ->
+                            TonemapSliderRow(descriptor, state, dispatch)
+                        }
                     }
                 }
-            }
-            if (PanelPlace.below && tab != LOOK_SHEET_LOOKS) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { groupBlock() }
-                return@Column
-            }
-            val options = profiles.options
-            val start = options.indexOfFirst { it.id == profiles.selectedId }.coerceAtLeast(0)
-            val list = remember { androidx.compose.foundation.lazy.LazyListState((start - 1).coerceAtLeast(0)) }
-            LazyRow(
-                state = list,
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(options.size, key = { options[it].id.key }) { i ->
-                    val option = options[i]
-                    LookCard(
-                        top = lookCardKind(option.id),
-                        name = option.label,
-                        selected = option.id == profiles.selectedId,
-                        enabled = !profiles.locked,
-                        tag = CaptureTestTags.renderProfile(option.id.key)
+                agxQuick != null && selectedTab == LOOK_SHEET_ADV -> {
+                    val section = agxQuick.sections.firstOrNull { it.key == agxSection } ?: agxQuick.sections.firstOrNull()
+                    val subsection = section?.let { sec -> sec.subsections.firstOrNull { it.key == agxSubsection } ?: sec.subsections.firstOrNull() }
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        val cardWidth = maxWidth
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilmAdvCard(
+                                quick = agxQuick,
+                                sectionKey = section?.key,
+                                subsectionKey = subsection?.key,
+                                cardWidth = cardWidth,
+                                onSection = {
+                                    agxSection = it
+                                    agxSubsection = null
+                                },
+                                onSubsection = { agxSubsection = it },
+                                onBackToQuick = { tab = AgxQuickGroups.first().first },
+                                sectionTag = { "capture_agx_section_$it" },
+                                subsectionTag = { sec, sub -> "capture_agx_subsection_${sec}_$sub" },
+                                backTag = "agx_adv_back",
+                                standalone = false
+                            )
+                            if (subsection != null) {
+                                subsection.items.filterIsInstance<com.rawr.camera.model.FilmStripItem.Numeric>().forEach { item ->
+                                    agxQuick.params[item.key]?.let { param ->
+                                        AgxParamSliderRow(item.key, param.shortLabel, param, dispatch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                agxQuick != null -> {
+                    val group = AgxQuickGroups.firstOrNull { it.first == selectedTab }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS)
                     ) {
-                        haptics.selection()
-                        onSelectProfile(option.id)
+                        group?.second?.forEach { entry ->
+                            when (entry) {
+                                is FilmQuickEntry.Num -> {
+                                    agxQuick.params[entry.key]?.let { param ->
+                                        AgxParamSliderRow(entry.key, entry.label, param, dispatch)
+                                    }
+                                }
+                                FilmQuickEntry.Advanced -> {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                                        OutlinedButton(
+                                            onClick = { haptics.selection(); tab = LOOK_SHEET_ADV },
+                                            modifier = Modifier.testTag("agx_quick_advanced")
+                                        ) {
+                                            Text(tr("All AgX parameters"))
+                                        }
+                                    }
+                                }
+                                is FilmQuickEntry.Flag -> Unit
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun lookTabDisplayName(option: String): String = when (option) {
+    LOOK_SHEET_LOOKS -> "Looks"
+    "TONE" -> "Tone"
+    "COLOUR" -> "Colour"
+    "OUTPUT" -> "Output"
+    "RANGE" -> "Range"
+    "CURVE" -> "Curve"
+    "LOOK" -> "Look"
+    LOOK_SHEET_ADV -> "Advanced"
+    else -> option.lowercase().replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun TonemapSliderRow(
+    descriptor: TonemapParam,
+    state: CaptureUiState,
+    dispatch: CaptureDispatch
+) {
+    val haptics = LocalCaptureHaptics.current
+    if (descriptor.param == null) {
+        val committed = state.renderExposureTenths
+        val currentEv = committed / 10f
+        LookSheetSliderRow(
+            label = descriptor.longLabel,
+            valueLabel = renderExposureLabel(committed),
+            value = currentEv,
+            valueRange = descriptor.minimum..descriptor.maximum,
+            steps = (((descriptor.maximum - descriptor.minimum) / descriptor.step).roundToInt() - 1).coerceAtLeast(0),
+            modified = committed != 0,
+            tag = CaptureTestTags.tonemapParam(descriptor.jsonKey),
+            onValueChange = { nextEv ->
+                val nextTenths = renderExposureTenthsOf(nextEv)
+                if (nextTenths != committed) {
+                    haptics.sliderTick()
+                    dispatch(ScrubRenderExposure(nextTenths - committed))
+                }
+            },
+            onReset = {
+                if (committed != 0) dispatch(ScrubRenderExposure(-committed))
+            }
+        )
+    } else {
+        val parameter = descriptor.param
+        val committed = TonemapCatalog.valueOf(state, parameter)
+        val defaultInt = descriptor.defaultValue.roundToInt()
+        LookSheetSliderRow(
+            label = descriptor.longLabel,
+            valueLabel = signedTone(committed),
+            value = committed.toFloat(),
+            valueRange = descriptor.minimum..descriptor.maximum,
+            steps = (((descriptor.maximum - descriptor.minimum) / descriptor.step).roundToInt() - 1).coerceAtLeast(0),
+            modified = committed != defaultInt,
+            tag = CaptureTestTags.tonemapParam(descriptor.jsonKey),
+            onValueChange = { nextFloat ->
+                val next = nextFloat.roundToInt()
+                    .coerceIn(descriptor.minimum.roundToInt(), descriptor.maximum.roundToInt())
+                val delta = next - committed
+                if (delta != 0) {
+                    haptics.sliderTick()
+                    dispatch(ScrubTone(parameter, delta))
+                }
+            },
+            onReset = {
+                if (committed != defaultInt) dispatch(ScrubTone(parameter, defaultInt - committed))
+            }
+        )
+    }
+}
+
+@Composable
+private fun AgxParamSliderRow(
+    key: String,
+    label: String,
+    param: com.rawr.camera.model.FilmSimQuickParam,
+    dispatch: CaptureDispatch
+) {
+    val haptics = LocalCaptureHaptics.current
+    val step = param.step.takeIf { it > 0f } ?: .05f
+    val intervals = ((param.maximum - param.minimum) / step).roundToInt()
+    val steps = if (intervals in 2..120) intervals - 1 else 0
+    LookSheetSliderRow(
+        label = label,
+        valueLabel = param.displayValue,
+        value = param.value,
+        valueRange = param.minimum..param.maximum,
+        steps = steps,
+        modified = !param.isDefault,
+        tag = "capture_agx_param_$key",
+        onValueChange = { raw ->
+            val snapped = if (step > 0f) {
+                (kotlin.math.round((raw - param.minimum) / step) * step + param.minimum)
+                    .coerceIn(param.minimum, param.maximum)
+            } else raw.coerceIn(param.minimum, param.maximum)
+            if (kotlin.math.abs(snapped - param.value) > step * .25f) {
+                haptics.sliderTick()
+                dispatchAgx(dispatch, key, snapped)
+            }
+        },
+        onReset = { dispatchAgx(dispatch, key, null) }
+    )
 }
 
 private const val LOOK_SHEET_LOOKS = "LOOKS"
@@ -807,77 +887,18 @@ private fun resetLook(state: CaptureUiState, agxQuick: com.rawr.camera.model.Fil
 }
 
 @Composable
-private fun LookSheetChip(
-    text: String,
-    active: Boolean,
-    tag: String,
-    help: String,
-    onHelp: (String) -> Unit,
-    onClick: () -> Unit
-) {
+private fun LookCard(top: String, name: String, selected: Boolean, enabled: Boolean, tag: String, onTap: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
     Box(
         Modifier
-            .height(26.dp)
-            .viewfinderChip(active = active)
-            .captureCombinedClickable(
-                shape = CaptureTextRippleShape,
-                onLongClickLabel = "Explain",
-                onLongClick = { onHelp(help) }
-            ) { onClick() }
-            .padding(horizontal = if (text == "✕") 10.dp else 8.dp)
-            .testTag(tag),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            tr(text),
-            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .8f),
-            fontFamily = CaptureMono,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = if (text == "✕") 11.sp else 10.sp,
-            maxLines = 1,
-            style = ViewfinderTextStyle
-        )
-    }
-}
-
-/** A look as a card, in the film sheet's card format: its kind on top, its name below. */
-@Composable
-private fun LookCard(top: String, name: String, selected: Boolean, enabled: Boolean, tag: String, onTap: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Column(
-        Modifier
-            .width(84.dp)
-            .height(46.dp)
+            .testTag(tag)
             .clip(shape)
-            .flatPanel(CaptureFlat.fill(Color(0xFF1C1C1C)))
-            .border(if (selected) 2.dp else 1.dp, if (selected) CaptureColors.Accent else CaptureFlat.outline(CaptureColors.Outline), shape)
-            .captureClickable(shape = CaptureTextRippleShape, enabled = enabled) { onTap() }
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onTap)
             .semantics {
-                contentDescription = "Render profile $name" + if (selected) ", active" else ""
-                role = Role.RadioButton
+                contentDescription = tr("Render profile") + " " + name
                 this.selected = selected
             }
-            .testTag(tag)
-            .padding(horizontal = 7.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            top,
-            color = if (selected) CaptureColors.AccentSoft else Color.White.copy(alpha = .5f),
-            fontFamily = CaptureMono,
-            fontSize = 8.sp,
-            maxLines = 1,
-            style = ViewfinderTextStyle
-        )
-        Text(
-            name,
-            color = if (selected) Color.White else Color.White.copy(alpha = .85f),
-            fontFamily = CaptureMono,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = ViewfinderTextStyle
-        )
+        LookPanelChoiceLabel(name, top, selected)
     }
 }

@@ -1,7 +1,18 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -63,7 +76,7 @@ internal fun splitLensName(displayName: String): Pair<String, String> {
     return if (split > 0) name.substring(0, split) to name.substring(split + 1).trim() else name to ""
 }
 
-/** Lens button content: two lines, Leica red fill when selected; [outlined] = red outline instead of fill. */
+/** Lens button content: two lines on a Material 3 tonal Surface pill; accent fill when selected. */
 @Composable
 internal fun LensButtonFace(
     displayName: String,
@@ -72,88 +85,116 @@ internal fun LensButtonFace(
     state: CaptureUiState,
     modifier: Modifier = Modifier,
     outlined: Boolean = false,
-    moreVariants: Boolean = false
+    moreVariants: Boolean = false,
+    drawBacking: Boolean = true,
+    onVariantSurface: Boolean = false
 ) {
-    val shape = CapturePalette.shape()
+    val shape = CapturePalette.shape(14.dp)
     val filled = selected && !outlined
-    val boxed = CapturePalette.valueBackgrounds || filled || selected
+    val boxed = drawBacking && (CapturePalette.valueBackgrounds || filled || selected)
     val (top, bottom) = splitLensName(displayName)
     val dim = if (enabled) 1f else .5f
+    val unselectedContainer = if (onVariantSurface) {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val containerColor by animateColorAsState(
+        when {
+            !boxed -> Color.Transparent
+            filled -> CaptureColors.Accent.copy(alpha = dim)
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            else -> unselectedContainer.copy(alpha = if (enabled) 1f else .65f)
+        },
+        captureColorSpec(), label = "group lens container"
+    )
+    val topColor by animateColorAsState(
+        when {
+            filled -> CaptureColors.OnAccent
+            selected -> CaptureColors.AccentSoft
+            else -> MaterialTheme.colorScheme.onSurface
+        }.copy(alpha = dim),
+        captureColorSpec(), label = "group lens label"
+    )
+    val detailColor by animateColorAsState(
+        when {
+            filled -> CaptureColors.OnAccentSoft
+            selected -> CaptureColors.AccentSoft
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }.copy(alpha = dim),
+        captureColorSpec(), label = "group lens detail"
+    )
+    val elevation by animateDpAsState(
+        when {
+            !boxed -> 0.dp
+            filled -> 2.dp
+            else -> 0.dp
+        },
+        snappySpring(), label = "group lens elevation"
+    )
     // Scales the capsule itself, so the tap target grows with the label rather than just around it.
     val scale = state.lensBarSize.scale
-    Box(
-        modifier
-            // One width for every lens (labels fit in 60 dp), so Rounded/Pill buttons are all the same capsule.
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = topColor,
+        tonalElevation = if (boxed && !filled) 2.dp else 0.dp,
+        shadowElevation = elevation,
+        modifier = Modifier
             .widthIn(min = (60.dp * scale))
             .height(44.dp * scale)
-            .then(
-                if (!boxed) Modifier else Modifier
-                    .flatPanel(if (filled) CaptureColors.Accent.copy(alpha = dim) else CaptureFlat.fill(Color(0xFF141414)), shape)
-                    .border(
-                        1.dp,
-                        when {
-                            filled -> Color.Transparent
-                            selected -> CaptureColors.Accent
-                            else -> CaptureFlat.outline(Color(0xFF262626))
-                        },
-                        shape
-                    )
-            ),
-        contentAlignment = Alignment.Center
+            .then(modifier)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 8.dp).uprightInLandscape(state.orientation)
-        ) {
-            Text(
-                top,
-                color = when {
-                    filled -> CaptureColors.OnAccent
-                    selected -> CaptureColors.Accent
-                    else -> Color.White.copy(alpha = .9f)
-                }.copy(alpha = dim),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                lineHeight = 16.sp,
-                maxLines = 1
-            )
-            if (bottom.isNotEmpty()) {
+        Box(contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 10.dp).uprightInLandscape(state.orientation)
+            ) {
                 Text(
-                    bottom,
-                    color = when {
-                        filled -> CaptureColors.OnAccentSoft
-                        // Rawr 17U fork: the theme's soft accent (was a fixed red, also in the Mono theme).
-                        selected -> CaptureColors.AccentSoft
-                        else -> Color(0xFF8C8C8C)
-                    }.copy(alpha = dim),
-                    fontFamily = CaptureMono,
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
-                    letterSpacing = .5.sp,
+                    top,
+                    color = topColor,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    lineHeight = 16.sp,
                     maxLines = 1
                 )
-            }
-        }
-        if (moreVariants) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    // Inside the corner curve of every button shape (Rounded/Pill corners are larger).
-                    .padding(
-                        top = when (CapturePalette.buttonShape) {
-                            ButtonShapeStyle.Square -> 4.dp
-                            ButtonShapeStyle.Rounded -> 5.dp
-                            ButtonShapeStyle.Pill -> 6.dp
-                        },
-                        end = when (CapturePalette.buttonShape) {
-                            ButtonShapeStyle.Square -> 4.dp
-                            ButtonShapeStyle.Rounded -> 6.dp
-                            ButtonShapeStyle.Pill -> 10.dp
-                        }
+                if (bottom.isNotEmpty()) {
+                    Text(
+                        bottom,
+                        color = detailColor,
+                        fontFamily = CaptureMono,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        letterSpacing = .4.sp,
+                        maxLines = 1
                     )
-                    .size(4.dp)
-                    .background(if (filled) CaptureColors.OnAccent else Color(0xFF8C8C8C), CircleShape)
-            )
+                }
+            }
+            if (moreVariants) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        // Inside the corner curve of every button shape (Rounded/Pill corners are larger).
+                        .padding(
+                            top = when (CapturePalette.buttonShape) {
+                                ButtonShapeStyle.Square -> 5.dp
+                                ButtonShapeStyle.Rounded -> 6.dp
+                                ButtonShapeStyle.Pill -> 6.dp
+                            },
+                            end = when (CapturePalette.buttonShape) {
+                                ButtonShapeStyle.Square -> 5.dp
+                                ButtonShapeStyle.Rounded -> 7.dp
+                                ButtonShapeStyle.Pill -> 10.dp
+                            }
+                        )
+                        .size(4.dp)
+                        .background(
+                            if (filled) CaptureColors.OnAccent.copy(alpha = .85f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .75f),
+                            CircleShape
+                        )
+                )
+            }
         }
     }
 }
@@ -235,13 +276,15 @@ internal fun LensGroupSelector(
     }
 
     Row(
-        // Scrolls sideways only when the groups don't fit (rare once variants are grouped).
         modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         groups.forEach { (key, members) ->
             val isActive = key == selectedGroup
             val tapClock = remember(key) { LensTapClock() }
+            val popupVisibility = remember(key) { MutableTransitionState(false) }
+            val isTargetOpen = expandedGroup == key
+            popupVisibility.targetState = isTargetOpen
             val shown = members.firstOrNull { it.id == state.selectedLensId }
                 ?: members.firstOrNull { it.id == prefs.getString(key, null) }
                 ?: members.first()
@@ -252,12 +295,15 @@ internal fun LensGroupSelector(
                     enabled = enabled,
                     state = state,
                     moreVariants = members.size > 1,
+                    drawBacking = true,
                     modifier = Modifier
                         .testTag(CaptureTestTags.lens(shown.id))
                         .then(
                             if (enabled) {
                                 Modifier.captureCombinedClickable(
-                                    shape = CapturePalette.shape(),
+                                    shape = CapturePalette.shape(14.dp),
+                                    pressedAlpha = 1f,
+                                    pressedScale = .96f,
                                     onLongClickLabel = "${shown.displayName} lens settings",
                                     onLongClick = {
                                         haptics.selection()
@@ -316,8 +362,8 @@ internal fun LensGroupSelector(
                             if (!enabled) disabled()
                         }
                 )
-                if (expandedGroup == key) {
-                    val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+                if (popupVisibility.currentState || popupVisibility.targetState) {
+                    val gapPx = with(LocalDensity.current) { 4.dp.roundToPx() }
                     Popup(
                         popupPositionProvider = remember(gapPx) { AbovePositionProvider(gapPx) },
                         onDismissRequest = {
@@ -328,64 +374,97 @@ internal fun LensGroupSelector(
                         // a double tap on the lens button steps the variant with the list open too.
                         properties = PopupProperties(focusable = !doubleTapVariants)
                     ) {
-                        val panel = RoundedCornerShape(14.dp)
-                        // Many variants: the panel is capped at the screen width and scrolls sideways,
-                        // starting on the current variant.
-                        val scroll = rememberScrollState()
-                        val maxPanel = LocalConfiguration.current.screenWidthDp.dp - 16.dp
-                        var currentX by remember { mutableStateOf(-1) }
-                        var viewport by remember { mutableStateOf(0) }
-                        LaunchedEffect(currentX, viewport) {
-                            if (currentX >= 0 && viewport > 0) scroll.scrollTo((currentX - viewport / 3).coerceAtLeast(0))
-                        }
-                        LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) popupTouch++ }
-                        Row(
-                            Modifier
-                                .widthIn(max = maxPanel)
-                                .background(Color.Black.copy(alpha = .78f), panel)
-                                .border(1.dp, CaptureColors.Outline, panel)
-                                .clip(panel)
-                                .onSizeChanged { viewport = it.width }
-                                .horizontalScroll(scroll)
-                                .padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            members.forEach { variant ->
-                                val current = variant.id == state.selectedLensId
-                                LensButtonFace(
-                                    displayName = com.rawr.camera.model.TeleOpticalZoom.displayName(variant, state.teleZoomMm),
-                                    selected = current,
-                                    enabled = true,
-                                    state = state,
-                                    outlined = true,
-                                    modifier = Modifier
-                                        .then(
-                                            if (current) {
-                                                Modifier.onGloballyPositioned { currentX = it.positionInParent().x.toInt() }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .testTag(CaptureTestTags.lens(variant.id) + "_variant")
-                                        .captureCombinedClickable(
-                                            shape = CapturePalette.shape(),
-                                            onLongClickLabel = "${variant.displayName} lens settings",
-                                            onLongClick = {
-                                                haptics.selection()
-                                                expandedGroup = null
-                                                onOpenLensSettings(variant.id)
-                                            }
+                        ExposeTestTags {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visibleState = popupVisibility,
+                                enter = fadeIn(tween(140)) +
+                                    scaleIn(
+                                        animationSpec = spring(dampingRatio = .78f, stiffness = 560f),
+                                        initialScale = .86f,
+                                        transformOrigin = TransformOrigin(.5f, 1f)
+                                    ) +
+                                    slideInVertically(
+                                        animationSpec = spring(dampingRatio = .82f, stiffness = 520f)
+                                    ) { it / 5 },
+                                exit = fadeOut(tween(110)) +
+                                    scaleOut(
+                                        animationSpec = tween(110),
+                                        targetScale = .90f,
+                                        transformOrigin = TransformOrigin(.5f, 1f)
+                                    ) +
+                                    slideOutVertically(tween(110)) { it / 6 }
+                            ) {
+                                val panelShape = RoundedCornerShape(20.dp)
+                                // Many variants: the panel is capped at the screen width and scrolls sideways,
+                                // starting on the current variant.
+                                val scroll = rememberScrollState()
+                                val maxPanel = LocalConfiguration.current.screenWidthDp.dp - 16.dp
+                                var currentX by remember { mutableStateOf(-1) }
+                                var viewport by remember { mutableStateOf(0) }
+                                LaunchedEffect(currentX, viewport) {
+                                    if (currentX >= 0 && viewport > 0) scroll.scrollTo((currentX - viewport / 3).coerceAtLeast(0))
+                                }
+                                LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) popupTouch++ }
+                                Box(Modifier.padding(6.dp)) {
+                                    Surface(
+                                        shape = panelShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        tonalElevation = 6.dp,
+                                        shadowElevation = 8.dp,
+                                        modifier = Modifier
+                                            .widthIn(max = maxPanel)
+                                            .onSizeChanged { viewport = it.width }
+                                    ) {
+                                        Row(
+                                            Modifier
+                                                .horizontalScroll(scroll)
+                                                .padding(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            haptics.selection()
-                                            expandedGroup = null
-                                            if (!current) dispatch(SelectLens(variant.id))
+                                            members.forEach { variant ->
+                                                val current = variant.id == state.selectedLensId
+                                                LensButtonFace(
+                                                    displayName = com.rawr.camera.model.TeleOpticalZoom.displayName(variant, state.teleZoomMm),
+                                                    selected = current,
+                                                    enabled = true,
+                                                    state = state,
+                                                    outlined = false,
+                                                    onVariantSurface = true,
+                                                    modifier = Modifier
+                                                        .then(
+                                                            if (current) {
+                                                                Modifier.onGloballyPositioned { currentX = it.positionInParent().x.toInt() }
+                                                            } else {
+                                                                Modifier
+                                                            }
+                                                        )
+                                                        .testTag(CaptureTestTags.lens(variant.id) + "_variant")
+                                                        .captureCombinedClickable(
+                                                            shape = CapturePalette.shape(14.dp),
+                                                            pressedAlpha = 1f,
+                                                            pressedScale = .96f,
+                                                            onLongClickLabel = "${variant.displayName} lens settings",
+                                                            onLongClick = {
+                                                                haptics.selection()
+                                                                expandedGroup = null
+                                                                onOpenLensSettings(variant.id)
+                                                            }
+                                                        ) {
+                                                            haptics.selection()
+                                                            expandedGroup = null
+                                                            if (!current) dispatch(SelectLens(variant.id))
+                                                        }
+                                                        .semantics {
+                                                            contentDescription = "Lens ${variant.displayName}"
+                                                            role = Role.RadioButton
+                                                            selected = current
+                                                        }
+                                                )
+                                            }
                                         }
-                                        .semantics {
-                                            contentDescription = "Lens ${variant.displayName}"
-                                            role = Role.RadioButton
-                                            selected = current
-                                        }
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -428,12 +507,26 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
     LaunchedEffect(state.selectedLensId) {
         if (current != null) prefs.edit().putString(if (onFront) "side:front" else "side:back", current.id).apply()
     }
-    val shape = CapturePalette.shape()
-    Box(
-        Modifier.size(40.dp)
-            .background(if (onFront) CaptureColors.Accent else CaptureFlat.fill(Color(0xFF1E1E1E)), shape)
+    val shape = CapturePalette.shape(14.dp)
+    val containerColor by animateColorAsState(
+        if (onFront) CaptureColors.Accent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        captureColorSpec(),
+        label = "side switch container"
+    )
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = if (onFront) CaptureColors.OnAccent else MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (onFront) 0.dp else 2.dp,
+        shadowElevation = if (onFront) 2.dp else 0.dp,
+        modifier = Modifier
+            .size(40.dp)
             .then(
-                if (enabled) Modifier.captureCombinedClickable(shape = shape) {
+                if (enabled) Modifier.captureCombinedClickable(
+                    shape = shape,
+                    pressedAlpha = 1f,
+                    pressedScale = .96f
+                ) {
                     haptics.selection()
                     val other = all.filter { it.isFrontLens() != onFront }
                     val target = other.firstOrNull { it.id == prefs.getString(if (onFront) "side:back" else "side:front", null) }
@@ -441,15 +534,20 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
                     if (target != null) dispatch(SelectLens(target.id))
                 } else Modifier
             )
-            .semantics { contentDescription = if (onFront) "Switch to the back camera" else "Switch to the front camera" },
-        contentAlignment = Alignment.Center
+            .semantics { contentDescription = if (onFront) "Switch to the back camera" else "Switch to the front camera" }
     ) {
-        androidx.compose.material3.Icon(
-            CameraSwitchIcon,
-            contentDescription = null,
-            tint = if (enabled) Color.White else CaptureColors.Muted,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(
+                CameraSwitchIcon,
+                contentDescription = null,
+                tint = when {
+                    !enabled -> CaptureColors.Muted
+                    onFront -> CaptureColors.OnAccent
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 

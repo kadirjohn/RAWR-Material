@@ -3,6 +3,7 @@ package com.rawr.camera.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -38,7 +39,6 @@ internal object CaptureColors {
     val OnAccent: Color get() = if (Accent.luminance() > .5f) Color.Black else Color.White
     // Rawr 17U fork: neutral on a dark accent (was a fixed pink, also on the Steel and Sage accents).
     val OnAccentSoft: Color get() = if (Accent.luminance() > .5f) Color.Black.copy(alpha = .65f) else Color.White.copy(alpha = .78f)
-    val ViewfinderPanel = Color(0xFF080808).copy(alpha = .66f)
 
     val Line = Color.White.copy(alpha = .085f)
     val StrongLine = Color.White.copy(alpha = .14f)
@@ -82,9 +82,15 @@ internal object CaptureFlat {
     /** GLASS only: a hairline lighter at the top, the edge of frosted glass. */
     val edge: Brush? get() =
         if (glass) Brush.verticalGradient(listOf(Color.White.copy(alpha = .11f), Color.White.copy(alpha = .03f))) else null
-    /** Backing of what opens over the picture (film and look sheets, value tape): the ground, not black. */
-    val sheet: Color get() = if (on) Ground.copy(alpha = if (glass) .70f else .82f) else Color.Black.copy(alpha = .62f)
+    /** The preview is a separate SurfaceView. A smoked fill gives contrast without sampling it. */
+    val sheet: Color get() = if (on && !glass) Ground.copy(alpha = .88f) else Color(0xD4121318)
 }
+
+internal val CaptureSheetShape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+
+internal val CaptureSheetEdge = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = .22f), Color.White.copy(alpha = .05f))
+)
 
 /** Background of a control: the matte panel when [color] is the flat fill, the plain colour otherwise (accent, old look). */
 internal fun Modifier.flatPanel(color: Color, shape: Shape = RectangleShape, overPicture: Boolean = false): Modifier =
@@ -95,12 +101,10 @@ internal fun Modifier.flatPanel(color: Color, shape: Shape = RectangleShape, ove
     }
 
 /** Backing of a sheet over the picture, with the same hairline as the panels in the matte look. */
-internal fun Modifier.flatSheet(shape: Shape, before: Color = Color.Black.copy(alpha = .62f)): Modifier =
-    if (CaptureFlat.on) {
-        background(CaptureFlat.sheet, shape).let { m -> CaptureFlat.edge?.let { m.border(.75.dp, it, shape) } ?: m }
-    } else {
-        background(before, shape)
-    }
+internal fun Modifier.flatSheet(shape: Shape = CaptureSheetShape): Modifier =
+    shadow(4.dp, shape, clip = false)
+        .background(CaptureFlat.sheet, shape)
+        .border(.75.dp, CaptureSheetEdge, shape)
 
 
 internal object CaptureDimens {
@@ -160,6 +164,8 @@ internal object CaptureDimens {
     // V2 compact button strip between ExposureMonitor and the shutter row.
     // Two-line stacked height: value above, icon + label below.
     val CompactParamRowHeight = 30.dp
+    val CompactExposureRowHeight = 44.dp
+    val KeptLandscapeExposureRowHeight = 50.dp
     val CompactParamTwoLineHeight = 46.dp
     val CompactParamRowEdgeInset = 8.dp
     val CompactParamColumnWeights = listOf(1f, 1f, 1f, 1.15f, 1f)

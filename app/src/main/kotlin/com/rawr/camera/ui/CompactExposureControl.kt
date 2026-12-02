@@ -103,6 +103,8 @@ internal fun CompactExposureButton(
     var rawTrackOffsetPx by remember(parameter) { mutableFloatStateOf(0f) }
     var dragging by remember(parameter) { mutableStateOf(false) }
     var gestureIndex by remember(parameter) { mutableIntStateOf(index) }
+    var lastTapMs by remember(parameter) { mutableStateOf(0L) }
+    val doubleTapMs = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
 
     val icon = when (parameter) {
         ExposureParameter.Shutter -> Icons.Outlined.ShutterSpeed
@@ -131,6 +133,11 @@ internal fun CompactExposureButton(
 
     // Single tap (Settings › Control Style): a horizontal slider bar with this axis's values above the row.
     val barLabels = capability.candidates.map { it.displayLabel }
+    val magnetic = capability.magneticSnapAnchorIds.isNotEmpty()
+    val fineStepPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        CaptureDimens.ExposureDetentSpacing.toPx() / if (magnetic) 8f else 1f
+    }
+    val magneticReleasePx = if (magnetic) fineStepPx * 2.25f else fineStepPx
     fun openBar() {
         var lockedForBar = false
         SliderBar.toggle(
@@ -180,28 +187,41 @@ internal fun CompactExposureButton(
         locked = (if (isEv) zeroEvId != null && requestedId != zeroEvId else locked) && !isManualMeter,
         testTag = testTag,
         semanticsDescription = compactExposureDescription(title, valueText, locked, isManualMeter),
-        scaleLabels = capability.candidates.map { it.displayLabel },
+        scaleLabels = barLabels,
         scaleIndex = if (dragging) gestureIndex else seedIndex,
+        fractionalOffset = rawTrackOffsetPx / if (capability.candidates.getOrNull(gestureIndex)?.id in capability.magneticSnapAnchorIds) {
+            magneticReleasePx
+        } else fineStepPx,
         modifier = modifier
             .then(
                 if (isEv && zeroEvId != null && zeroEvIndex != null && !isManualMeter) {
-                    Modifier.pointerInput(capability, zeroEvId) {
+                    Modifier.pointerInput(capability, zeroEvId, CapturePalette.tapSliderBar, doubleTapMs) {
+                        fun resetZeroEv() {
+                            haptics.selection()
+                            gestureIndex = zeroEvIndex
+                            rawTrackOffsetPx = 0f
+                            if (latestRequestedId != zeroEvId) {
+                                dispatch(SetExposureCandidate(parameter, zeroEvId))
+                            }
+                        }
                         detectTapGestures(
                             onTap = {
                                 if (!dragging && CapturePalette.tapSliderBar) {
-                                    haptics.selection()
-                                    openBar()
-                                }
-                            },
-                            onDoubleTap = {
-                                if (!dragging) {
-                                    haptics.selection()
-                                    gestureIndex = zeroEvIndex
-                                    rawTrackOffsetPx = 0f
-                                    if (latestRequestedId != zeroEvId) {
-                                        dispatch(SetExposureCandidate(parameter, zeroEvId))
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    if (now - lastTapMs < doubleTapMs) {
+                                        lastTapMs = 0L
+                                        resetZeroEv()
+                                        SliderBar.close()
+                                    } else {
+                                        lastTapMs = now
+                                        haptics.selection()
+                                        openBar()
                                     }
                                 }
+                            },
+                            // Omit onDoubleTap when tapSliderBar is on so onTap fires immediately on release without waiting 300ms.
+                            onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
+                                if (!dragging) resetZeroEv()
                             },
                             onLongPress = {
                                 // EV has no auto/manual mode distinction: long-press
@@ -211,21 +231,30 @@ internal fun CompactExposureButton(
                         )
                     }
                 } else if (!isEv && interactive) {
-                    Modifier.pointerInput(parameter, capability.candidates.size) {
+                    Modifier.pointerInput(parameter, capability.candidates.size, CapturePalette.tapSliderBar, doubleTapMs) {
+                        fun unlockToAuto() {
+                            CaptureTransitions.unlockModeFor(parameter, latestMode, latestSupportedModes)?.let {
+                                haptics.selection()
+                                dispatch(SetExposureMode(it))
+                            }
+                        }
                         detectTapGestures(
                             onTap = {
                                 if (!dragging && CapturePalette.tapSliderBar) {
-                                    haptics.selection()
-                                    openBar()
-                                }
-                            },
-                            onDoubleTap = {
-                                if (!dragging) {
-                                    CaptureTransitions.unlockModeFor(parameter, latestMode, latestSupportedModes)?.let {
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    if (now - lastTapMs < doubleTapMs) {
+                                        lastTapMs = 0L
+                                        unlockToAuto()
+                                        SliderBar.close()
+                                    } else {
+                                        lastTapMs = now
                                         haptics.selection()
-                                        dispatch(SetExposureMode(it))
+                                        openBar()
                                     }
                                 }
+                            },
+                            onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
+                                if (!dragging) unlockToAuto()
                             },
                             onLongPress = {
                                 if (!dragging) {
@@ -243,11 +272,7 @@ internal fun CompactExposureButton(
             )
             .then(
                 if (interactive) {
-                    Modifier.pointerInput(state.orientation, parameter, capability.candidates.size) {
-                        val detentPx = CaptureDimens.ExposureDetentSpacing.toPx()
-                        val magnetic = capability.magneticSnapAnchorIds.isNotEmpty()
-                        val fineStepPx = if (magnetic) detentPx / 8f else detentPx
-                        val magneticReleasePx = if (magnetic) fineStepPx * 2.25f else fineStepPx
+                    Modifier.pointerInput(state.orientation, parameter, capability, fineStepPx) {
                         detectDragGestures(
                             onDragStart = {
                                 dragging = true

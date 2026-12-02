@@ -5,9 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.Layout
+import com.rawr.camera.ui.icons.rounded.Info
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.background
@@ -46,7 +49,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -65,8 +67,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal val SettingsContentWidth = 720.dp
-internal val SettingsSectionSpacing = 8.dp
-internal val SettingsCardShape = RoundedCornerShape(12.dp)
+internal val SettingsSectionSpacing = 14.dp
+internal val SettingsCardShape = RoundedCornerShape(20.dp)
 
 /**
  * Single rhythm for every settings row. Every item in a card sits on the
@@ -101,6 +103,7 @@ internal val LocalSettingsScrollSession = compositionLocalOf<SettingsScrollSessi
 
 /** Tag of the enclosing row or slider, so its ⓘ / −/+ / value children can derive `<tag>_info` etc. */
 internal val LocalSettingsControlTag = compositionLocalOf<String?> { null }
+private val LocalSettingsCardGroup = compositionLocalOf { false }
 
 /**
  * Automation tag for a control whose caller passed none: `settings_<kind>_<page>_<slug(name)>`, e.g.
@@ -184,11 +187,10 @@ internal fun SettingsGroup(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().then(settingsHighlightModifier(title)).padding(start = SettingsRowHorizontalPadding)
             ) {
-                // Rawr 17U fork: grey section titles and values - the accent is kept for what is on or chosen
                 Text(
-                    tr(title).uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tr(title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
                 if (description != null) SettingsInfoButton(title, description)
@@ -201,12 +203,51 @@ internal fun SettingsGroup(
                 modifier = Modifier.padding(horizontal = SettingsRowHorizontalPadding)
             )
         }
-        Surface(
-            shape = SettingsCardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 0.dp
-        ) {
-            Column(content = content)
+        SettingsCardRows(content)
+    }
+}
+
+private data class SettingsCardRow(val top: Int, val height: Int, val shape: RoundedCornerShape)
+
+/** Rounds the first and last visible rows while keeping existing SettingsGroup caller content. */
+@Composable
+private fun SettingsCardRows(content: @Composable ColumnScope.() -> Unit) {
+    val fill = MaterialTheme.colorScheme.surfaceContainerLow
+    var rows by remember { mutableStateOf<List<SettingsCardRow>>(emptyList()) }
+    Column {
+        val groupScope = this
+        CompositionLocalProvider(LocalSettingsCardGroup provides true) {
+            Layout(
+                content = { groupScope.content() },
+                modifier = Modifier.fillMaxWidth().clip(SettingsCardShape).drawBehind {
+                    rows.forEach { row ->
+                        translate(top = row.top.toFloat()) {
+                            drawOutline(row.shape.createOutline(Size(size.width, row.height.toFloat()), layoutDirection, this), fill)
+                        }
+                    }
+                }
+            ) { measurables, constraints ->
+                val placeables = measurables.map {
+                    it.measure(constraints.copy(minHeight = 0))
+                }.filter { it.height > 0 }
+                val gap = 2.dp.roundToPx()
+                var top = 0
+                val measuredRows = placeables.mapIndexed { index, row ->
+                    val upper = if (index == 0) 20.dp else 6.dp
+                    val lower = if (index == placeables.lastIndex) 20.dp else 6.dp
+                    SettingsCardRow(top, row.height, RoundedCornerShape(upper, upper, lower, lower)).also {
+                        top += row.height + gap
+                    }
+                }
+                val height = (top - gap).coerceIn(constraints.minHeight, constraints.maxHeight)
+                layout(constraints.maxWidth, height) {
+                    rows = measuredRows
+                    placeables.forEachIndexed { index, row ->
+                        val placement = measuredRows[index]
+                        row.placeRelative(0, placement.top)
+                    }
+                }
+            }
         }
     }
 }
@@ -228,6 +269,7 @@ internal fun SettingsRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .then(if (LocalSettingsCardGroup.current) Modifier.clip(RoundedCornerShape(6.dp)) else Modifier)
                 .then(settingsHighlightModifier(title))
                 .testTag(tag)
                 .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
@@ -236,18 +278,24 @@ internal fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = SettingsRowHorizontalPadding)
-            )
+            Box(
+                Modifier.size(38.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     tr(title),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     color =
                         if (enabled) {
                             MaterialTheme.colorScheme.onSurface
@@ -263,7 +311,7 @@ internal fun SettingsRow(
             if (value != null) {
                 Text(
                     tr(value),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.bodyMedium,
                     color =
                         if (enabled) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -316,6 +364,7 @@ internal fun SettingsSelectionRow(
 
 @Composable
 internal fun SettingDivider() {
+    if (LocalSettingsCardGroup.current) return
     HorizontalDivider(
         modifier = Modifier.padding(start = SettingsRowHorizontalPadding),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .36f)
@@ -604,31 +653,22 @@ private fun SettingsSliderTrack(
 /** One-step fine adjustment beside a slider. */
 @Composable
 private fun SliderNudge(symbol: String, enabled: Boolean, tag: Modifier, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        contentPadding = PaddingValues(0.dp),
-        modifier = tag.size(36.dp, 32.dp)
-    ) {
-        Text(symbol, style = MaterialTheme.typography.titleSmall)
+    IconButton(onClick = onClick, enabled = enabled, modifier = tag.size(44.dp)) {
+        Text(symbol, style = MaterialTheme.typography.titleLarge)
     }
 }
 
-/** Switch at 75% so it sits inside a compact row; the row keeps the touch target. */
 @Composable
 internal fun CompactSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, enabled: Boolean = true) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Box(Modifier.size(40.dp, 24.dp), contentAlignment = Alignment.Center) {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                enabled = enabled,
-                modifier = Modifier
-                    .then(LocalSettingsControlTag.current?.let { Modifier.testTag("${it}_switch") } ?: Modifier)
-                    .scale(.75f)
-            )
-        }
-    }
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        modifier = LocalSettingsControlTag.current?.let { Modifier.testTag("${it}_switch") } ?: Modifier,
+        thumbContent = if (checked) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
+        } else null
+    )
 }
 
 /** Single-choice marker: a check on the selected row, nothing elsewhere. */
@@ -651,15 +691,10 @@ internal fun SelectedCheck(selected: Boolean, enabled: Boolean = true) {
 internal fun SettingsInfoButton(title: String, text: String) {
     var open by remember { mutableStateOf(false) }
     val tag = LocalSettingsControlTag.current ?: controlTag("row", title)
-    Text(
-        "ⓘ",
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f),
-        modifier = Modifier
-            .testTag("${tag}_info")
-            .clickable(onClickLabel = "About $title") { open = true }
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
+    IconButton(onClick = { open = true }, modifier = Modifier.testTag("${tag}_info").size(44.dp)) {
+        Icon(Icons.Rounded.Info, contentDescription = "${tr("About")} ${tr(title)}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+    }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -693,11 +728,6 @@ internal fun <T> CompactChoiceRow(values: List<T>, selected: T, label: (T) -> St
     )
 }
 
-/**
- * 28dp joined segment bar in the Renderer's boxed style: thin outline,
- * tinted fill + accent text on selected segments. Stands in for Material
- * segmented buttons, chips and button rows, which run 36-40dp tall.
- */
 @Composable
 internal fun CompactSegments(
     labels: List<String>,
@@ -706,79 +736,33 @@ internal fun CompactSegments(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val shape = RoundedCornerShape(6.dp)
-    val outline = MaterialTheme.colorScheme.outlineVariant
-    // Segment bars have no title of their own, so the group is identified by its labels.
     val tag = controlTag("seg", labels.joinToString("_"))
-    Row(
-        modifier
-            .testTag(tag)
-            .fillMaxWidth()
+    SingleChoiceSegmentedButtonRow(
+        modifier.testTag(tag).fillMaxWidth()
             .padding(horizontal = SettingsSliderHorizontalPadding, vertical = SettingsSliderVerticalPadding)
-            .height(28.dp)
-            .clip(shape)
-            .border(1.dp, outline, shape)
     ) {
         labels.forEachIndexed { index, text ->
-            if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(outline))
-            CompactSegmentCell(text, isSelected(index), enabled, Modifier.weight(1f).testTag("${tag}_${SettingsTestTags.slug(text)}")) { onClick(index) }
+            SegmentedButton(
+                selected = isSelected(index),
+                onClick = { onClick(index) },
+                shape = SegmentedButtonDefaults.itemShape(index, labels.size),
+                modifier = Modifier.testTag("${tag}_${SettingsTestTags.slug(text)}"),
+                enabled = enabled,
+                icon = {}
+            ) {
+                Text(tr(text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
 
-/** Standalone 28dp pill for wrapped chip groups (film stocks, presets). */
 @Composable
 internal fun CompactPill(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
-    CompactSegmentCell(
-        text,
-        selected,
-        true,
-        modifier
-            .testTag(controlTag("pill", text))
-            .height(28.dp)
-            .clip(shape)
-            .border(
-                1.dp,
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .6f) else MaterialTheme.colorScheme.outlineVariant,
-                shape
-            ),
-        horizontalPadding = 10.dp,
-        onClick = onClick
+    FilterChip(
+        selected = selected, onClick = onClick,
+        label = { Text(tr(text), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = modifier.testTag(controlTag("pill", text))
     )
-}
-
-@Composable
-private fun CompactSegmentCell(
-    text: String,
-    selected: Boolean,
-    enabled: Boolean,
-    modifier: Modifier,
-    horizontalPadding: Dp = 4.dp,
-    onClick: () -> Unit
-) {
-    val primary = MaterialTheme.colorScheme.primary
-    Box(
-        modifier
-            .fillMaxHeight()
-            .background(if (selected) primary.copy(alpha = .16f) else androidx.compose.ui.graphics.Color.Transparent)
-            .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = horizontalPadding),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            tr(text),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
-            color = when {
-                !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
-                selected -> primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
 }
 
 @Composable

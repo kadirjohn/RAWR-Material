@@ -386,8 +386,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun configurePeakDisplayMode() {
+        val currentDisplay = display ?: return
+        val active = currentDisplay.mode
+        val best = currentDisplay.supportedModes
+            .filter { it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        val lp = window.attributes
+        if (lp.preferredDisplayModeId != best.modeId || lp.preferredRefreshRate != best.refreshRate) {
+            lp.preferredDisplayModeId = best.modeId
+            lp.preferredRefreshRate = best.refreshRate
+            window.attributes = lp
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        configurePeakDisplayMode()
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN,
+            android.view.MotionEvent.ACTION_POINTER_DOWN,
+            android.view.MotionEvent.ACTION_MOVE,
+            android.view.MotionEvent.ACTION_UP -> com.rawr.camera.ui.TouchRefreshBoost.poke()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onStart() {
         super.onStart()
+        configurePeakDisplayMode()
         started = true
         voicePermissionRefused = false
         refreshVoiceShutter()
@@ -602,6 +632,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        com.rawr.camera.ui.TouchRefreshBoost.clear()
         captureViewModel.foreground.pause(this)
         started = false
         voiceShutter?.stop()

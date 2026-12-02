@@ -1,7 +1,6 @@
 package com.rawr.camera.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,15 +39,25 @@ internal val CapturePillRippleShape: Shape = RoundedCornerShape(CaptureDimens.Co
 @Composable
 internal fun Modifier.capturePressDim(
     interactionSource: MutableInteractionSource,
-    pressedAlpha: Float = .6f
+    pressedAlpha: Float = .82f,
+    pressedScale: Float = .94f
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val alpha by animateFloatAsState(
         targetValue = if (pressed) pressedAlpha else 1f,
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = snappySpring(),
         label = "capturePressDim"
     )
-    return graphicsLayer { this.alpha = alpha }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = snappySpring(),
+        label = "capturePressScale"
+    )
+    return graphicsLayer {
+        this.alpha = alpha.coerceIn(0f, 1f)
+        scaleX = scale
+        scaleY = scale
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -58,12 +67,13 @@ internal fun Modifier.captureClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
+    pressedScale: Float = .94f,
     onClick: () -> Unit
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     return this
         .clip(shape)
-        .capturePressDim(interactionSource)
+        .capturePressDim(interactionSource, pressedScale = pressedScale)
         .combinedClickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true),
@@ -81,6 +91,8 @@ internal fun Modifier.captureCombinedClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
+    pressedAlpha: Float = .82f,
+    pressedScale: Float = .94f,
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
@@ -89,7 +101,7 @@ internal fun Modifier.captureCombinedClickable(
     val interactionSource = remember { MutableInteractionSource() }
     return this
         .clip(shape)
-        .capturePressDim(interactionSource)
+        .capturePressDim(interactionSource, pressedAlpha = pressedAlpha, pressedScale = pressedScale)
         .combinedClickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true),

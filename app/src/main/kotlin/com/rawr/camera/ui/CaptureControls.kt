@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.layout
 import com.rawr.camera.i18n.tr
 import android.net.Uri
 import android.util.Size
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -26,7 +27,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
@@ -125,13 +125,9 @@ internal fun CaptureControls(
                 .padding(horizontal = if (PanelPlace.sideways) 4.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Rawr 17U fork, regrouped capture screen: the tape of the value in hand opens here, in place of the lens
-            // row (which keeps its room, hidden), so the picture stays whole.
-            androidx.compose.runtime.SideEffect { SliderBar.inControls = tight }
-            val teleTape = tight && SliderBar.spec == null && !TeleZoomSheetState.alwaysOnNow && TeleZoomSheetState.barShown &&
-                TeleZoomSheetState.shownStyle.aboveRow && state.teleZoomAvailable() && !state.whiteBalancePanelOpen &&
-                !LookSheetState.open
-            val tape = ((tight && SliderBar.spec != null) || teleTape) && !panelOpen
+            val lensAlpha by animateFloatAsState(
+                if (panelOpen) 0f else 1f, indicatorSpring(), label = "lens visibility"
+            )
             Box(
                 Modifier.fillMaxWidth()
                     .onGloballyPositioned { if (tight) PanelPlace.lensRowPx = it.size.height }
@@ -145,15 +141,14 @@ internal fun CaptureControls(
                     state = state,
                     dispatch = dispatch,
                     onOpenLensSettings = onOpenLensSettings,
-                    enabled = !recordingLock && !tape && !panelOpen,
-                    modifier = Modifier.graphicsLayer { alpha = if (tape || panelOpen) 0f else selectorsAlpha }
-                )
-                if (tape) {
-                    Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } }) {
-                        if (teleTape) TeleZoomSheet(state, dispatch, Modifier.fillMaxSize(), inPlace = true)
-                        else SliderBarView(Modifier.fillMaxSize(), inPlace = true)
+                    enabled = !recordingLock && !panelOpen,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = lensAlpha.coerceIn(0f, 1f) * selectorsAlpha
+                        scaleX = .95f + lensAlpha * .05f
+                        scaleY = scaleX
                     }
-                }
+                )
+
             }
             if (PanelPlace.sideways) {
                 // U6, the narrow panel beside the picture. Photo: multiframe, FILM and LOOK in one row, then the
@@ -359,38 +354,41 @@ internal fun LensSelector(
     buttons: Boolean = false
 ) {
     val haptics = LocalCaptureHaptics.current
-    // Scrolls sideways when a long lens list exceeds the screen width.
+    val lenses = com.rawr.camera.model.TeleOpticalZoom.visibleLenses(state.capabilities.lenses)
+    val indicator = remember { CaptureSelectionIndicator() }
+    val buttonShape = RoundedCornerShape(10.dp)
     Row(
-        modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).captureSelectionTrack(
+            indicator,
+            lenses.map { it.id },
+            state.selectedLensId,
+            buttonShape,
+            CaptureColors.Accent.copy(alpha = if (buttons) {
+                if (enabled) 1f else .45f
+            } else .16f),
+            if (buttons) CaptureFlat.fill(Color(0xFF141414)) else Color.Transparent
+        ),
         horizontalArrangement = Arrangement.spacedBy(if (buttons) 6.dp else 3.dp)
     ) {
-        // Rawr 17U fork: one tele button (TeleOpticalZoom.visibleLenses).
-        com.rawr.camera.model.TeleOpticalZoom.visibleLenses(state.capabilities.lenses).forEach { lens ->
+        lenses.forEach { lens ->
             val lensSelected = state.selectedLensId == lens.id
-            val buttonShape = RoundedCornerShape(10.dp)
+            val topColor by animateColorAsState(
+                (if (lensSelected) CaptureColors.OnAccent else Color.White).copy(alpha = if (enabled) 1f else .5f),
+                captureColorSpec(), label = "lens label"
+            )
+            val detailColor by animateColorAsState(
+                (if (lensSelected) CaptureColors.OnAccentSoft else Color(0xFF8C8C8C)).copy(alpha = if (enabled) 1f else .5f),
+                captureColorSpec(), label = "lens detail"
+            )
+            val bareColor by animateColorAsState(
+                if (lensSelected) CaptureColors.Accent.copy(alpha = if (enabled) 1f else .45f)
+                else Color.White.copy(alpha = if (enabled) .38f else .18f),
+                captureColorSpec(), label = "classic lens label"
+            )
             Box(
-                Modifier
+                Modifier.captureSelectionOption(indicator, lens.id)
                     .widthIn(min = if (buttons) 44.dp else 32.dp)
                     .height(if (buttons) 44.dp else 28.dp)
-                    .then(
-                        if (buttons) {
-                            Modifier
-                                .flatPanel(
-                                    if (lensSelected) {
-                                        CaptureColors.Accent.copy(alpha = if (enabled) 1f else .45f)
-                                    } else {
-                                        CaptureFlat.fill(Color(0xFF141414))
-                                    },
-                                    buttonShape
-                                ).border(
-                                    1.dp,
-                                    if (lensSelected) Color.Transparent else CaptureFlat.outline(Color(0xFF262626)),
-                                    buttonShape
-                                )
-                        } else {
-                            Modifier
-                        }
-                    )
                     .testTag(CaptureTestTags.lens(lens.id))
                     .then(
                         if (enabled) {
@@ -425,14 +423,13 @@ internal fun LensSelector(
                     val split = name.indexOf(' ')
                     val top = if (split > 0) name.substring(0, split) else name
                     val bottom = if (split > 0) name.substring(split + 1).trim() else ""
-                    val dim = if (enabled) 1f else .5f
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.uprightInLandscape(state.orientation)
                     ) {
                         Text(
                             top,
-                            color = (if (lensSelected) Color.White else Color.White.copy(alpha = .9f)).copy(alpha = dim),
+                            color = topColor,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                             lineHeight = 16.sp,
@@ -441,7 +438,7 @@ internal fun LensSelector(
                         if (bottom.isNotEmpty()) {
                             Text(
                                 bottom,
-                                color = (if (lensSelected) CaptureColors.OnAccentSoft else Color(0xFF8C8C8C)).copy(alpha = dim),
+                                color = detailColor,
                                 fontFamily = CaptureMono,
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
@@ -453,14 +450,7 @@ internal fun LensSelector(
                 } else {
                 Text(
                     com.rawr.camera.model.TeleOpticalZoom.displayName(lens, state.teleZoomMm),
-                    color =
-                        if (state.selectedLensId ==
-                            lens.id
-                        ) {
-                            if (enabled) CaptureColors.Accent else CaptureColors.Accent.copy(alpha = .45f)
-                        } else {
-                            Color.White.copy(alpha = if (enabled) .38f else .18f)
-                        },
+                    color = bareColor,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -485,31 +475,34 @@ internal fun ModeSelectorStrip(
     enabled: Boolean = true
 ) {
     val haptics = LocalCaptureHaptics.current
-    // Rawr 17U fork: PHOTO / VIDEO as a capsule with the active mode filled in the accent colour (was two text labels).
+    val indicator = remember { CaptureSelectionIndicator() }
+    val shape = RoundedCornerShape(50)
     Row(
         modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
-            .flatPanel(CaptureFlat.fill(Color(0xFF1A1A1A)), RoundedCornerShape(50))
-            .padding(3.dp),
+            .flatPanel(CaptureFlat.fill(Color(0xFF1A1A1A)), shape)
+            .padding(3.dp)
+            .captureSelectionTrack(
+                indicator,
+                CaptureMode.entries.map { it.name },
+                state.captureMode.name,
+                shape,
+                CaptureColors.Accent.copy(alpha = if (enabled) 1f else .45f)
+            ),
         horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CaptureMode.entries.forEach { mode ->
             val isSelected = state.captureMode == mode
             val label = tr(if (mode == CaptureMode.Photo) "PHOTO" else "VIDEO")
+            val labelColor by animateColorAsState(
+                if (isSelected) CaptureColors.OnAccent.copy(alpha = if (enabled) 1f else .6f)
+                else Color.White.copy(alpha = if (enabled) .45f else .18f),
+                captureColorSpec(), label = "mode label"
+            )
             Box(
-                Modifier
+                Modifier.captureSelectionOption(indicator, mode.name)
                     .height(28.dp)
-                    .then(
-                        if (isSelected) {
-                            Modifier.background(
-                                if (enabled) CaptureColors.Accent else CaptureColors.Accent.copy(alpha = .45f),
-                                RoundedCornerShape(50)
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
                     .padding(horizontal = 16.dp)
                     .testTag(CaptureTestTags.captureMode(mode.name))
                     .then(
@@ -535,12 +528,7 @@ internal fun ModeSelectorStrip(
             ) {
                 Text(
                     label,
-                    // On the accent fill: black on a light accent (MONO), white on a dark one.
-                    color = if (isSelected) {
-                        CaptureColors.OnAccent.copy(alpha = if (enabled) 1f else .6f)
-                    } else {
-                        Color.White.copy(alpha = if (enabled) .45f else .18f)
-                    },
+                    color = labelColor,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -576,13 +564,13 @@ internal fun Shutter(
     }
     var pressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) .94f else 1f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (pressed) .90f else 1f,
+        animationSpec = snappySpring(),
         label = "shutterPressScale"
     )
     val pressAlpha by animateFloatAsState(
-        targetValue = if (pressed) .6f else 1f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (pressed) .82f else 1f,
+        animationSpec = snappySpring(),
         label = "shutterPressAlpha"
     )
     Box(
@@ -592,7 +580,7 @@ internal fun Shutter(
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
-                alpha = pressAlpha
+                alpha = pressAlpha.coerceIn(0f, 1f)
             }
             .border(2.dp, Color.White.copy(alpha = .86f), CircleShape)
             .semantics {

@@ -44,6 +44,7 @@ __pycache__/
 *.nbi
 
 /tmp/
+/plans/
 
 # Regenerated native validation outputs (tonemap_engine/test_all.sh)
 /native/tonemap_engine/*_out/

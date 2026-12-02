@@ -89,7 +89,12 @@
             android:name=".storage.ZslBundleExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <activity android:name=".settings.SettingsActivity" android:exported="false" android:label="@string/settings_title" />
+        <activity
+            android:name=".settings.SettingsActivity"
+            android:exported="false"
+            android:enableOnBackInvokedCallback="true"
+            android:label="@string/settings_title"
+            android:theme="@style/Theme.SettingsBaseline" />
         <!-- Rawr 17U fork: LOFIC camera of the Xiaomi 17 Ultra main camera (Anton Tretiakov's X17U LOFIC RAW). -->
         <activity
             android:name=".lofic.LoficActivity"

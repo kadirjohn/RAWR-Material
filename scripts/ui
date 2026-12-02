@@ -9,17 +9,20 @@ dump is enough to find, tap and check a control. Commands:
 
   ui state [-a]            visible tagged/labelled nodes (-a: every node of the app)
   ui tap <sel>             tap the centre of a node
+  ui hold <sel> [ms]       press and hold a node (default 650 ms)
+  ui drag <sel> <dir>      drag from the centre of a tagged control
   ui scroll <sel> [up|down|left|right]  scroll a tagged container (default down)
   ui text <sel>            print a node's text / description / flags
   ui wait <sel> [-g] [-t S]  wait until visible (-g: until gone), default 10 s
   ui open <section>        deep-link Settings, e.g. Image, Capture, FilmSim
-  ui app | stop | back | home [--gesture]  launch / stop / Back / system Home
+  ui app [sel] | stop     launch, optionally wait for a non-debug selector, or stop
+  ui back [--gesture] | home [--gesture]  system Back / Home
   ui shot [name]           screenshot to tmp/ui/<name>.png, downscaled
   ui audit                 clickable nodes with no id (the "needs a tag" list)
   ui seq "tap a" "wait b"  several commands in one call; stops at the first failure
 
 <sel> is a resource-id, or `text:Foo` / `desc:Foo` (exact match) for untagged controls.
-Env: UI_PKG (default com.rawr.camera.debug), ANDROID_SERIAL for multiple devices.
+Env: UI_PKG (default x17u.rawr.camera.redesigned.debug), ANDROID_SERIAL for multiple devices.
 Always `ui stop` when done: an open camera app drains the battery and heats the phone.
 """
 import difflib
@@ -32,7 +35,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PKG = os.environ.get("UI_PKG", "com.rawr.camera.debug")
+PKG = os.environ.get("UI_PKG", "x17u.rawr.camera.redesigned.debug")
 SHOTS = Path(__file__).resolve().parent.parent / "tmp" / "ui"
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 
@@ -88,15 +91,18 @@ def fold_labels(nodes: list[Node]) -> list[Node]:
 
 
 def dump() -> list[Node]:
-    for _ in range(3):
-        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+    last_error = ""
+    for options in ((), ("--compressed",), ()):
+        raw = adb("exec-out", "uiautomator", "dump", *options, "/dev/tty", check=False)
         start = raw.find("<?xml")
         if start >= 0:
             end = raw.rfind("</hierarchy>") + len("</hierarchy>")
             nodes = [Node(e) for e in ET.fromstring(raw[start:end]).iter("node")]
             return [n for n in nodes if n.pkg == PKG]
+        last_error = raw.strip()
         time.sleep(0.4)
-    raise UiError("uiautomator dump failed (device asleep or locked?)")
+    detail = last_error.splitlines()[-1] if last_error else "no hierarchy returned"
+    raise UiError(f"uiautomator dump failed: {detail}")
 
 
 def match(n: Node, sel: str) -> bool:
@@ -140,6 +146,27 @@ def cmd_tap(args):
     n = require(dump(), args[0])
     adb("shell", "input", "tap", str(n.center[0]), str(n.center[1]))
     print(f"tap {args[0]} @{n.center[0]},{n.center[1]}")
+
+
+def cmd_hold(args):
+    if not 1 <= len(args) <= 2 or (len(args) == 2 and not args[1].isdigit()):
+        raise UiError("hold needs a selector and optional duration in milliseconds")
+    x, y = require(dump(), args[0]).center
+    duration = args[1] if len(args) == 2 else "650"
+    adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), duration)
+    print(f"hold {args[0]} for {duration} ms")
+
+
+def cmd_drag(args):
+    directions = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
+    if len(args) != 2 or args[1] not in directions:
+        raise UiError("drag needs a selector and left|right|up|down")
+    left, top, right, bottom = require(dump(), args[0]).bounds
+    x, y = (left + right) // 2, (top + bottom) // 2
+    dx, dy = directions[args[1]]
+    adb("shell", "input", "swipe", str(x), str(y),
+        str(x + dx * (right - left) * 2 // 5), str(y + dy * (bottom - top) * 2 // 5), "280")
+    print(f"drag {args[0]} {args[1]}")
 
 
 def cmd_scroll(args):
@@ -208,9 +235,11 @@ def cmd_open(args):
     time.sleep(1.2)  # the outgoing page is still animating away; dumping now can mix both
 
 
-def cmd_app(_):
+def cmd_app(args):
+    if len(args) > 1:
+        raise UiError("app takes at most one selector")
     adb("shell", "am", "start", "-n", f"{PKG}/com.rawr.camera.MainActivity")
-    cmd_wait(["capture_viewfinder", "-t", "10"])
+    cmd_wait([args[0] if args else "capture_viewfinder", "-t", "10"])
 
 
 def cmd_stop(_):
@@ -218,19 +247,31 @@ def cmd_stop(_):
     print(f"stopped {PKG}")
 
 
-def cmd_back(_):
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    print("back")
+def cmd_back(args):
+    if args == ["--gesture"]:
+        width, height = display_size()
+        y = str(height // 2)
+        adb("shell", "input", "swipe", "2", y, str(width * 45 // 100), y, "380")
+        print("back gesture")
+    elif not args:
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        print("back")
+    else:
+        raise UiError("usage: ui back [--gesture]")
+
+
+def display_size():
+    sizes = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    if not sizes:
+        raise UiError("cannot determine display size for system gesture")
+    return tuple(map(int, sizes[-1]))
 
 
 def cmd_home(args):
     if args == ["--gesture"]:
         # System navigation has no app testTag. Derive its edge gesture from
         # the current display size; never use coordinates to select app controls.
-        sizes = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
-        if not sizes:
-            raise UiError("cannot determine display size for system Home gesture")
-        width, height = map(int, sizes[-1])
+        width, height = display_size()
         adb("shell", "input", "swipe", str(width // 2), str(height - 2),
             str(width // 2), str(height * 55 // 100), "250")
         print("home gesture")
@@ -259,7 +300,7 @@ def cmd_audit(_):
     print(f"{len(bare)} clickable node(s) without a tag")
 
 
-COMMANDS = {"state": cmd_state, "tap": cmd_tap, "text": cmd_text, "scroll": cmd_scroll, "wait": cmd_wait, "open": cmd_open,
+COMMANDS = {"state": cmd_state, "tap": cmd_tap, "hold": cmd_hold, "drag": cmd_drag, "text": cmd_text, "scroll": cmd_scroll, "wait": cmd_wait, "open": cmd_open,
             "app": cmd_app, "stop": cmd_stop, "back": cmd_back, "home": cmd_home, "shot": cmd_shot, "audit": cmd_audit}
 
 

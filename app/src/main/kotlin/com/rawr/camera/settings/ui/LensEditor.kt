@@ -114,7 +114,7 @@ import com.rawr.camera.ui.icons.rounded.Close
 import java.util.Locale
 
 @Composable
-internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatch: SettingsDispatch) {
+internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatch: SettingsDispatch, active: Boolean = true) {
     val hardware = LocalLensHardware.current
     val lenses = state.values.effectiveLensProfiles(hardware.deviceDefaults)
     val original = lensName?.let { name -> lenses.firstOrNull { it.name.equals(name, ignoreCase = true) } }
@@ -166,8 +166,8 @@ internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatc
     val requestBack = {
         if (dirty || importingDcp) confirmDiscard = true else dispatch.invoke(NavigateBack)
     }
-    BackHandler(onBack = requestBack)
-    BackHandler(enabled = showAdvanced) { showAdvanced = false }
+    BackHandler(enabled = active && (dirty || importingDcp), onBack = requestBack)
+    BackHandler(enabled = active && showAdvanced) { showAdvanced = false }
 
     if (showAdvanced) {
         SettingsPageContainer(testTag = SettingsTestTags.sectionRoot("LensAdvanced")) {

@@ -164,17 +164,16 @@ internal fun CaptureTopPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(15.dp)
     Surface(
         modifier =
             modifier
                 .padding(10.dp)
                 .widthIn(max = 360.dp)
                 .uprightPanelInLandscape(orientation),
-        shape = shape,
-        color = CaptureColors.ViewfinderPanel,
-        border = BorderStroke(1.dp, CaptureColors.Line),
-        shadowElevation = 0.dp
+        shape = CaptureSheetShape,
+        color = CaptureFlat.sheet,
+        border = BorderStroke(.75.dp, CaptureSheetEdge),
+        shadowElevation = 4.dp
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(

@@ -7,14 +7,20 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.widget.Toast
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.rawr.camera.MainActivity
+import com.rawr.camera.i18n.tr
 import com.rawr.camera.settings.architecture.ImportLutStage
 import com.rawr.camera.settings.architecture.OpenLensEditor
 import com.rawr.camera.settings.architecture.OpenSection
@@ -27,16 +33,19 @@ import com.rawr.camera.settings.preferences.BackupSection
 import com.rawr.camera.settings.preferences.GpuDriverFileStore
 import com.rawr.camera.settings.preferences.LutProfileFileStore
 import com.rawr.camera.settings.ui.AndroidLensHardware
+import com.rawr.camera.settings.ui.BackupDialog
+import com.rawr.camera.settings.ui.BackupDialogContent
 import com.rawr.camera.settings.ui.SettingsRoute
+import com.rawr.camera.settings.ui.SettingsTheme
 import com.rawr.camera.storage.PickFile
 import com.rawr.camera.storage.launchPicker
-import com.rawr.camera.ui.CaptureTheme
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 class SettingsActivity : ComponentActivity() {
     private val viewModel: SettingsViewModel by viewModels()
     private var pendingLutTargetProfileId: String? = null
+    private var backupDialog by mutableStateOf<BackupDialog?>(null)
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (!granted) {
@@ -114,7 +123,10 @@ class SettingsActivity : ComponentActivity() {
         com.rawr.camera.integration.GripSettings.load(this) // Rawr 17U fork: Photography Kit page
         com.rawr.camera.video.VideoCodecSettings.load(this) // Rawr 17U fork: Video > Codec
         backupExportSelection.restore(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         if (savedInstanceState == null) {
             runCatching { SettingsSection.valueOf(intent.getStringExtra(EXTRA_SECTION) ?: "") }
                 .getOrNull()
@@ -126,7 +138,7 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         setContent {
-            CaptureTheme {
+            SettingsTheme {
                 SettingsRoute(
                     viewModel.controller,
                     onExitSettings = ::returnToCapture,
@@ -139,6 +151,7 @@ class SettingsActivity : ComponentActivity() {
                     onRequestSaveNotificationPermission = ::requestSaveNotificationPermission,
                     lensHardware = lensHardware
                 )
+                backupDialog?.let { BackupDialogContent(it) { backupDialog = null } }
             }
         }
     }
@@ -151,6 +164,12 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         validateSaveLocationGrant()
+    }
+
+    override fun onDestroy() {
+        (backupDialog as? BackupDialog.Sections)?.onCancel?.invoke()
+        backupDialog = null
+        super.onDestroy()
     }
 
     /**
@@ -228,25 +247,11 @@ class SettingsActivity : ComponentActivity() {
         onCancel: () -> Unit = {},
         onChosen: (Set<BackupSection>) -> Unit
     ) {
-        val checked = offered.map { it.defaultOn }.toBooleanArray()
-        android.app.AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMultiChoiceItems(offered.map { it.label }.toTypedArray(), checked) { _, which, on -> checked[which] = on }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> onCancel() }
-            .setOnCancelListener { onCancel() }
-            .setPositiveButton(action) { _, _ ->
-                val chosen = offered.filterIndexed { i, _ -> checked[i] }.toSet()
-                if (chosen.isEmpty()) {
-                    onCancel()
-                    Toast.makeText(this, "Nothing selected", Toast.LENGTH_SHORT).show()
-                } else {
-                    onChosen(chosen)
-                }
-            }.show()
+        backupDialog = BackupDialog.Sections(title, action, offered, onCancel, onChosen)
     }
 
     private fun chooseExportSections() {
-        chooseSections("Export backup", "Choose folder", BackupSection.entries) {
+        chooseSections(tr("Export backup"), "Choose folder", BackupSection.entries) {
             backupExportSelection.sections = it
             launchFolderPicker(backupExportFolderPicker)
         }
@@ -309,10 +314,7 @@ class SettingsActivity : ComponentActivity() {
             Toast.makeText(this, "No backup zip in that folder", Toast.LENGTH_LONG).show()
             return
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Restore backup")
-            .setItems(backups.map { it.first }.toTypedArray()) { _, which -> confirmRestore(backups[which].first, backups[which].third) }
-            .show()
+        backupDialog = BackupDialog.RestoreList(backups, ::confirmRestore)
     }
 
     private fun confirmRestore(name: String, uri: android.net.Uri) {
@@ -330,7 +332,7 @@ class SettingsActivity : ComponentActivity() {
                     return@runOnUiThread
                 }
                 chooseSections(
-                    "Restore $name",
+                    "${tr("Restore")} $name",
                     "Restore",
                     BackupSection.entries.filter { it in contents.sections },
                     onCancel = { store.discard(contents) }

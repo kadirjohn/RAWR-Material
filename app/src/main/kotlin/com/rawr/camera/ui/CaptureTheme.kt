@@ -16,10 +16,14 @@ import com.rawr.camera.BuildConfig
  */
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-private fun ExposeTestTags(content: @Composable () -> Unit) {
+internal fun ExposeTestTags(content: @Composable () -> Unit) {
+    ApplyTouchRefreshRateBoost()
+    val boostModifier = Modifier.observeTouchRefreshBoost()
     if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
-        Box(Modifier.semantics { testTagsAsResourceId = true }) { content() }
-    } else content()
+        Box(boostModifier.semantics { testTagsAsResourceId = true }) { content() }
+    } else {
+        Box(boostModifier) { content() }
+    }
 }
 
 @Composable

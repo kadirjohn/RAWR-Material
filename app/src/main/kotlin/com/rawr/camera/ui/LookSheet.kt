@@ -1,5 +1,7 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.animateColorAsState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -88,18 +90,16 @@ internal fun LookSheetButton(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val haptics = LocalCaptureHaptics.current
     val (top, bottom) = lookButtonLines(LookSheetState.label)
-    val contentColor = if (open) CaptureColors.OnAccent else Color.White.copy(alpha = .7f)
+    val contentColor by animateColorAsState(
+        if (open) CaptureColors.OnAccent else Color.White.copy(alpha = .7f),
+        captureColorSpec(), label = "pill label"
+    )
     // Same box as the multiframe and FILM buttons (CompactSidePill), at a fixed size so a long name never widens it.
     val shape = CapturePalette.shape()
-    val boxed = open || CapturePalette.valueBackgrounds
     Box(
         modifier
             .size(52.dp)
-            .then(
-                if (!boxed) Modifier else Modifier
-                    .flatPanel(if (open) CaptureColors.Accent else CaptureFlat.fill(Color(0xFF141414)), shape)
-                    .border(1.dp, if (open) CaptureColors.Accent else CaptureFlat.outline(Color(0xFF262626)), shape)
-            )
+            .animatedCapturePill(open, shape)
             .testTag("capture_look_sheet_button")
             .captureCombinedClickable(
                 shape = CapturePillRippleShape,

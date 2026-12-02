@@ -1,5 +1,8 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+
 import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -39,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -265,7 +270,8 @@ internal fun StripNumericItem(
             }
             ScrubReadout.publish(
                 testTag, shortLabel, shownDisplay,
-                labels.map { it.second }, labels.indexOfFirst { it.first == 0 }
+                labels.map { it.second }, labels.indexOfFirst { it.first == 0 },
+                accumulated / (stepPx * (span / step))
             )
         }
     }
@@ -375,90 +381,101 @@ internal fun CompactParamShell(
     semanticsDescription: String,
     modifier: Modifier = Modifier,
     scaleLabels: List<String> = emptyList(),
-    scaleIndex: Int = -1
+    scaleIndex: Int = -1,
+    fractionalOffset: Float = 0f
 ) {
-    val contentColor = if (locked) CaptureColors.Accent else Color.White.copy(alpha = .62f)
-    val valueColor = if (locked) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f)
     val scrubbing = ScrubReadout.activeTag == testTag
     if (scrubbing) {
         androidx.compose.runtime.SideEffect {
             val (slice, at) = scaleAround(scaleLabels, scaleIndex)
-            ScrubReadout.publish(testTag, title, valueText, slice, at)
+            ScrubReadout.publish(testTag, tr(title), valueText, slice, at, fractionalOffset)
         }
     }
-    // Bare instrument styling (mirrors LensSelector): no card, no border —
-    // icon + text only, accent carries the locked state.
-    // Gesture exclusion keeps edge columns (ISO left, Focus right) scrubbing
-    // instead of losing outward strokes to system navigation.
-    // Rawr 17U fork, regrouped capture screen (ValuesBelowPicture): a filled tile with the value's name over it,
-    // filled with the theme colour while it is being set, instead of an outlined chip with the bare value.
-    val tile = ValuesBelowPicture.enabled && LocalCompactParamOneLine.current
-    // The tile whose tape is open (in place of the lens row) stays filled, as while it is scrubbed.
-    // Six tiles (TELE in the row) leave no room for "7300K +26" at the full size: a narrow tile sets long values smaller.
-    var tileWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val narrowTile = with(LocalDensity.current) { tileWidthPx > 0 && tileWidthPx.toDp() < 68.dp }
-    val lit = scrubbing || (tile && SliderBar.inControls && SliderBar.spec?.tag == testTag)
+    var pressed by remember { mutableStateOf(false) }
+    val active = scrubbing || SliderBar.spec?.tag == testTag
+    val emphasis by animateFloatAsState(
+        if (active) 1f else if (pressed) .60f else 0f,
+        snappySpring(), label = "camera value emphasis"
+    )
+    val labelColor by animateColorAsState(
+        when {
+            active || pressed -> Color.White.copy(alpha = .87f)
+            locked -> CaptureColors.AccentSoft
+            else -> Color.White.copy(alpha = .54f)
+        }, captureColorSpec(), label = "camera parameter label"
+    )
+    val valueColor by animateColorAsState(
+        when {
+            active || pressed -> Color.White
+            locked -> Color.White.copy(alpha = .94f)
+            else -> Color.White.copy(alpha = .78f)
+        }, captureColorSpec(), label = "camera parameter value"
+    )
+    val lockDot by animateFloatAsState(if (locked) 1f else 0f, snappySpring(), label = "camera parameter lock")
+    val oneLine = LocalCompactParamOneLine.current
+    val labelled = ValuesBelowPicture.enabled && oneLine
+    var cellWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val narrow = with(LocalDensity.current) { cellWidthPx > 0 && cellWidthPx.toDp() < 68.dp }
+    val valueMotion = Modifier.graphicsLayer {
+        scaleX = 1f + emphasis * .13f
+        scaleY = scaleX
+        translationY = -1.dp.toPx() * emphasis
+    }
+
     Box(
         modifier
             .testTag(testTag)
             .systemGestureExclusion()
-            .observeScrub(testTag)
-            .then(if (tile) Modifier.onSizeChanged { tileWidthPx = it.width } else Modifier)
-            .then(
-                if (tile) {
-                    Modifier.flatPanel(
-                        if (lit) CaptureColors.Accent else CaptureFlat.Fill,
-                        CapturePalette.shape(12.dp),
-                        overPicture = true
-                    )
-                } else {
-                    Modifier.viewfinderChip(active = scrubbing)
-                }
-            )
+            .observeScrub(testTag) { pressed = it }
+            .then(if (labelled) Modifier.onSizeChanged { cellWidthPx = it.width } else Modifier)
             .semantics { contentDescription = semanticsDescription },
         contentAlignment = Alignment.Center
     ) {
-        if (tile) {
+        if (labelled) {
+            val kept = PanelPlace.keptLandscape && valueText.contains(' ') && valueText.length > 7
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 3.dp).uprightWhenKept()
+                modifier = if (PanelPlace.keptLandscape) {
+                    Modifier.fillMaxSize().turnedPanel().padding(horizontal = 3.dp)
+                } else {
+                    Modifier.padding(horizontal = 4.dp)
+                }
             ) {
                 Text(
                     tr(if (title == "SS") "SHUTTER" else title).uppercase(),
-                    color = when {
-                        lit -> CaptureColors.OnAccentSoft
-                        locked -> CaptureColors.Accent
-                        else -> Color.White.copy(alpha = .5f)
-                    },
+                    color = labelColor,
                     fontFamily = CaptureMono,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 7.5.sp,
-                    lineHeight = 9.sp,
-                    letterSpacing = .8.sp,
-                    maxLines = 1
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 8.sp,
+                    lineHeight = 10.sp,
+                    letterSpacing = .65.sp,
+                    maxLines = 1,
+                    style = ViewfinderTextStyle
                 )
-                // Rawr 17U fork: turned in a kept bottom layout the tile is short for "6950K +27": two lines then.
-                val kept = PanelPlace.keptLandscape && valueText.contains(' ') && valueText.length > 7
                 Text(
                     if (kept) valueText.replaceFirst(' ', '\n') else valueText,
-                    color = when {
-                        lit -> CaptureColors.OnAccent
-                        locked -> CaptureColors.AccentSoft
-                        else -> CaptureFlat.text
-                    },
+                    color = valueColor,
                     fontFamily = CaptureMono,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (!kept && narrowTile && valueText.length > 7) 9.5.sp else 12.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = if (!kept && narrow && valueText.length > 7) 9.5.sp else 12.sp,
                     lineHeight = 14.sp,
-                    letterSpacing = if (!kept && narrowTile && valueText.length > 7) (-.2).sp else 0.sp,
                     textAlign = if (kept) androidx.compose.ui.text.style.TextAlign.Center else null,
                     maxLines = if (kept) 2 else 1,
                     softWrap = false,
-                    overflow = TextOverflow.Clip
+                    overflow = TextOverflow.Ellipsis,
+                    style = ViewfinderTextStyle,
+                    modifier = valueMotion
                 )
             }
-        } else if (LocalCompactParamOneLine.current) {
+            if (locked || lockDot > 0f) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).size(3.dp)
+                        .graphicsLayer { scaleX = lockDot; scaleY = lockDot }
+                        .background(CaptureColors.AccentSoft, androidx.compose.foundation.shape.CircleShape)
+                )
+            }
+        } else if (oneLine) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -466,8 +483,8 @@ internal fun CompactParamShell(
             ) {
                 if (title == "ISO") {
                     Text(
-                        "ISO ",
-                        color = contentColor,
+                        tr("ISO") + " ",
+                        color = labelColor,
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.Bold,
                         fontSize = 8.sp,
@@ -479,67 +496,63 @@ internal fun CompactParamShell(
                     valueText,
                     color = valueColor,
                     fontFamily = CaptureMono,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = ViewfinderTextStyle
+                    style = ViewfinderTextStyle,
+                    modifier = valueMotion
                 )
                 if (locked) {
                     Box(
-                        Modifier
-                            .padding(start = 3.dp)
-                            .size(4.dp)
-                            .background(CaptureColors.Accent, androidx.compose.foundation.shape.CircleShape)
+                        Modifier.padding(start = 3.dp).size(4.dp)
+                            .background(CaptureColors.AccentSoft, androidx.compose.foundation.shape.CircleShape)
                     )
                 }
             }
         } else {
-        // Two-line stacked cell: value above, icon + title below.
-        // Never rotated: keeps its orientation in every device posture.
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            Text(
-                valueText,
-                color = valueColor,
-                fontFamily = CaptureMono,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = ViewfinderTextStyle
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 4.dp)
             ) {
-                ContrastIcon(icon, contentColor, 14.dp)
                 Text(
-                    tr(title),
-                    color = contentColor,
+                    valueText,
+                    color = valueColor,
                     fontFamily = CaptureMono,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
-                    lineHeight = 10.sp,
-                    letterSpacing = .4.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = ViewfinderTextStyle,
-                    modifier = Modifier.padding(start = 3.dp)
+                    modifier = valueMotion
                 )
-                if (locked) {
-                    Box(
-                        Modifier
-                            .padding(start = 3.dp)
-                            .size(4.dp)
-                            .background(CaptureColors.Accent, androidx.compose.foundation.shape.CircleShape)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    ContrastIcon(icon, labelColor, 14.dp)
+                    Text(
+                        tr(title),
+                        color = labelColor,
+                        fontFamily = CaptureMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 8.sp,
+                        lineHeight = 10.sp,
+                        letterSpacing = .4.sp,
+                        maxLines = 1,
+                        style = ViewfinderTextStyle,
+                        modifier = Modifier.padding(start = 3.dp)
                     )
+                    if (locked) {
+                        Box(
+                            Modifier.padding(start = 3.dp).size(4.dp)
+                                .background(CaptureColors.AccentSoft, androidx.compose.foundation.shape.CircleShape)
+                        )
+                    }
                 }
             }
-        }
         }
     }
 }
@@ -557,19 +570,17 @@ internal fun CompactSidePill(
     onLongClickLabel: String? = null
 ) {
     val haptics = LocalCaptureHaptics.current
-    val contentColor = if (active) CaptureColors.OnAccent else Color.White.copy(alpha = .7f)
+    val contentColor by animateColorAsState(
+        if (active) CaptureColors.OnAccent else Color.White.copy(alpha = .7f),
+        captureColorSpec(), label = "pill label"
+    )
     // Boxed toggle (matches the lens buttons): dark when off, solid Leica red when on.
     val shape = CapturePalette.shape()
-    val boxed = active || CapturePalette.valueBackgrounds
     Box(
         modifier
             .widthIn(min = 52.dp)
             .height(52.dp)
-            .then(
-                if (!boxed) Modifier else Modifier
-                    .flatPanel(if (active) CaptureColors.Accent else CaptureFlat.fill(Color(0xFF141414)), shape)
-                    .border(1.dp, if (active) CaptureColors.Accent else CaptureFlat.outline(Color(0xFF262626)), shape)
-            )
+            .animatedCapturePill(active, shape)
             .testTag(testTag)
             .captureCombinedClickable(
                 shape = CapturePillRippleShape,

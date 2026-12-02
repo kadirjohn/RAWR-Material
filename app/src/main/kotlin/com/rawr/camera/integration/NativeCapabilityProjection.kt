@@ -41,9 +41,8 @@ internal object NativeCapabilityProjection {
         val effectiveIsoMin = s.sensitivityMin
         val effectiveIsoMax = s.sensitivityMax
         val isoValues = fineIsoValues(effectiveIsoMin, effectiveIsoMax)
-        // Some HALs report a very fine EV step (OPPO: 1/330), which would make the
-        // picker 1981 detents of 0.003 EV each. Offer ~1/3 EV detents, anchored at 0.
-        val evStride = if (s.evStep > 0.0) Math.round((1.0 / 3.0) / s.evStep).toInt().coerceAtLeast(1) else 1
+        // Preserve native steps down to roughly 1/6 EV without exposing thousands of nearly identical HAL values.
+        val evStride = if (s.evStep > 0.0) Math.round((1.0 / 6.0) / s.evStep).toInt().coerceAtLeast(1) else 1
         val evValues = (s.evMinSteps..s.evMaxSteps).filter { it % evStride == 0 }.ifEmpty { listOf(0) }
 
         val isoCandidates = isoValues.map { ExposureCandidate("iso:$it", it.toString()) }

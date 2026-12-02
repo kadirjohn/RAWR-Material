@@ -132,22 +132,24 @@ internal fun PhysicalCaptureLayout(
         androidx.compose.runtime.remember { com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext) }
         val keepBottom = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout
         // U5: an open FILM / LOOK sheet takes the tiles' and the lens row's room.
-        val landscapePanel = valuesBelow && !keepBottom &&
-            state.orientation == com.rawr.camera.model.Orientation.Landscape
+        val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
+        val landscapePanel = valuesBelow && !keepBottom && landscape
         androidx.compose.runtime.SideEffect {
             PanelPlace.below = valuesBelow
             PanelPlace.sideways = landscapePanel
             PanelPlace.keptLandscape = valuesBelow && keepBottom &&
                 state.orientation == com.rawr.camera.model.Orientation.Landscape
         }
-        val panelOpen = valuesBelow && !landscapePanel && !cleanRecording && (LookSheetState.open ||
-            (state.whiteBalancePanelOpen && (keepBottom || state.orientation != com.rawr.camera.model.Orientation.Landscape)))
-        val sheetOverPicture = landscapePanel && !cleanRecording &&
-            (LookSheetState.open || state.whiteBalancePanelOpen)
-        val panelExtra = if (panelOpen) with(androidx.compose.ui.platform.LocalDensity.current) { PanelPlace.lensRowPx.toDp() } else 0.dp
-        // 38 dp of row, 4 dp between it and the picture. The lens, shutter and mode rows measure about 189 dp on
-        // the 17U, not the 170 dp reserved for them: there they close their gaps by 20 dp (CaptureControls, tight).
-        val valuesReserve = if (valuesBelow) CaptureDimens.QuickRowHeight + 4.dp else 0.dp
+        val lookOrWhiteBalanceOpen = !cleanRecording && state.whiteBalancePanelOpen
+        val panelOpen = valuesBelow && !landscape && lookOrWhiteBalanceOpen
+        val sheetOverPicture = valuesBelow && landscape && lookOrWhiteBalanceOpen
+        val panelExtra by androidx.compose.animation.core.animateDpAsState(
+            if (panelOpen) with(androidx.compose.ui.platform.LocalDensity.current) { PanelPlace.lensRowPx.toDp() } else 0.dp,
+            gentleSpring(), label = "capture panel room"
+        )
+        val exposureRowHeight = if (landscape && keepBottom) CaptureDimens.KeptLandscapeExposureRowHeight
+            else CaptureDimens.CompactExposureRowHeight
+        val valuesReserve = if (valuesBelow) exposureRowHeight + 4.dp else 0.dp
         val monitorRows = if (valuesBelow) 1 else 2
         val viewfinderMaxHeight = (maxHeight - CaptureDimens.TopBarHeight -
             CaptureDimens.MonitorHeight * monitorRows - controlsHeight - valuesReserve -
@@ -290,7 +292,7 @@ internal fun PhysicalCaptureLayout(
                     }
                 }
                 // U6: the VIEW panel at the top of the picture as the phone is held, laid out upright in a turned box.
-                if (landscapePanel && state.monitorPanelOpen && !cleanRecording) {
+                CapturePanelVisibility(landscapePanel && state.monitorPanelOpen && !cleanRecording, fromTop = true) {
                     Box(Modifier.fillMaxWidth().height(photoFrame.height)) {
                         Box(Modifier.fillMaxSize().turnedPanel()) {
                             Column(
@@ -402,7 +404,7 @@ internal fun PhysicalCaptureLayout(
                         )
                     }
                     // U5: drawn after the controls, so a sheet that takes the lens row's room is not painted over.
-                    if (valuesBelow) {
+                    if (valuesBelow && !sheetOverPicture) {
                         // Rawr 17U fork: the exposure row (and what opens above it) in a frame that ends under the
                         // picture instead of at its bottom edge: a 4:3 picture is no longer covered by it. Empty parts
                         // of this frame take no touches, so focus taps still reach the viewfinder.

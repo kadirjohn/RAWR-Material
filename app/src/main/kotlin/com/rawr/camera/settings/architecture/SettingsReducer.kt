@@ -13,27 +13,7 @@ object SettingsReducer {
                     push(p, SettingsDestination.Section(action.section))
                 }
 
-                NavigateBack -> {
-                    val stack = p.backStack
-                    if (stack.isNotEmpty()) {
-                        p.copy(destination = stack.last(), backStack = stack.dropLast(1))
-                    } else {
-                        p.copy(
-                            destination =
-                                when (p.destination) {
-                                    SettingsDestination.Home -> SettingsDestination.Home
-                                    is SettingsDestination.Section -> parentSection(p.destination.section)
-                                    is SettingsDestination.ChoiceSelector -> parentDestination(p.destination)
-                                    is SettingsDestination.FilmSimSubPage ->
-                                        SettingsDestination.Section(SettingsSection.FilmSim)
-                                    is SettingsDestination.FilmSimDetailPage ->
-                                        SettingsDestination.FilmSimSubPage(p.destination.detail.parent)
-                                    is SettingsDestination.LensEditor ->
-                                        SettingsDestination.Section(SettingsSection.Lens)
-                                }
-                        )
-                    }
-                }
+                NavigateBack -> p.copy(destination = backDestination(p), backStack = p.backStack.dropLast(1))
 
                 is SelectImageToneTab -> {
                     p.copy(imageToneTab = action.tab)
@@ -65,6 +45,16 @@ object SettingsReducer {
             }
         return state.copy(presentation = next)
     }
+
+    internal fun backDestination(presentation: SettingsPresentationState): SettingsDestination =
+        presentation.backStack.lastOrNull() ?: when (val destination = presentation.destination) {
+            SettingsDestination.Home -> SettingsDestination.Home
+            is SettingsDestination.Section -> parentSection(destination.section)
+            is SettingsDestination.ChoiceSelector -> parentDestination(destination)
+            is SettingsDestination.FilmSimSubPage -> SettingsDestination.Section(SettingsSection.FilmSim)
+            is SettingsDestination.FilmSimDetailPage -> SettingsDestination.FilmSimSubPage(destination.detail.parent)
+            is SettingsDestination.LensEditor -> SettingsDestination.Section(SettingsSection.Lens)
+        }
 
     private fun push(
         presentation: SettingsPresentationState,

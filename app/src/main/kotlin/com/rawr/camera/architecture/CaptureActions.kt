@@ -184,7 +184,7 @@ data object Refocus : ApplicationCaptureAction
 /** Back to full auto: hides the tap-AF box and resumes continuous AF. */
 data object ClearAutofocus : ApplicationCaptureAction
 
-data class SetFocusMode(val mode: FocusMode) : ApplicationCaptureAction
+data class SetFocusMode(val mode: FocusMode, val target: NormalizedPoint? = null) : ApplicationCaptureAction
 
 data class ActivateSpotAe(val point: NormalizedPoint) : ApplicationCaptureAction
 

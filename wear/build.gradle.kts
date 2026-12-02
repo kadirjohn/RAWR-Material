@@ -10,8 +10,8 @@ plugins {
 // watch app that have the same application id AND the same signature, so both follow :app exactly: the same ids per build
 // type and the same debug-key lookup (signing/debug.properties or RAWR_DEBUG_SIGNING_*, then a root debug.keystore).
 androidComponents {
-    onVariants(selector().withBuildType("debug")) { it.applicationId.set("x17u.rawr.camera.debug") }
-    onVariants(selector().withBuildType("release")) { it.applicationId.set("x17u.rawr.camera") }
+    onVariants(selector().withBuildType("debug")) { it.applicationId.set("x17u.rawr.camera.redesigned.debug") }
+    onVariants(selector().withBuildType("release")) { it.applicationId.set("x17u.rawr.camera.redesigned") }
 }
 
 android {
@@ -19,7 +19,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "x17u.rawr.camera"
+        applicationId = "x17u.rawr.camera.redesigned"
         minSdk = 30
         targetSdk = 34
         versionCode = 1

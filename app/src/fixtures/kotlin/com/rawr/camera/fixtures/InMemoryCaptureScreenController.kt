@@ -200,7 +200,7 @@ class InMemoryCaptureScreenController(
             }
 
             is SetFocusMode -> {
-                setFocusMode(action.mode)
+                setFocusMode(action.mode, action.target)
             }
 
             is ActivateSpotAe -> {
@@ -301,7 +301,7 @@ class InMemoryCaptureScreenController(
         }
     }
 
-    private fun setFocusMode(mode: FocusMode) {
+    private fun setFocusMode(mode: FocusMode, target: NormalizedPoint?) {
         val before = state.value
         if (mode == FocusMode.Mf && !before.capabilities.manualFocus.supported) return
 
@@ -311,7 +311,7 @@ class InMemoryCaptureScreenController(
         afDismissJob = null
         update { CaptureTransitions.selectFocusMode(it, mode) }
         // Full auto shows no box; AfLock re-locks at the current target like production.
-        if (mode == FocusMode.AfLock) beginAf(state.value.focus.target)
+        if (mode == FocusMode.AfLock) beginAf(target ?: state.value.focus.target)
     }
 
     private fun beginSpotAe(point: NormalizedPoint) {

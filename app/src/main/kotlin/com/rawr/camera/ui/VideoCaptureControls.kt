@@ -1,5 +1,10 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,11 +48,17 @@ internal fun VideoRecordButton(
 ) {
     val haptics = LocalCaptureHaptics.current
     val ring = if (state.busy) CaptureColors.Muted else CaptureColors.Danger
+    val stopProgress by animateFloatAsState(
+        if (state.recording) 1f else 0f, snappySpring(), label = "record shutter shape"
+    )
+    val innerColor by animateColorAsState(
+        if (state.recording) Color.White else ring, captureColorSpec(), label = "record shutter fill"
+    )
     Box(
         modifier
             .size(CaptureDimens.ShutterOuter)
             .testTag(CaptureTestTags.VIDEO_RECORD)
-            .captureClickable(shape = CircleShape, enabled = !state.busy, onClick = {
+            .captureClickable(shape = CircleShape, enabled = !state.busy, pressedScale = .90f, onClick = {
                 haptics.capture()
                 onClick()
             })
@@ -65,16 +76,16 @@ internal fun VideoRecordButton(
             Modifier.size(CaptureDimens.ShutterOuter).border(2.dp, ring, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            if (state.recording) {
-                Box(
-                    Modifier.size(CaptureDimens.VideoStopInner)
-                        .background(Color.White, RoundedCornerShape(5.dp))
-                )
-            } else {
-                Box(
-                    Modifier.size(CaptureDimens.ShutterInner).background(ring, CircleShape)
-                )
-            }
+            Box(
+                Modifier.size(CaptureDimens.ShutterInner).graphicsLayer {
+                    val progress = stopProgress.coerceIn(0f, 1f)
+                    val stopScale = CaptureDimens.VideoStopInner / CaptureDimens.ShutterInner
+                    scaleX = 1f + (stopScale - 1f) * progress
+                    scaleY = scaleX
+                    shape = RoundedCornerShape((CaptureDimens.ShutterInner / 2) * (1f - progress) + (8.dp / stopScale) * progress)
+                    clip = true
+                }.background(innerColor)
+            )
         }
     }
 }

@@ -6,4 +6,12 @@
         <item name="android:navigationBarColor">#080808</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <style name="Theme.SettingsBaseline" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#141419</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

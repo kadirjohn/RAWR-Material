@@ -1,6 +1,7 @@
 package com.rawr.camera.ui
 
 import android.os.VibrationEffect
+import android.os.VibrationAttributes
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -11,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
 import com.rawr.camera.model.CaptureUiState
+import com.rawr.camera.model.FocusMode
 import com.rawr.camera.model.TargetStatus
 
 internal interface CaptureHaptics {
@@ -28,6 +30,11 @@ internal interface CaptureHaptics {
     fun success()
 
     fun failure()
+
+    fun focusStart() = selection()
+    fun focusSettled() = success()
+    fun focusLocked() = longPress()
+    fun focusFailed() = failure()
 }
 
 private object NoOpCaptureHaptics : CaptureHaptics {
@@ -49,9 +56,10 @@ private object NoOpCaptureHaptics : CaptureHaptics {
 internal val LocalCaptureHaptics = staticCompositionLocalOf<CaptureHaptics> { NoOpCaptureHaptics }
 
 internal class AndroidCaptureHaptics(private val view: View) : CaptureHaptics {
-    override fun detent() = perform(HapticFeedbackConstants.CLOCK_TICK)
+    private val majorTick = SoftTick(view, VibrationEffect.Composition.PRIMITIVE_TICK, .55f)
+    override fun detent() = majorTick.perform()
 
-    private val softTick = SoftTick(view)
+    private val softTick = SoftTick(view, scale = .35f)
 
     override fun sliderTick() = softTick.perform()
 
@@ -70,6 +78,24 @@ internal class AndroidCaptureHaptics(private val view: View) : CaptureHaptics {
 
     override fun failure() = perform(HapticFeedbackConstants.REJECT)
 
+    private val autofocusStart = SoftTick(view, scale = .35f)
+    private val autofocusSettled = SoftTick(
+        view, VibrationEffect.Composition.PRIMITIVE_CLICK, .45f, HapticFeedbackConstants.CONTEXT_CLICK
+    )
+    private val autofocusLocked = SoftTick(
+        view, VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, .40f, HapticFeedbackConstants.CONFIRM,
+        followUp = HapticPulse(VibrationEffect.Composition.PRIMITIVE_CLICK, .68f, 35)
+    )
+    private val autofocusFailed = SoftTick(
+        view, VibrationEffect.Composition.PRIMITIVE_LOW_TICK, .45f, HapticFeedbackConstants.REJECT,
+        followUp = HapticPulse(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, .35f, 45)
+    )
+
+    override fun focusStart() = autofocusStart.perform()
+    override fun focusSettled() = autofocusSettled.perform()
+    override fun focusLocked() = autofocusLocked.perform()
+    override fun focusFailed() = autofocusFailed.perform()
+
     private fun perform(type: Int) {
         view.performHapticFeedback(type)
     }
@@ -77,6 +103,9 @@ internal class AndroidCaptureHaptics(private val view: View) : CaptureHaptics {
 
 /** Strength of the shutter click, 0..1 of the motor's CLICK primitive. Lower = softer. */
 private const val SHUTTER_CLICK_SCALE = 0.7f
+private val TouchVibration = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+
+internal data class HapticPulse(val primitive: Int, val scale: Float, val delayMs: Int)
 
 /**
  * One scaled vibration primitive. The default is the low-amplitude tick for dense slider detents.
@@ -86,17 +115,22 @@ internal class SoftTick(
     private val view: View,
     primitive: Int = VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
     scale: Float = 0.4f,
-    private val fallback: Int = HapticFeedbackConstants.CLOCK_TICK
+    private val fallback: Int = HapticFeedbackConstants.CLOCK_TICK,
+    followUp: HapticPulse? = null
 ) {
     private val vibrator = view.context.getSystemService(VibratorManager::class.java)?.defaultVibrator
     private val effect = vibrator
-        ?.takeIf { it.areAllPrimitivesSupported(primitive) }
-        ?.let { VibrationEffect.startComposition().addPrimitive(primitive, scale).compose() }
+        ?.takeIf { it.areAllPrimitivesSupported(primitive, followUp?.primitive ?: primitive) }
+        ?.let {
+            VibrationEffect.startComposition().addPrimitive(primitive, scale).apply {
+                if (followUp != null) addPrimitive(followUp.primitive, followUp.scale, followUp.delayMs)
+            }.compose()
+        }
 
     fun perform() {
         val effect = effect
         if (effect == null || !view.isHapticFeedbackEnabled) view.performHapticFeedback(fallback)
-        else vibrator?.vibrate(effect)
+        else vibrator?.vibrate(effect, TouchVibration)
     }
 }
 
@@ -121,13 +155,19 @@ internal fun CaptureStateHaptics(state: CaptureUiState) {
         )
     }
     var previousTimerSecond by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    var previousFocusMode by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(state.focus.mode) }
+
+    LaunchedEffect(state.focus.mode) {
+        if (state.focus.mode == FocusMode.AfLock && previousFocusMode != FocusMode.AfLock) haptics.focusLocked()
+        previousFocusMode = state.focus.mode
+    }
 
     LaunchedEffect(state.focus.status) {
         val next = state.focus.status
         if (next != previousFocus) {
             when (next) {
-                TargetStatus.Settled -> if (previousFocus == TargetStatus.Settling) haptics.success()
-                TargetStatus.Failed -> haptics.failure()
+                TargetStatus.Settled -> if (previousFocus == TargetStatus.Settling && state.focus.mode != FocusMode.AfLock) haptics.focusSettled()
+                TargetStatus.Failed -> haptics.focusFailed()
                 else -> Unit
             }
             previousFocus = next

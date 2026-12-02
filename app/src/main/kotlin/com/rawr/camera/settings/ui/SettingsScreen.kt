@@ -1,7 +1,24 @@
 package com.rawr.camera.settings.ui
 
 import com.rawr.camera.i18n.tr
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.*
 import com.rawr.camera.ui.icons.Icons
@@ -10,11 +27,25 @@ import com.rawr.camera.ui.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
+import com.rawr.camera.ui.gentleSpring
+import com.rawr.camera.ui.snappySpring
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,66 +100,101 @@ fun SettingsScreen(
     onImportBackup: () -> Unit = {},
     onRequestSaveNotificationPermission: () -> Unit = {}
 ) {
+    val presentation = state.presentation
+    val page = SettingsPageEntry(presentation.destination, presentation.backStack.size)
+    val previous = SettingsPageEntry(SettingsReducer.backDestination(presentation), (page.depth - 1).coerceAtLeast(0))
+    val pageTransition = updateTransition(page, label = "settings navigation")
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    val completion = remember { Animatable(0f) }
+    var swipeSign by remember { mutableFloatStateOf(1f) }
+    var gesturePage by remember { mutableStateOf<SettingsPageEntry?>(null) }
+    var committedPage by remember { mutableStateOf<SettingsPageEntry?>(null) }
+    var completingBack by remember { mutableStateOf(false) }
+    LaunchedEffect(pageTransition.currentState, pageTransition.targetState, committedPage) {
+        if (committedPage != null &&
+            pageTransition.currentState == pageTransition.targetState &&
+            pageTransition.currentState != committedPage
+        ) {
+            committedPage = null
+            gesturePage = null
+            completingBack = false
+            progress.snapTo(0f)
+            completion.snapTo(0f)
+        }
+    }
+    LaunchedEffect(page) {
+        if (!completingBack && committedPage == null && gesturePage != null && gesturePage != page) {
+            gesturePage = null
+            progress.snapTo(0f)
+            completion.snapTo(0f)
+        }
+    }
+    val scrollMemory = remember { SettingsScrollMemory() }
+    val highlight = remember { SettingsHighlight() }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val navigateUp = {
-        if (state.presentation.destination == SettingsDestination.Home) {
-            onExitSettings()
-        } else {
+        if (page.destination == SettingsDestination.Home) onExitSettings()
+        else dispatch.invoke(NavigateBack)
+    }
+
+    BackHandler(
+        enabled = embedded && handleBack && page.destination == SettingsDestination.Home && presentation.pendingReset == null,
+        onBack = onExitSettings
+    )
+    PredictiveBackHandler(
+        enabled = handleBack && page.destination != SettingsDestination.Home && presentation.pendingReset == null
+    ) { events ->
+        if (completingBack) return@PredictiveBackHandler
+        committedPage = null
+        var hadProgress = false
+        try {
+            events.collect { event ->
+                if (gesturePage != page) progress.snapTo(0f)
+                gesturePage = page
+                swipeSign = if (event.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                val p = event.progress.coerceIn(0f, 1f)
+                if (p > 0.01f) hadProgress = true
+                progress.snapTo(p)
+            }
+            if (gesturePage == page && hadProgress) {
+                completingBack = true
+                completion.animateTo(1f, tween(durationMillis = 175, easing = FastOutLinearInEasing))
+                committedPage = page
+            } else {
+                gesturePage = null
+                progress.snapTo(0f)
+                completion.snapTo(0f)
+            }
             dispatch.invoke(NavigateBack)
+        } catch (canceled: CancellationException) {
+            scope.launch {
+                completingBack = false
+                committedPage = null
+                completion.snapTo(0f)
+                progress.animateTo(0f, snappySpring())
+                if (gesturePage == page) gesturePage = null
+            }
+            throw canceled
         }
     }
 
-    // One hierarchy for toolbar Up and Android system/predictive Back.
-    BackHandler(enabled = handleBack && state.presentation.pendingReset == null, onBack = navigateUp)
-
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = if (embedded) WindowInsets(0) else ScaffoldDefaults.contentWindowInsets,
-        topBar = {
-            TopAppBar(
-                title = { Text(tr(destinationTitle(state.presentation.destination))) },
-                windowInsets = if (embedded) WindowInsets(0) else TopAppBarDefaults.windowInsets,
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            // Let the lens editor's BackHandler protect its unsaved draft,
-                            // just as it does for the system back gesture.
-                            if (state.presentation.destination is SettingsDestination.LensEditor && backDispatcher != null) {
-                                backDispatcher.onBackPressed()
-                            } else {
-                                navigateUp()
-                            }
-                        },
-                        modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surface
-                    )
-            )
-        }
-    ) { padding ->
-        // Each destination keeps its own scroll offset (in-memory accessory
-        // state), so Back returns to the previous scroll position.
-        val scrollMemory = androidx.compose.runtime.remember { SettingsScrollMemory() }
-        // Rawr 17U fork: settings search - the query survives opening a result; the highlight marks its row.
-        val highlight = androidx.compose.runtime.remember { SettingsHighlight() }
-        var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
-        Box(
-            Modifier.fillMaxSize().padding(padding).testTag(settingsDestinationKey(state.presentation.destination)),
-            contentAlignment = Alignment.TopCenter
+    val renderPage: @Composable (SettingsDestination, Boolean) -> Unit = { destination, active ->
+        SettingsDestinationPage(
+            destination = destination,
+            embedded = embedded,
+            onUp = {
+                if (destination is SettingsDestination.LensEditor && backDispatcher != null && handleBack) {
+                    backDispatcher.onBackPressed()
+                } else {
+                    navigateUp()
+                }
+            },
+            scrollMemory = scrollMemory,
+            highlight = if (active) highlight else null
         ) {
-            CompositionLocalProvider(
-                LocalSettingsScrollSession provides
-                    SettingsScrollSession(settingsDestinationKey(state.presentation.destination), scrollMemory),
-                LocalSettingsHighlight provides highlight
-            ) {
-            when (val destination = state.presentation.destination) {
+            when (destination) {
                 SettingsDestination.Home -> {
                     SettingsHome(dispatch, searchQuery, hasChosenLut = state.values.selectedLutProfile() != null) { searchQuery = it }
                 }
@@ -148,27 +214,122 @@ fun SettingsScreen(
                     )
                 }
 
-                is SettingsDestination.ChoiceSelector -> {
-                    ChoiceSelectorScreen(state, destination.kind, dispatch)
-                }
-
-                is SettingsDestination.FilmSimSubPage -> {
-                    FilmSimSubPageScreen(state, destination.section, dispatch)
-                }
-
-                is SettingsDestination.FilmSimDetailPage -> {
-                    FilmSimDetailScreen(state, destination.detail, dispatch)
-                }
-
-                is SettingsDestination.LensEditor -> {
-                    LensEditorScreen(state, destination.lensName, dispatch)
-                }
-            }
+                is SettingsDestination.ChoiceSelector -> ChoiceSelectorScreen(state, destination.kind, dispatch)
+                is SettingsDestination.FilmSimSubPage -> FilmSimSubPageScreen(state, destination.section, dispatch)
+                is SettingsDestination.FilmSimDetailPage -> FilmSimDetailScreen(state, destination.detail, dispatch)
+                is SettingsDestination.LensEditor -> LensEditorScreen(state, destination.lensName, dispatch, active)
             }
         }
     }
 
-    state.presentation.pendingReset?.let { target -> ResetConfirmation(target, dispatch) }
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val gestureUnderlayActive = gesturePage == page || (committedPage != null && committedPage != page)
+        if (gestureUnderlayActive) {
+            val underlayDest = if (committedPage != null && committedPage != page) page.destination else previous.destination
+            Box(
+                Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }.graphicsLayer {
+                    val finish = completion.value.coerceIn(0f, 1f)
+                    val amount = progress.value + (1f - progress.value) * finish
+                    scaleX = .96f + amount * .04f
+                    scaleY = scaleX
+                }
+            ) { renderPage(underlayDest, false) }
+            val finish = completion.value.coerceIn(0f, 1f)
+            val scrimAlpha = (.28f * (1f - finish)).coerceIn(0f, .28f)
+            if (scrimAlpha > 0f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
+            }
+        }
+        pageTransition.AnimatedContent(
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (committedPage != null) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val direction = if (targetState.depth > initialState.depth) 1 else -1
+                    (slideInHorizontally(gentleSpring()) { direction * it / 6 } + fadeIn(tween(185))) togetherWith
+                        (slideOutHorizontally(gentleSpring()) { -direction * it / 6 } + fadeOut(tween(145)))
+                }
+            }
+        ) { entry ->
+            val active = entry == page
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })
+                    .graphicsLayer {
+                        val followingGesture = entry == gesturePage
+                        val finish = if (followingGesture) completion.value.coerceIn(0f, 1f) else 0f
+                        val amount = if (followingGesture) progress.value else 0f
+                        // Outgoing page keeps its exact drag transform while completing and stays invisible during handoff.
+                        alpha = if (entry == committedPage) 0f else 1f - finish
+                        if (followingGesture && (amount > 0f || finish > 0f)) {
+                            val dragScale = 1f - amount * .10f
+                            val exitScale = dragScale * (1f - finish * .08f)
+                            scaleX = exitScale
+                            scaleY = exitScale
+                            translationX = swipeSign * amount * 16.dp.toPx()
+                            shape = RoundedCornerShape((amount * 28f + finish * 8f).coerceAtMost(32f).dp)
+                            clip = true
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            clip = false
+                        }
+                    }
+            ) { renderPage(entry.destination, active) }
+        }
+    }
+
+    presentation.pendingReset?.let { target -> ResetConfirmation(target, dispatch) }
+}
+
+private data class SettingsPageEntry(val destination: SettingsDestination, val depth: Int)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsDestinationPage(
+    destination: SettingsDestination,
+    embedded: Boolean,
+    onUp: () -> Unit,
+    scrollMemory: SettingsScrollMemory,
+    highlight: SettingsHighlight?,
+    content: @Composable () -> Unit
+) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = if (embedded) WindowInsets(0) else ScaffoldDefaults.contentWindowInsets,
+        topBar = {
+            LargeTopAppBar(
+                title = { Text(tr(destinationTitle(destination))) },
+                scrollBehavior = scrollBehavior,
+                windowInsets = if (embedded) WindowInsets(0) else TopAppBarDefaults.windowInsets,
+                navigationIcon = {
+                    IconButton(onClick = onUp, modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"))
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
+            )
+        }
+    ) { padding ->
+        val key = settingsDestinationKey(destination)
+        Box(
+            Modifier.fillMaxSize().padding(padding).testTag(key),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            CompositionLocalProvider(
+                LocalSettingsScrollSession provides SettingsScrollSession(key, scrollMemory),
+                LocalSettingsHighlight provides highlight,
+                content = content
+            )
+        }
+    }
 }
 
 private fun settingsDestinationKey(destination: SettingsDestination): String = when (destination) {
@@ -208,9 +369,9 @@ private fun SettingsHome(
             SettingsHomeEntry(SettingsSection.LookHub, Icons.Rounded.Tune, "Look", "Tone & colour, film simulation, dynamic range, LUT"),
             SettingsHomeEntry(SettingsSection.RawHub, Icons.Rounded.Image, "RAW development", "Demosaic, denoise, sharpening, lens corrections, Renderer"),
             SettingsHomeEntry(SettingsSection.VideoEncoder, Icons.Rounded.Videocam, "Video", "Encoder, format and bitrate"),
-            SettingsHomeEntry(SettingsSection.DisplayControls, Icons.Rounded.MonitorHeart, "Viewfinder & controls", "Display, controls (zoom, focus, remote), style"),
-            SettingsHomeEntry(SettingsSection.Lens, Icons.Rounded.Description, "Lenses", "The lens buttons and each lens's setup"),
-            SettingsHomeEntry(SettingsSection.SystemHub, Icons.Rounded.Science, "System", "Storage, language, experimental, debug, backup"),
+            SettingsHomeEntry(SettingsSection.DisplayControls, Icons.Rounded.Tune, "Viewfinder & controls", "Display, controls (zoom, focus, remote), style"),
+            SettingsHomeEntry(SettingsSection.Lens, Icons.Rounded.CameraAlt, "Lenses", "The lens buttons and each lens's setup"),
+            SettingsHomeEntry(SettingsSection.SystemHub, Icons.Rounded.Tune, "System", "Storage, language, experimental, debug, backup"),
             SettingsHomeEntry(SettingsSection.About, Icons.Rounded.Info, "About", "Version, credits, licences")
         ) + listOfNotNull(
             // Rawr 17U fork: a shortcut to the grip's page while a Photography Kit grip is attached.

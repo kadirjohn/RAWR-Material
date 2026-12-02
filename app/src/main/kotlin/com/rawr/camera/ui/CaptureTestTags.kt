@@ -49,6 +49,7 @@ object CaptureTestTags {
     const val FOCUS_SCRUB = "capture_focus_scrub"
     const val FOCUS_TOF = "capture_focus_tof"
     const val AF_TARGET = "capture_af_target"
+    const val FOCUS_EV_RAIL = "capture_focus_ev_rail"
     const val FACE_BOXES = "capture_face_boxes"
     const val SPOT_AE_TARGET = "capture_spot_ae_target"
     const val WB_PANEL = "capture_wb_panel"

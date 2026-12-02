@@ -2,6 +2,7 @@ package com.rawr.camera.settings.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,16 +19,24 @@ object TapFocusSettings {
     private var prefs: SharedPreferences? = null
     private val flow = MutableStateFlow(4000)
     val holdMs: StateFlow<Int> = flow.asStateFlow()
+    private val lockOnHoldFlow = MutableStateFlow(false)
+    val lockOnHold: StateFlow<Boolean> = lockOnHoldFlow.asStateFlow()
 
     fun load(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("rawr_tap_focus", Context.MODE_PRIVATE)
         prefs = p
         flow.value = p.getInt("holdMs", 4000).takeIf { it in HOLDS } ?: 4000
+        lockOnHoldFlow.value = p.getBoolean("lockOnHold", false)
     }
 
     fun update(holdMs: Int) {
         flow.value = holdMs
         prefs?.edit()?.putInt("holdMs", holdMs)?.apply()
+    }
+
+    fun setLockOnHold(enabled: Boolean) {
+        lockOnHoldFlow.value = enabled
+        prefs?.edit { putBoolean("lockOnHold", enabled) }
     }
 }

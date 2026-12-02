@@ -2,6 +2,8 @@ package com.rawr.camera.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -66,6 +68,8 @@ internal fun CompactTeleZoomButton(state: CaptureUiState, dispatch: CaptureDispa
     val index = steps.indexOf(mm)
     val latestIndex by rememberUpdatedState(index)
     var dragging by remember { mutableStateOf(false) }
+    var gestureIndex by remember { androidx.compose.runtime.mutableIntStateOf(index) }
+    var fractionalOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val labels = steps.map { it.toString() }
     val majors = steps.indices.filter { steps[it] in TeleOpticalZoom.presets }.toSet()
     fun select(i: Int) {
@@ -91,7 +95,8 @@ internal fun CompactTeleZoomButton(state: CaptureUiState, dispatch: CaptureDispa
         semanticsDescription = "Tele optical zoom $valueText. Tap for the zoom sheet, scrub to adjust, " +
             "double tap for ${TeleOpticalZoom.MIN_MM} mm.",
         scaleLabels = labels,
-        scaleIndex = index,
+        scaleIndex = if (dragging) gestureIndex else index,
+        fractionalOffset = fractionalOffset,
         modifier = modifier
             .onGloballyPositioned { TeleZoomSheetState.cellBounds = it.boundsInRoot() }
             .pointerInput(Unit) {
@@ -119,22 +124,28 @@ internal fun CompactTeleZoomButton(state: CaptureUiState, dispatch: CaptureDispa
                     onDragStart = {
                         dragging = true
                         current = latestIndex
+                        gestureIndex = current
                         residual = 0f
+                        fractionalOffset = 0f
                     },
                     onDrag = { change, drag ->
                         change.consume()
                         // Same axes as EV: right/up = more zoom.
                         residual += drag.x - drag.y
                         val moved = (residual / stepPx).toInt()
+                        fractionalOffset = residual / stepPx
                         if (moved == 0) return@detectDragGestures
                         residual -= moved * stepPx
+                        fractionalOffset = residual / stepPx
                         val next = (current + moved).coerceIn(0, steps.lastIndex)
                         if (next == current) {
                             residual = 0f
+                            fractionalOffset = 0f
                             return@detectDragGestures
                         }
                         val crossedPreset = (minOf(current, next) + 1..maxOf(current, next)).any { it in majors }
                         current = next
+                        gestureIndex = next
                         select(next)
                         if (crossedPreset) haptics.detent()
                     },
@@ -192,32 +203,26 @@ internal object TeleZoomSheetState {
 internal fun TeleZoomSheet(
     state: CaptureUiState,
     dispatch: CaptureDispatch,
-    modifier: Modifier = Modifier,
-    /** In place of the lens row (regrouped capture screen): the FOCAL tape alone, at the row's height. */
-    inPlace: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val mm = state.teleZoomMm.coerceIn(TeleOpticalZoom.MIN_MM, TeleOpticalZoom.MAX_MM)
     Column(
         modifier
-            .then(
-                if (inPlace) Modifier.flatPanel(CaptureFlat.Fill, CapturePalette.shape(14.dp))
-                else Modifier.flatSheet(RoundedCornerShape(14.dp), Color.Black.copy(alpha = .66f))
-            )
+            .flatSheet()
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }  // taps inside never reach the viewfinder
             .testTag("tele_zoom_sheet")
-            .padding(if (inPlace) 3.dp else 8.dp),
+            .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // ✕ at the start, like the WB strip; the presets centred over the FOCAL rail, like its mark.
-        if (!inPlace && TeleZoomSheetState.shownStyle != com.rawr.camera.model.TeleZoomStyle.TAPE) Box(Modifier.fillMaxWidth()) {
-            if (!TeleZoomSheetState.alwaysOnNow) Box(Modifier.align(Alignment.CenterStart)) {
-                SheetTabChip("✕", active = false, tag = "tele_sheet_close") { TeleZoomSheetState.open = false }
-            }
+        if (TeleZoomSheetState.shownStyle != com.rawr.camera.model.TeleZoomStyle.TAPE) {
             Row(
-                Modifier.align(Alignment.Center),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (!TeleZoomSheetState.alwaysOnNow) {
+                    SheetTabChip("✕", active = false, tag = "tele_sheet_close") { TeleZoomSheetState.open = false }
+                }
                 TeleOpticalZoom.presets.sorted().forEach { preset ->
                     SheetTabChip("${preset}mm", active = mm == preset, tag = "tele_sheet_$preset") {
                         dispatch(SetTeleZoomMm(preset))
@@ -228,8 +233,7 @@ internal fun TeleZoomSheet(
         FocalRail(
             mm = mm,
             onSelect = { dispatch(SetTeleZoomMm(it)) },
-            modifier = if (inPlace) Modifier.fillMaxWidth().weight(1f)
-            else Modifier.fillMaxWidth().height(CaptureDimens.ExposureControlHeight)
+            modifier = Modifier.fillMaxWidth().height(CaptureDimens.ExposureControlHeight)
         )
     }
 }

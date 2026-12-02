@@ -1,5 +1,10 @@
 package com.rawr.camera.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -299,7 +304,7 @@ internal fun WbRail(
     var lastHapticBucket by remember { mutableIntStateOf(Math.floorDiv(value, detentEvery)) }
     val animatedTrackOffsetPx by animateFloatAsState(
         targetValue = if (dragging) rawTrackOffsetPx else 0f,
-        animationSpec = if (dragging) snap() else spring(dampingRatio = .78f, stiffness = 720f),
+        animationSpec = if (dragging) snap() else detentSpring(),
         label = "wb-track-snap"
     )
     // Backend truth arrives via snapshot; resync the gesture base when not
@@ -376,8 +381,17 @@ internal fun WbRail(
             )
             .semantics { contentDescription = semanticsDescription }
     ) {
+        val railColors = if (title == "TEMP") {
+            listOf(Color(0xFF79ABE6), Color(0xFFEEEFF2), Color(0xFFFFB665))
+        } else {
+            listOf(Color(0xFF78C39B), Color(0xFFEEEFF2), Color(0xFFD993CE))
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
+                .height(1.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(railColors))
+        )
         ReferenceExposureRail(
-            title = title,
+            title = com.rawr.camera.i18n.tr(title),
             current = current,
             previous = previous,
             next = next,

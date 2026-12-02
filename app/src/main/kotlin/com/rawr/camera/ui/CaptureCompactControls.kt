@@ -167,7 +167,8 @@ private fun CompactStripStack(
                 onCloseSheet = { LookSheetState.open = false },
                 onImportPhotoLook = { name, look -> onFilmEvent(CaptureFilmEvent.ImportPreset(name, look)) }
             )
-        } else if ((!state.filmSimEnabled || forceTonemapStrip) && LookSheetState.open && quick.showLook) {
+        }
+        if ((!state.filmSimEnabled || forceTonemapStrip) && LookSheetState.open && quick.showLook) {
             LookSheetPanel(
                 profiles = renderProfiles,
                 state = state,
@@ -177,17 +178,22 @@ private fun CompactStripStack(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        // Rawr 17U fork, U5: with the values under the picture an open sheet takes the tiles' room (PanelPlace).
-        // The portrait WB strip too: in the same room, in place of the tiles.
-        // Held sideways it moves to the panel beside the picture, unless the bottom layout is kept there.
-        val wbBelow = PanelPlace.below && state.whiteBalancePanelOpen && !PanelPlace.sideways
-        val panelBelow = (PanelPlace.below && LookSheetState.open && quick.showLook) || wbBelow
-        if (wbBelow) WhiteBalanceSheet(state, dispatch, Modifier.fillMaxWidth().padding(bottom = CaptureDimens.ControlGap))
-        LaunchedEffect(panelBelow) { if (panelBelow) SliderBar.close() }
+        // Rawr 17U fork, U5: with the values under the picture an open WB sheet takes the tiles' room (PanelPlace);
+        // Looks/Film open as a native Material 3 ModalBottomSheet without collapsing the controls behind them.
+        val wbBelow = PanelPlace.below && state.whiteBalancePanelOpen
+        val panelBelow = wbBelow
+        CapturePanelVisibility(wbBelow) {
+            WhiteBalanceSheet(state, dispatch, Modifier.fillMaxWidth().padding(bottom = CaptureDimens.ControlGap))
+        }
+        LaunchedEffect(panelBelow, LookSheetState.open) {
+            if (panelBelow || LookSheetState.open) SliderBar.close()
+        }
         if (quick.showExposure && !panelBelow) {
             // Rawr 17U fork: the TELE sheet (tele optical zoom), above the row like the WB strip.
-            if (!(SliderBar.inControls && !TeleZoomSheetState.alwaysOnNow) && TeleZoomSheetState.barShown && TeleZoomSheetState.shownStyle.aboveRow &&
-                state.teleZoomAvailable() && !state.whiteBalancePanelOpen && !LookSheetState.open
+            CapturePanelVisibility(
+                TeleZoomSheetState.alwaysOnNow && TeleZoomSheetState.barShown &&
+                    TeleZoomSheetState.shownStyle.aboveRow && state.teleZoomAvailable() &&
+                    !state.whiteBalancePanelOpen && !LookSheetState.open
             ) {
                 TeleZoomSheet(
                     state, dispatch,
@@ -196,8 +202,6 @@ private fun CompactStripStack(
                         .padding(bottom = CaptureDimens.ControlGap)
                 )
             }
-            // Single-tap slider bar (ISO / SS / EV / WB / focus) sits right above the row it edits.
-            if (!SliderBar.inControls) SliderBarView()
             CompactParamRow(
                 state = state,
                 dispatch = dispatch,
@@ -252,7 +256,7 @@ internal fun CompactParamRow(
                     .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
                 verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
             ) {
-                Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
+                Row(Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
                         PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
@@ -263,7 +267,7 @@ internal fun CompactParamRow(
                     }
                     CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(1f).fillMaxHeight())
                 }
-                Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
+                Row(Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
                     CompactWbButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
                     CompactFocusButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
                     if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
@@ -277,7 +281,13 @@ internal fun CompactParamRow(
     Row(
         modifier
             .fillMaxWidth()
-            .height(if (oneLine) 36.dp else CaptureDimens.CompactParamTwoLineHeight)
+            .height(
+                when {
+                    !oneLine -> CaptureDimens.CompactParamTwoLineHeight
+                    PanelPlace.keptLandscape -> CaptureDimens.KeptLandscapeExposureRowHeight
+                    else -> CaptureDimens.CompactExposureRowHeight
+                }
+            )
             .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
             .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
         horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)

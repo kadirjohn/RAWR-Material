@@ -4,14 +4,16 @@ import com.rawr.camera.i18n.tr
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,8 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -115,23 +118,32 @@ internal object FilmCompareOverlayState {
 /** Rawr 17U fork: the divider and the two names over the viewfinder while a film-sheet card is held. */
 @Composable
 internal fun FilmCompareOverlay(modifier: Modifier) {
-    val hold = FilmCompareOverlayState.hold ?: return
-    Box(modifier) {
-        if (hold.mode == FilmCompareMode.SPLIT) {
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .fillMaxHeight()
-                    .width(2.dp)
-                    .background(Color.White.copy(alpha = .85f))
-            )
-            Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 10.dp)) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { CompareLabel(hold.current) }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { CompareLabel(hold.held) }
+    val current = FilmCompareOverlayState.hold
+    var last by remember { mutableStateOf<FilmCompareHold?>(null) }
+    if (current != null) last = current
+    val hold = last ?: return
+    androidx.compose.animation.AnimatedVisibility(
+        visible = current != null, modifier = modifier,
+        enter = androidx.compose.animation.fadeIn(tween(110)),
+        exit = androidx.compose.animation.fadeOut(tween(110))
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            if (hold.mode == FilmCompareMode.SPLIT) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxHeight()
+                        .width(2.dp)
+                        .background(Color.White.copy(alpha = .85f))
+                )
+                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 10.dp)) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { CompareLabel(hold.current) }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { CompareLabel(hold.held) }
+                }
+            } else {
+                val label = if (hold.mode == FilmCompareMode.LOUPE) "${hold.held} · grain loupe ×4" else hold.held
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { CompareLabel(label) }
             }
-        } else {
-            val label = if (hold.mode == FilmCompareMode.LOUPE) "${hold.held} · grain loupe ×4" else hold.held
-            Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { CompareLabel(label) }
         }
     }
 }
@@ -278,15 +290,12 @@ internal fun FilmSheetPanel(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-            .padding(bottom = CaptureDimens.ControlGap)
+            .then(if (LocalLookPanel.current) Modifier else Modifier.padding(horizontal = CaptureDimens.CompactParamRowEdgeInset).padding(bottom = CaptureDimens.ControlGap))
             .alpha(panelAlpha),
         verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
     ) {
-        // U5: with the values under the picture the group opens from a chip, in the cards' row (PanelPlace).
-        if (!PanelPlace.below) tab.quickGroup?.let { groupCard(it) }
         FilmStockSheet(
-            groupLabel = if (PanelPlace.below) tab.quickGroup else null,
+            groupLabel = tab.quickGroup,
             groupContent = { tab.quickGroup?.let { groupCard(it) } },
             quick = quick,
             tab = tab,
@@ -328,182 +337,60 @@ internal fun FilmStockSheet(
     groupContent: (@Composable () -> Unit)? = null
 ) {
     var showGroup by remember(tab) { mutableStateOf(false) }
-    val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
     val film = quick.discretes["Film"]?.selectedIndex ?: -1
     val tabs = Tab.entries.filter { it != Tab.Paper || film !in FilmStocks.positiveFilmIndices }
     // Reset: back to the preset in use (its saved look), or to Rawr's default look when no preset is in use. The look
     // it replaced is kept for a few seconds, while the chip reads UNDO.
     val resetTarget = quick.selectedPresetId?.let { quick.presetLooks[it] } ?: FilmFactoryPresets.baseLook
-    val resetName = quick.selectedPresetId?.let { id -> quick.presets.firstOrNull { it.id == id }?.label }
     var undoLook by remember { mutableStateOf<FilmSimLook?>(null) }
     LaunchedEffect(undoLook) { if (undoLook != null) { kotlinx.coroutines.delay(5000); undoLook = null } }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .flatSheet(RoundedCornerShape(14.dp))
-            .padding(vertical = 6.dp)
-            .testTag("film_stock_sheet"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            // Closes the sheet (FILM and PARAMS come back).
-            item(key = "close") {
-                Box(
-                    Modifier
-                        .height(26.dp)
-                        .viewfinderChip(active = false)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = { showHelp("Close: back to the FILM and PARAMS buttons.") }
-                        ) {
-                            haptics.selection()
-                            onClose()
+    LookPanel(modifier.testTag("film_stock_sheet")) {
+        LookPanelHeader("Film", "Close Film", "film_sheet_close", onClose) {
+            val undo = undoLook
+            LookSheetHeaderButton(
+                label = if (undo != null) "Undo" else "Reset",
+                tag = "film_sheet_reset",
+                onClick = {
+                    if (undo != null) {
+                        onApply { undo }
+                        undoLook = null
+                    } else {
+                        onApply { current ->
+                            if (current != resetTarget) undoLook = current
+                            resetTarget
                         }
-                        .padding(horizontal = 10.dp)
-                        .semantics { contentDescription = "Close the film sheet" }
-                        .testTag("film_sheet_close"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("✕", color = Color.White.copy(alpha = .85f), fontSize = 11.sp, style = ViewfinderTextStyle)
+                    }
                 }
+            )
+            if (onAllParams != null) {
+                LookSheetHeaderButton(
+                    label = "All params",
+                    tag = "film_sheet_all_params",
+                    onClick = onAllParams
+                )
             }
-            item(key = "reset") {
-                val undo = undoLook
-                Box(
-                    Modifier
-                        .height(26.dp)
-                        .viewfinderChip(active = undo != null)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = {
-                                showHelp(
-                                    if (resetName != null) "Reset: back to the preset $resetName as saved, undoing the changes made since. UNDO brings them back for 5 seconds."
-                                    else "Reset: back to Rawr's default film look (no preset in use). UNDO brings the previous look back for 5 seconds."
-                                )
-                            }
-                        ) {
-                            haptics.selection()
-                            if (undo != null) {
-                                onApply { undo }
-                                undoLook = null
-                            } else {
-                                onApply { current ->
-                                    if (current != resetTarget) undoLook = current
-                                    resetTarget
-                                }
-                            }
-                        }
-                        .padding(horizontal = 8.dp)
-                        .semantics { contentDescription = if (undo != null) "Undo the reset" else "Reset the film look" }
-                        .testTag("film_sheet_reset"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        tr(if (undo != null) "UNDO" else "RESET"),
-                        color = if (undo != null) CaptureColors.Accent else Color.White.copy(alpha = .8f),
-                        fontFamily = CaptureMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        style = ViewfinderTextStyle
-                    )
-                }
+        }
+        LookPanelChipTabs(
+            tabs = tabs.map { it.name },
+            selectedTab = tab.name,
+            tagFor = { "film_sheet_tab:$it" },
+            labelFor = { name ->
+                tabs.firstOrNull { it.name == name }?.label
+                    ?.lowercase()?.replaceFirstChar { it.uppercase() } ?: name
+            },
+            onSelect = { name ->
+                tabs.firstOrNull { it.name == name }?.let(onTab)
             }
-            items(tabs.size, key = { tabs[it].name }) { i ->
-                val t = tabs[i]
-                val on = t == tab
-                Box(
-                    Modifier
-                        .height(26.dp)
-                        .viewfinderChip(active = on)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = { showHelp(tabHelp(t)) }
-                        ) {
-                            haptics.selection()
-                            onTab(t)
-                        }
-                        .padding(horizontal = 8.dp)
-                        .testTag("film_sheet_tab:${t.name}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        tr(t.label),
-                        color = if (on) CaptureColors.Accent else Color.White.copy(alpha = .8f),
-                        fontFamily = CaptureMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        style = ViewfinderTextStyle
-                    )
-                }
-            }
-            if (groupLabel != null && groupContent != null) item(key = "group") {
-                Box(
-                    Modifier
-                        .height(26.dp)
-                        .viewfinderChip(active = showGroup)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = { showHelp("$groupLabel: this tab's settings, in place of the cards. Tap again for the cards.") }
-                        ) {
-                            haptics.selection()
-                            showGroup = !showGroup
-                        }
-                        .padding(horizontal = 8.dp)
-                        .testTag("film_sheet_group"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        tr(groupLabel) + if (showGroup) " ▴" else " ▾",
-                        color = if (showGroup) CaptureColors.Accent else Color.White.copy(alpha = .8f),
-                        fontFamily = CaptureMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        style = ViewfinderTextStyle
-                    )
-                }
-            }
-            // Rawr 17U fork: the way into ALL PARAMS. Since the LOOK button opens this sheet in place of FILM and
-            // PARAMS, the quick card's "ADV ›" (in its FILTERS group) had no tab to show it.
-            if (onAllParams != null) item(key = "all_params") {
-                Box(
-                    Modifier
-                        .height(26.dp)
-                        .viewfinderChip(active = false)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = { showHelp("All params: every film parameter, by section. Sections whose switch is off show OFF.") }
-                        ) {
-                            haptics.selection()
-                            onAllParams()
-                        }
-                        .padding(horizontal = 8.dp)
-                        .semantics { contentDescription = "All film parameters" }
-                        .testTag("film_sheet_all_params"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        tr("ALL PARAMS") + " ›",
-                        color = Color.White.copy(alpha = .8f),
-                        fontFamily = CaptureMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        style = ViewfinderTextStyle
-                    )
-                }
-            }
+        )
+        if (groupLabel != null && groupContent != null) {
+            LookPanelAction(
+                label = tr(groupLabel) + if (showGroup) " ▴" else " ▾",
+                tag = "film_sheet_group",
+                modifier = Modifier.padding(start = 8.dp),
+                onHelp = { showHelp("Show the settings for this tab. Tap again to return to film choices.") },
+                onClick = { showGroup = !showGroup }
+            )
         }
         // a hold cut short (sheet closed mid-hold) leaves no labels behind and ends the compare
         val endHold by rememberUpdatedState(onHold)
@@ -517,7 +404,7 @@ internal fun FilmStockSheet(
         }
         if (showGroup && groupContent != null) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { groupContent() }
-            return@Column
+            return@LookPanel
         }
         val cards = cardsFor(tab, quick)
         val start = cards.indexOfFirst { it.selected }.coerceAtLeast(0)
@@ -525,8 +412,8 @@ internal fun FilmStockSheet(
         val list = remember(tab) { LazyListState((start - 1).coerceAtLeast(0)) }
         LazyRow(
             state = list,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(cards.size, key = { cards[it].key }) { i ->
                 val card = cards[i]
@@ -552,34 +439,11 @@ internal fun FilmStockSheet(
                     }
                 )
             }
-            // Rawr 17U fork: a JPEG or DNG taken with Rawr gives its film look as a new preset, put in use.
             if (tab == FilmSheetTab.Presets && onImportPhoto != null) item(key = "import_photo") {
-                val shape = RoundedCornerShape(8.dp)
-                Column(
-                    Modifier
-                        .width(84.dp)
-                        .height(46.dp)
-                        .clip(shape)
-                        .flatPanel(CaptureFlat.fill(Color(0xFF1C1C1C)))
-                        .border(1.dp, CaptureFlat.outline(CaptureColors.Outline), shape)
-                        .captureCombinedClickable(
-                            shape = CaptureTextRippleShape,
-                            onLongClickLabel = "Explain",
-                            onLongClick = { showHelp("From photo: pick a JPEG or DNG taken with Rawr. Its film look is saved as a new preset and put in use.") }
-                        ) {
-                            haptics.selection()
-                            onImportPhoto()
-                        }
-                        .semantics { contentDescription = "Import a film look from a photo" }
-                        .testTag("film_sheet_import_photo")
-                        .padding(horizontal = 7.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("+", color = CaptureColors.AccentSoft, fontFamily = CaptureMono, fontSize = 10.sp, maxLines = 1,
-                        style = ViewfinderTextStyle)
-                    Text(tr("FROM PHOTO"), color = Color.White.copy(alpha = .85f), fontFamily = CaptureMono, fontSize = 11.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = ViewfinderTextStyle)
-                }
+                LookPanelAction(
+                    "Import from photo", "film_sheet_import_photo", onClick = onImportPhoto,
+                    onHelp = { showHelp("Pick a Rawr JPEG or DNG to save its film look as a preset.") }
+                )
             }
         }
     }
@@ -588,62 +452,39 @@ internal fun FilmStockSheet(
 @Composable
 private fun CardView(card: Card, onTap: () -> Unit, onHold: (Boolean) -> Unit) {
     val haptics = LocalCaptureHaptics.current
-    // The latest callbacks: the gesture detector lives on with the card.
-    val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
-    val shape = RoundedCornerShape(8.dp)
-    val on = card.selected
-    Column(
-        Modifier
-            .width(84.dp)
-            .height(46.dp)
-            .clip(shape)
-            .flatPanel(CaptureFlat.fill(Color(0xFF1C1C1C)))
-            .border(if (on) 2.dp else 1.dp, if (on) CaptureColors.Accent else CaptureFlat.outline(CaptureColors.Outline), shape)
-            .pointerInput(card.key) {
-                var held = false
-                detectTapGestures(
-                    onPress = {
-                        held = false
-                        tryAwaitRelease()
-                        if (held) {
-                            held = false
-                            hold(false)
-                        }
-                    },
-                    onLongPress = {
-                        held = true
-                        haptics.longPress()
-                        hold(true)
-                    },
-                    onTap = {
-                        haptics.selection()
-                        tap()
-                    }
-                )
+    val source = remember { MutableInteractionSource() }
+    var comparing by remember { mutableStateOf(false) }
+    LaunchedEffect(source) {
+        source.interactions.collect { interaction ->
+            if (comparing && (interaction is PressInteraction.Release || interaction is PressInteraction.Cancel)) {
+                comparing = false
+                hold(false)
             }
-            .semantics { contentDescription = "${card.name}${if (on) ", in use" else ""}. Tap to use, hold to preview." }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (comparing) hold(false) }
+    }
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        Modifier
             .testTag("film_card:${card.key}")
-            .padding(horizontal = 7.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .clip(shape)
+            .combinedClickable(
+                interactionSource = source,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.RadioButton,
+                onLongClickLabel = tr("Preview film look"),
+                onLongClick = {
+                    haptics.longPress()
+                    comparing = true
+                    hold(true)
+                },
+                onClick = { haptics.selection(); onTap() }
+            )
+            .semantics { selected = card.selected }
     ) {
-        Text(
-            card.top,
-            color = if (on) CaptureColors.AccentSoft else Color.White.copy(alpha = .5f),
-            fontFamily = CaptureMono,
-            fontSize = 8.sp,
-            maxLines = 1,
-            style = ViewfinderTextStyle
-        )
-        Text(
-            card.name,
-            color = if (on) Color.White else Color.White.copy(alpha = .85f),
-            fontFamily = CaptureMono,
-            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = ViewfinderTextStyle
-        )
+        LookPanelChoiceLabel(card.name, card.top, card.selected)
     }
 }

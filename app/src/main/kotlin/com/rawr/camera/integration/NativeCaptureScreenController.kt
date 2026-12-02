@@ -251,7 +251,7 @@ class NativeCaptureScreenController(
             }
 
             is SetFocusMode -> {
-                setFocusMode(action.mode)
+                setFocusMode(action.mode, action.target)
             }
 
             is ActivateSpotAe -> {
@@ -456,7 +456,7 @@ class NativeCaptureScreenController(
         }
     }
 
-    private fun setFocusMode(mode: FocusMode) {
+    private fun setFocusMode(mode: FocusMode, requestedTarget: NormalizedPoint?) {
         val state = state.value
         if (mode == FocusMode.Mf && !state.capabilities.manualFocus.supported) return
         if (mode == FocusMode.AfLock && !state.capabilities.tapAfSupported) return
@@ -467,10 +467,13 @@ class NativeCaptureScreenController(
                 FocusMode.AfLock -> 1
                 FocusMode.Mf -> 2
             }
-        val target = state.focus.target.clamped(0f)
+        val target = (requestedTarget ?: state.focus.target).clamped(0f)
         coordinator.setFocusMode(nativeMode, target.x, target.y, requestId)
         if (mode == FocusMode.AfLock) overlayTriggers.autofocusStart()
-        update { NativeFocusPresentation.requestMode(it, mode) }
+        update {
+            val next = NativeFocusPresentation.requestMode(it, mode)
+            if (mode == FocusMode.AfLock && requestedTarget != null) CaptureTransitions.beginAutofocus(next, target) else next
+        }
     }
 
     private fun setManualFocus(normalized: Float) {

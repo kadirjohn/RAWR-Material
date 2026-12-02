@@ -1,6 +1,15 @@
 package com.rawr.camera.settings.ui
 
 import androidx.compose.runtime.Composable
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.BugReport
+import com.rawr.camera.ui.icons.rounded.CameraAlt
+import com.rawr.camera.ui.icons.rounded.Description
+import com.rawr.camera.ui.icons.rounded.Download
+import com.rawr.camera.ui.icons.rounded.Folder
+import com.rawr.camera.ui.icons.rounded.Image
+import com.rawr.camera.ui.icons.rounded.Science
+import com.rawr.camera.ui.icons.rounded.Tune
 import com.rawr.camera.settings.architecture.*
 import com.rawr.camera.settings.model.*
 
@@ -132,6 +141,16 @@ private fun HubRow(title: String, summary: String, section: SettingsSection, dis
     SettingsRow(
         title = title,
         value = summary,
+        leadingIcon = when (section) {
+            SettingsSection.Capture -> Icons.Rounded.CameraAlt
+            SettingsSection.Dng -> Icons.Rounded.Description
+            SettingsSection.Storage -> Icons.Rounded.Folder
+            SettingsSection.Backup -> Icons.Rounded.Download
+            SettingsSection.Debug -> Icons.Rounded.BugReport
+            SettingsSection.Experimental -> Icons.Rounded.Science
+            SettingsSection.Jpeg, SettingsSection.Renderer, SettingsSection.LutProfile -> Icons.Rounded.Image
+            else -> Icons.Rounded.Tune
+        },
         testTag = SettingsTestTags.row("Hub", section.name),
         onClick = { dispatch.invoke(OpenSection(section)) }
     )

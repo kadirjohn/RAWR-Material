@@ -120,6 +120,14 @@ internal fun DisplayControlsSettings(state: SettingsUiState, dispatch: SettingsD
                 testTag = SettingsTestTags.row("DisplayControls", "tap_focus_hold")
             ) { com.rawr.camera.settings.model.TapFocusSettings.update(it) }
             SettingDivider()
+            val lockOnHold by com.rawr.camera.settings.model.TapFocusSettings.lockOnHold.collectAsState()
+            SettingsSwitchRow(
+                title = "Hold viewfinder to lock focus",
+                checked = lockOnHold,
+                supportingText = "In Auto exposure, choose AF-L instead of Spot AE when holding the viewfinder.",
+                testTag = SettingsTestTags.row("DisplayControls", "viewfinder_hold_focus")
+            ) { com.rawr.camera.settings.model.TapFocusSettings.setLockOnHold(it) }
+            SettingDivider()
             // Rawr 17U fork: digital zoom, GCam style (DigitalZoomSettings).
             androidx.compose.runtime.LaunchedEffect(Unit) { com.rawr.camera.settings.model.DigitalZoomSettings.load(controlsContext) }
             val pinchZoom by com.rawr.camera.settings.model.DigitalZoomSettings.enabled.collectAsState()
@@ -255,7 +263,19 @@ internal fun MonitoringSettings(state: SettingsUiState, dispatch: SettingsDispat
 @Composable
 internal fun ControlStyleSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
     val haptics = LocalSettingsHaptics.current
+    val appearance = LocalSettingsAppearance.current
     SettingsPageContainer {
+        if (appearance != null) {
+            SettingsGroup(title = "Settings appearance") {
+                SettingsSwitchRow(
+                    title = "Follow system colors",
+                    checked = appearance.followSystem,
+                    supportingText = "Use Material You colors in Settings.",
+                    testTag = SettingsTestTags.row("ControlStyle", "follow_system_colors"),
+                    onCheckedChange = appearance::setDynamicColor
+                )
+            }
+        }
         SettingsGroup(
             title = "Capture Layout",
             description = "Classic keeps SS/ISO/EV sliders in the viewfinder. Compact moves WB/SS/ISO/EV to scrubbable buttons by the shutter, with multiframe and film sim pills."

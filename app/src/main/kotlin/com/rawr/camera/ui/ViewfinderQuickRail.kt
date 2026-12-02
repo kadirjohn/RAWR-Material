@@ -300,7 +300,7 @@ internal fun ViewfinderQuickPanel(
     val shown = if (tab in tabs) tab else tabs.first()
     androidx.compose.foundation.layout.Column(
         modifier
-            .flatSheet(androidx.compose.foundation.shape.RoundedCornerShape(14.dp), Color.Black.copy(alpha = .66f))
+            .flatSheet()
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }  // taps inside never focus the viewfinder
             .testTag("quick_sheet")
             .padding(8.dp),
@@ -610,10 +610,14 @@ internal fun ViewfinderQuickPanel(
 @Composable
 internal fun SheetTabChip(text: String, active: Boolean, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val haptics = LocalCaptureHaptics.current
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (active) CaptureColors.OnAccent else Color.White.copy(alpha = .8f),
+        captureColorSpec(), label = "sheet tab label"
+    )
     Box(
         modifier
             .height(26.dp)
-            .viewfinderChip(active = active)
+            .animatedCapturePill(active, androidx.compose.foundation.shape.RoundedCornerShape(50))
             .captureClickable(shape = CaptureTextRippleShape, role = Role.Tab) {
                 haptics.selection()
                 onClick()
@@ -624,7 +628,7 @@ internal fun SheetTabChip(text: String, active: Boolean, tag: String, modifier: 
     ) {
         Text(
             tr(text),
-            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .8f),
+            color = tint,
             fontFamily = CaptureMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = if (text == "✕") 11.sp else 10.sp,
