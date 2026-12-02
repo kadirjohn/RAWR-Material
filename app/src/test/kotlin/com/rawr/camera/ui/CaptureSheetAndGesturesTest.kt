@@ -415,4 +415,25 @@ class CaptureSheetAndGesturesTest {
             assertTrue(PanelPlace.keptLandscape)
         }
     }
+
+    @Test
+    fun segmentedExposureAndFocusModeCapsulesDispatchActions() {
+        val actions = mutableListOf<CaptureAction>()
+        val caps = CaptureFixtures.baseline()
+        compose.setContent {
+            CaptureTheme {
+                Box(Modifier.fillMaxWidth()) {
+                    QuickControlsRow(
+                        state = CaptureUiState(capabilities = caps),
+                        dispatch = { actions += it }
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.EXPOSURE_MODE_BAR).assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.exposureMode("Manual")).performClick()
+        compose.waitForIdle()
+        assertTrue(actions.contains(com.rawr.camera.architecture.SetExposureMode(com.rawr.camera.model.ExposureMode.Manual)))
+    }
 }

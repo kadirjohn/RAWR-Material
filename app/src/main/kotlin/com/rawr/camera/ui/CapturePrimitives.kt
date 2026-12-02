@@ -4,11 +4,18 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -345,5 +352,67 @@ internal fun CaptureTopPanel(
             }
             content()
         }
+    }
+}
+
+/** Shared Material 3 pill track for segmented camera mode selectors (`AMSI`, `AF / AF LOCK / MF`). */
+@Composable
+internal fun CaptureSegmentedCapsuleTrack(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .90f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .28f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+    }
+}
+
+/** Individual Material 3 capsule cell inside [CaptureSegmentedCapsuleTrack]. */
+@Composable
+internal fun CaptureSegmentedCapsuleCell(
+    selected: Boolean,
+    enabled: Boolean,
+    contentDesc: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    role: Role = Role.RadioButton,
+    content: @Composable BoxScope.(Color) -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(container, CircleShape)
+            .semantics {
+                contentDescription = contentDesc
+                if (role == Role.RadioButton) this.selected = selected
+            }
+            .clickable(
+                enabled = enabled,
+                role = role,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        content(contentColor)
     }
 }

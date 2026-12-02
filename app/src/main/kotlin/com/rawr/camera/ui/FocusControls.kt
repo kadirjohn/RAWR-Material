@@ -38,11 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -568,74 +564,27 @@ private fun FocusModeSelector(
     tof: TofFocus? = null
 ) {
     val haptics = LocalCaptureHaptics.current
-    val shape = RoundedCornerShape(CaptureDimens.GlassControlRadius)
-    Row(
-        modifier
-            .testTag(CaptureTestTags.FOCUS_MODE_BAR)
-            .clip(shape)
-            .captureControlSurface(shape = shape, textureStrength = .75f),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        FocusMode.entries.forEachIndexed { i, mode ->
+    CaptureSegmentedCapsuleTrack(modifier = modifier.testTag(CaptureTestTags.FOCUS_MODE_BAR)) {
+        FocusMode.entries.forEach { mode ->
             val enabled = mode != FocusMode.Mf || mfSupported
             val active = mode == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag(CaptureTestTags.focusMode(mode.name))
-                    .then(
-                        if (active) {
-                            Modifier.background(CaptureColors.Accent.copy(alpha = .075f))
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .then(
-                        if (enabled) {
-                            Modifier.pointerInput(mode) {
-                                detectTapGestures {
-                                    haptics.selection()
-                                    dispatch(SetFocusMode(mode))
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-                    ).semantics {
-                        contentDescription = "Focus mode ${mode.name}"
-                        role = Role.RadioButton
-                        this.selected = active
-                        if (!enabled) disabled()
-                        onClick {
-                            if (!enabled) return@onClick false
-                            haptics.selection()
-                            dispatch(SetFocusMode(mode))
-                            true
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
+            CaptureSegmentedCapsuleCell(
+                selected = active,
+                enabled = enabled,
+                contentDesc = "Focus mode ${mode.name}",
+                modifier = Modifier.weight(1f).testTag(CaptureTestTags.focusMode(mode.name)),
+                onClick = {
+                    haptics.selection()
+                    dispatch(SetFocusMode(mode))
+                }
+            ) { textColor ->
                 Text(
-                    if (mode == FocusMode.AfLock) "AF LOCK" else mode.name.uppercase(),
-                    color =
-                        when {
-                            active -> CaptureColors.Accent
-                            enabled -> Color.White.copy(alpha = .48f)
-                            else -> Color.White.copy(alpha = .16f)
-                        },
+                    text = if (mode == FocusMode.AfLock) "AF LOCK" else mode.name.uppercase(),
+                    color = textColor,
                     fontFamily = CaptureMono,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     fontSize = 10.sp,
                     modifier = Modifier.uprightInLandscape(orientation)
-                )
-            }
-            if (i != FocusMode.entries.lastIndex || tof != null) {
-                Box(
-                    Modifier
-                        .width(.5.dp)
-                        .fillMaxHeight(.48f)
-                        .background(Color.White.copy(alpha = .055f))
                 )
             }
         }
@@ -644,33 +593,22 @@ private fun FocusModeSelector(
             val label = tofFocusLabel(tof.distanceMm)
             // The distance updates ten times a second: the tap reads the latest without restarting the gesture.
             val latestTof by rememberUpdatedState(tof)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag(CaptureTestTags.FOCUS_TOF)
-                    .pointerInput(Unit) {
-                        detectTapGestures {
-                            haptics.selection()
-                            dispatch(SetManualFocus(latestTof.normalized))
-                        }
-                    }
-                    .semantics {
-                        contentDescription = "Focus at the laser distance, $label"
-                        role = Role.Button
-                        onClick {
-                            haptics.selection()
-                            dispatch(SetManualFocus(latestTof.normalized))
-                            true
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
+            CaptureSegmentedCapsuleCell(
+                selected = false,
+                enabled = true,
+                role = Role.Button,
+                contentDesc = "Focus at the laser distance, $label",
+                modifier = Modifier.weight(1f).testTag(CaptureTestTags.FOCUS_TOF),
+                onClick = {
+                    haptics.selection()
+                    dispatch(SetManualFocus(latestTof.normalized))
+                }
+            ) { textColor ->
                 // Turned upright in landscape the label runs along the bar's height: "TOF 1.1m" on one line
                 // ran past the screen edge (17U), two lines of at most four characters fit.
                 Text(
-                    if (orientation == Orientation.Landscape) label.replaceFirst(' ', '\n') else label,
-                    color = Color.White.copy(alpha = .72f),
+                    text = if (orientation == Orientation.Landscape) label.replaceFirst(' ', '\n') else label,
+                    color = textColor,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 10.sp,
