@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -187,6 +188,8 @@ class CaptureSheetAndGesturesTest {
                 )
             }
         }
+        compose.onNodeWithText("Photo").assertIsDisplayed()
+        compose.onNodeWithText("Video").assertIsDisplayed()
         compose.onNodeWithTag(CaptureTestTags.captureMode(CaptureMode.Video.name))
             .assertIsDisplayed()
             .performClick()
@@ -276,7 +279,14 @@ class CaptureSheetAndGesturesTest {
         anchor.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeBy(350)
         compose.waitForIdle()
-        compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertIsDisplayed()
+        val firstVariant = compose.onNodeWithTag(CaptureTestTags.lens("tele_1") + "_variant")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val secondVariant = compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(firstVariant.top, secondVariant.top, 2f)
+        assertTrue(secondVariant.left > firstVariant.left)
         anchor.performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertDoesNotExist()

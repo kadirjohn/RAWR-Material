@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -62,8 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** What the horizontal slider bar edits: the value labels and what picking one, or AUTO, does. */
 internal class SliderBarSpec(
@@ -171,6 +175,20 @@ private fun SliderBarContent(
         label = "slider value text"
     )
 
+    val pillScale by animateFloatAsState(
+        if (rulerDragging) 1.06f else 1f,
+        tween(durationMillis = 80),
+        label = "slider value pill scale"
+    )
+    val sheetColor by animateColorAsState(
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (rulerDragging) .93f else .82f),
+        tween(durationMillis = 90),
+        label = "slider sheet fill"
+    )
+    val sheetBorder = if (rulerDragging) {
+        BorderStroke(1.dp, CaptureColors.Accent.copy(alpha = .45f))
+    } else null
+
     val sheetShape = if (PanelPlace.sideways) {
         RoundedCornerShape(20.dp)
     } else {
@@ -180,12 +198,13 @@ private fun SliderBarContent(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (keptLandscape) 98.dp else 78.dp)
+            .height(if (keptLandscape) 104.dp else 84.dp)
             .swipeDownToDismiss(enabled = active) { SliderBar.close() }
             .testTag("slider_bar_${spec.tag}"),
         shape = sheetShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .80f),
+        color = sheetColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = sheetBorder,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -250,7 +269,12 @@ private fun SliderBarContent(
                             Surface(
                                 shape = CircleShape,
                                 color = pillColor,
-                                modifier = Modifier.align(Alignment.CenterEnd)
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .graphicsLayer {
+                                        scaleX = pillScale
+                                        scaleY = pillScale
+                                    }
                             ) {
                                 Text(
                                     currentLabel,
@@ -281,7 +305,11 @@ private fun SliderBarContent(
                     if (keptLandscape && currentLabel.isNotEmpty()) {
                         Surface(
                             shape = CircleShape,
-                            color = pillColor
+                            color = pillColor,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = pillScale
+                                scaleY = pillScale
+                            }
                         ) {
                             Text(
                                 currentLabel,
@@ -410,6 +438,7 @@ private fun SliderRuler(
                     dragging = true
                     onDraggingChange(true)
                     SliderBar.dragging = true
+                    onDetent(false)
                     SliderBar.touch()
                 },
                 onDragEnd = { finishDrag(launchFling = true) },
@@ -444,19 +473,26 @@ private fun SliderRuler(
     Canvas(modifier.then(tapModifier).then(dragModifier).rulerEdgeFade()) {
         val cx = size.width / 2f
         val grooveTop = 5.dp.toPx()
-        val grooveHeight = 14.dp.toPx()
+        val grooveHeight = 16.dp.toPx()
         val trackCenterY = grooveTop + grooveHeight / 2f
         val trackLeft = 4.dp.toPx()
         val trackRight = (size.width - 4.dp.toPx()).coerceAtLeast(trackLeft)
         val trackRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
         val innerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-        val center = if (dragging || dragPx != 0f) SliderBar.index * spacingPx - dragPx else animatedCenter.value
+        val rawDragCenter = SliderBar.index * spacingPx - dragPx
+        val center = if (dragging || dragPx != 0f) {
+            val phase = dragPx / spacingPx
+            val detentedDrag = dragPx - spacingPx * 0.18f * sin(phase * 2f * PI.toFloat())
+            SliderBar.index * spacingPx - detentedDrag
+        } else {
+            animatedCenter.value
+        }
         val maxCenter = (spec.labels.lastIndex.coerceAtLeast(0)) * spacingPx
         val rangeLeft = maxOf(trackLeft, cx - center)
         val rangeRight = minOf(trackRight, cx + maxCenter - center)
-        val handleGap = 5.dp.toPx()
+        val handleGap = 6.dp.toPx()
 
-        // Subtle outer track container across the viewport, split M3 active/inactive segments around the handle.
+        // Bold recessed track across the viewport, split active/inactive segments around the index needle.
         drawRoundRect(
             color = baseTrackColor,
             topLeft = Offset(trackLeft, grooveTop),
@@ -466,7 +502,7 @@ private fun SliderRuler(
         val activeEnd = minOf(rangeRight, cx - handleGap)
         if (activeEnd > rangeLeft) {
             drawRoundRect(
-                color = accent.copy(alpha = if (dragging) .88f else .72f),
+                color = accent.copy(alpha = if (dragging) .92f else .76f),
                 topLeft = Offset(rangeLeft, grooveTop),
                 size = Size(activeEnd - rangeLeft, grooveHeight),
                 cornerRadius = if (activeEnd >= cx - handleGap - 1f) innerRadius else trackRadius
@@ -482,7 +518,7 @@ private fun SliderRuler(
             )
         }
 
-        val nearest = (center / spacingPx).toInt()
+        val nearest = (rawDragCenter / spacingPx).roundToInt().coerceIn(0, spec.labels.lastIndex.coerceAtLeast(0))
         val range = (size.width / spacingPx / 2f).toInt() + 2
         val labelY = grooveTop + grooveHeight + 6.dp.toPx()
         for (k in -range..range) {
@@ -492,12 +528,18 @@ private fun SliderRuler(
             if (x < trackLeft || x > trackRight) continue
             val distFromCenter = abs(x - cx)
             val major = majorTick(i)
-            if (distFromCenter >= handleGap + 4.dp.toPx()) {
+            if (distFromCenter >= handleGap + 3.dp.toPx()) {
                 val onActiveSide = x < cx
-                val dotRadius = if (major) 2.2.dp.toPx() else 1.1.dp.toPx()
-                val dotColor = if (onActiveSide) CaptureColors.OnAccent.copy(alpha = if (major) .82f else .35f)
-                    else stopColor.copy(alpha = if (major) .72f else .32f)
-                drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
+                val tickW = if (major) 2.dp.toPx() else 1.2.dp.toPx()
+                val tickH = if (major) 11.dp.toPx() else 6.dp.toPx()
+                val tickColor = if (onActiveSide) CaptureColors.OnAccent.copy(alpha = if (major) .88f else .42f)
+                    else stopColor.copy(alpha = if (major) .78f else .38f)
+                drawRoundRect(
+                    color = tickColor,
+                    topLeft = Offset(x - tickW / 2f, trackCenterY - tickH / 2f),
+                    size = Size(tickW, tickH),
+                    cornerRadius = CornerRadius(tickW / 2f, tickW / 2f)
+                )
             }
             if (major && distFromCenter > 22.dp.toPx()) {
                 val layout = measurer.measure(spec.labels[i], labelStyle, maxLines = 1)
@@ -516,15 +558,23 @@ private fun SliderRuler(
                 }
             }
         }
-        // Native Material 3 vertical capsule handle anchored at center with clear track separation.
-        val needleWidth = (4.dp + 1.dp * needleExpansion).toPx()
-        val needleHeight = (22.dp + 3.dp * needleExpansion).toPx()
+        // Assertive precision camera dial needle anchored at center with contrasting inner core.
+        val needleWidth = (5.dp + 1.5.dp * needleExpansion).toPx()
+        val needleHeight = (26.dp + 4.dp * needleExpansion).toPx()
         val needleTop = trackCenterY - needleHeight / 2f
         drawRoundRect(
             color = accent,
             topLeft = Offset(cx - needleWidth / 2f, needleTop),
             size = Size(needleWidth, needleHeight),
             cornerRadius = CornerRadius(needleWidth / 2f, needleWidth / 2f)
+        )
+        val coreWidth = 1.5.dp.toPx()
+        val coreHeight = (needleHeight - 6.dp.toPx()).coerceAtLeast(4f)
+        drawRoundRect(
+            color = CaptureColors.OnAccent.copy(alpha = if (dragging) .95f else .75f),
+            topLeft = Offset(cx - coreWidth / 2f, trackCenterY - coreHeight / 2f),
+            size = Size(coreWidth, coreHeight),
+            cornerRadius = CornerRadius(coreWidth / 2f, coreWidth / 2f)
         )
     }
 }

@@ -573,7 +573,8 @@ internal fun ModeSelectorStrip(
                 )
                 Box(
                     Modifier
-                        .size(width = 50.dp, height = 40.dp)
+                        .height(38.dp)
+                        .widthIn(min = 78.dp)
                         .captureSelectionOption(indicator, mode.name)
                         .testTag(CaptureTestTags.captureMode(mode.name))
                         .then(
@@ -598,12 +599,25 @@ internal fun ModeSelectorStrip(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPhoto) Icons.Rounded.CameraAlt else Icons.Rounded.Videocam,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isPhoto) Icons.Rounded.CameraAlt else Icons.Rounded.Videocam,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = label,
+                            color = iconTint,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
