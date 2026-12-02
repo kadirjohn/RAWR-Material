@@ -36,10 +36,26 @@ First redesigned release of **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigne
 - **Focus Reticle, Smooth EV Sun Dial & Backend-Synced AF/AE Lock**: Enlarged `AfTarget` (`58.dp`), enabled immediate `FocusExposureRail` visibility while settling (in both portrait and landscape), widened and smoothed the EV sun drag (`210.dp` travel, animated tracking, gentle sun rotation), and added `"AF LOCK"` / `"AE/AF LOCK"` badges synced with `FocusMode.AfLock` and Shutter/ISO lock state.
 - **120 Hz Lock With Active Camera & Split Vulkan Preview**: Isolated live camera telemetry, split Vulkan preview submits, preferred fixed 120 Hz display mode on Xiaomi HyperOS, applied `Surface.setFrameRate` on `RawPreviewSurface`, and wired `TouchRefreshBoost` across all `CaptureTheme` roots and popups.
 
-## Unreleased
+## 0.5.1-17u.25
 
-- Multiframe at full size: the merge base is now the sharpest frame of the first 500 ms instead of the first one, which the shutter press can shake (Ed's #171). The 15 Ultra 95mm 50MP HR and HR Q take the same base.
+The LOFIC DNG now follows the layout Ed specified: 16-bit integers with black 1024 and white 65535, which Lightroom reads correctly (no more magenta in dark scenes), with the noise under black kept and lens shading corrected in the values. Also: Photo and Video each keep their own lens, the Renderer recognises LOFIC DNGs in either format, and APV in LOG no longer crashes on the vivo X300 Ultra. LOFIC runs on Anton Tretiakov's (designation_zero on Telegram) X17U LOFIC RAW root module and follows his specification: thanks, Anton.
+
+- LOFIC DNG: the deep shadows no longer turn blue/magenta once the exposure is raised (reported by Internet Explorer on Telegram). The merge cut the noise under black at zero, which lifts the darkest values, the blue channel most; that noise now stays, on a pedestal the DNG's BlackLevel declares. Checked against a multi-frame DNG of the same scene, at ISO 50 and 797.
+- LOFIC DNG: lens shading corrected, so the corners are no longer darker and orange in the JPEG and in raw developers. The correction is applied to the values themselves: as a separate map on top of the pedestal, raw developers that apply it before subtracting black turned the corners pink (reported by Internet Explorer).
+- LOFIC DNG in Ed's layout: Ed (Rawr's developer) specified on Telegram how a LOFIC DNG should be written so every raw developer reads its black level: 16-bit unsigned integers, each value the merge times a fixed scale plus 1024 with no clamp to black, BlackLevel 1024, WhiteLevel 65535, the merge's saturation 800 under the white level, and BaselineExposure and NoiseProfile rescaled to match. It replaces the 16-bit float file, whose fractional black level Lightroom and darktable dropped, which turned dark scenes magenta (reported and tracked down by Internet Explorer, who confirmed in Lightroom that a whole-number black level removes it). Feedback from Lightroom and darktable users is welcome.
+- Renderer: LOFIC DNGs are recognised by their camera model, so the 16-bit ones keep the metering, local tone mapping and denoise of the float ones; the denoise of the brightest areas works again (it had stopped in the previous debug).
+- Renderer: on a LOFIC or float DNG, the RAW tab's Sensor CFA layout offers only Auto and Bayer. Picking Quad Bayer 2×2 or 4×4 blocks there failed the render with "Block CFA layouts are not supported for float DNGs"; a block layout saved before is put back to Auto.
+- Photo and Video each keep their own lens: switching mode brings back the last lens used in that mode (it used to carry the lens across, e.g. 1x DCG or 50MP from Photo into Video), also after the app is reopened; exposure, white balance and focus are still remembered per camera, as before (requested by Lynette on Telegram).
+- APV in LOG: no longer crashes on phones whose APV encoder hands out read-only buffers, as the vivo X300 Ultra does (report, diagnostics and the test there from Aleksander Szymczak on Telegram). The LOG colour fields are now rewritten on a copy of each frame.
+
+## 0.5.1-17u.24
+
+Ed's #171 (full-size multiframe takes the sharpest of the first frames as the base, also on the 15 Ultra's 95mm
+50MP HR and HR Q), the video shutter as a speed, and a fix for the TELE tape held sideways.
+
+- Multiframe at full size: the merge base is now the sharpest frame of the first 500 ms instead of the first one, which the shutter press can shake (Ed's #171). The 15 Ultra 95mm 50MP HR and HR Q take the same base (in testing).
 - Held sideways with the bottom layout kept: with Tele Zoom Always On and an edge style (Wheel, Dial, Rocker), the TELE tape no longer stays over the picture; it opens and closes from the TELE cell.
+- Video shutter: reads as a speed by default (1/48 at 24 fps for 180°); Settings > Video > Shutter as an angle shows the angles, in three figures (asked for by itzdfplayer on Telegram). The video shutter tape has a label on every value and shows the value under the index while swiping.
 
 ## 0.5.1-17u.23
 

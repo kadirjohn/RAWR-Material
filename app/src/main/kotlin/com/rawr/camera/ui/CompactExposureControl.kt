@@ -101,7 +101,7 @@ internal fun CompactExposureButton(
         showApplied && isVideoShutter -> appliedAngleLabel ?: requestedLabels.current
         showApplied -> applied?.displayLabel ?: requestedLabels.current
         else -> requestedLabels.current
-    }
+    }.let { if (isVideoShutter) com.rawr.camera.model.ExposureFormat.videoShutterLabel(it, state.videoFps) else it }
 
     var rawTrackOffsetPx by remember(parameter) { mutableFloatStateOf(0f) }
     var dragging by remember(parameter) { mutableStateOf(false) }
@@ -138,7 +138,12 @@ internal fun CompactExposureButton(
     // For magnetic scales (Photo Shutter / ISO), surface classic conventional 1/3-stop speeds on the
     // slider bar with major tick labels on full stops / 1/50 / 1/60 instead of intermediate 1/24-EV numbers like 1/47.
     val magnetic = capability.magneticSnapAnchorIds.isNotEmpty()
-    val allLabels = remember(capability) { capability.candidates.map { it.displayLabel } }
+    val allLabels = remember(capability, isVideoShutter, state.videoFps, com.rawr.camera.settings.model.VideoShutterDisplaySettings.showAngle) {
+        capability.candidates.map {
+            if (isVideoShutter) com.rawr.camera.model.ExposureFormat.videoShutterLabel(it.displayLabel, state.videoFps)
+            else it.displayLabel
+        }
+    }
     val sliderCandidates = remember(capability, isVideoShutter) {
         if (magnetic && !isVideoShutter) {
             capability.candidates.filterIndexed { i, c ->
@@ -148,7 +153,15 @@ internal fun CompactExposureButton(
             capability.candidates
         }
     }
-    val sliderLabels = remember(sliderCandidates) { sliderCandidates.map { it.displayLabel } }
+    // Rawr 17U fork: the video shutter's angles read as speeds unless Shutter as an angle is on.
+    val sliderLabels = remember(sliderCandidates, isVideoShutter, state.videoFps, com.rawr.camera.settings.model.VideoShutterDisplaySettings.showAngle) {
+        sliderCandidates.map {
+            if (isVideoShutter) com.rawr.camera.model.ExposureFormat.videoShutterLabel(it.displayLabel, state.videoFps)
+            else it.displayLabel
+        }
+    }
+    // Rawr 17U fork: the tap handler can outlive this composition; the bar opens with the labels shown now.
+    val latestSliderLabels by rememberUpdatedState(sliderLabels)
     val sliderMajors = remember(sliderCandidates, capability.fullStopAnchorIds) {
         if (capability.fullStopAnchorIds.isEmpty()) null
         else sliderCandidates.indices.filterTo(mutableSetOf()) { sliderCandidates[it].id in capability.fullStopAnchorIds }
@@ -174,7 +187,7 @@ internal fun CompactExposureButton(
             SliderBarSpec(
                 tag = testTag,
                 title = title,
-                labels = sliderLabels,
+                labels = latestSliderLabels,
                 autoLabel = if (isEv) "0.0" else "AUTO",
                 onAuto = if (isEv) {
                     zeroEvId?.let { id ->
@@ -201,7 +214,7 @@ internal fun CompactExposureButton(
                     sliderCandidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
                 },
                 majors = sliderMajors,
-                spacingDp = if (magnetic && !isVideoShutter) 22f else 14f
+                spacingDp = if (isVideoShutter) 40f else if (magnetic) 22f else 14f
             ),
             sliderSeedIndex
         )

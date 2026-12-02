@@ -131,6 +131,7 @@ internal fun PhysicalCaptureLayout(
         val layoutContext = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.remember(layoutContext) {
             com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext)
+            com.rawr.camera.settings.model.VideoShutterDisplaySettings.load(layoutContext)
             true
         }
         val keepBottom = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout

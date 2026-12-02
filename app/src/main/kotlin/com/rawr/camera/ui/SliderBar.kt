@@ -96,7 +96,7 @@ internal object SliderBar {
     var index by mutableIntStateOf(0)
     var touchSeq by mutableIntStateOf(0)
         private set
-    var dragging = false
+    var dragging by mutableStateOf(false)
 
     fun toggle(next: SliderBarSpec, currentIndex: Int) {
         if (spec?.tag == next.tag) {

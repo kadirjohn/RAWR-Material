@@ -46,8 +46,14 @@ internal object LoficMerge {
         return false
     }
 
-    /** One RAW14 row (7 bytes per 4 pixels) to black-subtracted values, clipped at the Long clip. */
-    fun unpackLong(src: ByteArray, row: Int, out: IntArray) {
+    /**
+     * One RAW14 row (7 bytes per 4 pixels) to black-subtracted values, clipped at the Long clip. Rawr 17U fork: the
+     * black is per channel ([black], LoficBlack) and values under it stay negative, so the noise around black
+     * averages out instead of lifting the shadows.
+     */
+    fun unpackLong(src: ByteArray, row: Int, out: IntArray, black: IntArray = LoficBlack.long()) {
+        val b0 = black[(row and 1) shl 1]
+        val b1 = black[((row and 1) shl 1) or 1]
         var o = row * LoficSetup.LONG_ROW_BYTES
         var x = 0
         while (x < LoficSetup.RAW_WIDTH) {
@@ -55,22 +61,24 @@ internal object LoficMerge {
                 ((src[o + 6].toInt() and 0xff) shl 16)
             for (i in 0 until 4) {
                 val v = ((src[o + i].toInt() and 0xff) shl 6) or ((lsb shr (6 * i)) and 63)
-                out[x + i] = (v - LoficSetup.LONG_BLACK).coerceIn(0, LONG_CLIP.toInt())
+                out[x + i] = (v - (if (i and 1 == 0) b0 else b1)).coerceIn(-1024, LONG_CLIP.toInt())
             }
             o += 7
             x += 4
         }
     }
 
-    /** One RAW10 row (5 bytes per 4 pixels) to black-subtracted values. */
-    fun unpackShort(src: ByteArray, row: Int, out: IntArray) {
+    /** One RAW10 row (5 bytes per 4 pixels) to black-subtracted values (per channel, negatives kept: see unpackLong). */
+    fun unpackShort(src: ByteArray, row: Int, out: IntArray, black: IntArray = LoficBlack.short()) {
+        val b0 = black[(row and 1) shl 1]
+        val b1 = black[((row and 1) shl 1) or 1]
         var o = row * LoficSetup.SHORT_ROW_BYTES
         var x = 0
         while (x < LoficSetup.RAW_WIDTH) {
             val lsb = src[o + 4].toInt() and 0xff
             for (i in 0 until 4) {
                 val v = ((src[o + i].toInt() and 0xff) shl 2) or ((lsb shr (2 * i)) and 3)
-                out[x + i] = (v - LoficSetup.SHORT_BLACK).coerceAtLeast(0)
+                out[x + i] = (v - (if (i and 1 == 0) b0 else b1)).coerceAtLeast(-64)
             }
             o += 5
             x += 4
@@ -91,9 +99,11 @@ internal object LoficMerge {
         var sumS = 0.0
         var n = 0L
         var row = 0
+        val lb = LoficBlack.long()
+        val sb = LoficBlack.short()
         while (row < rows) {
-            unpackLong(long, row, l)
-            unpackShort(short, row, s)
+            unpackLong(long, row, l, lb)
+            unpackShort(short, row, s, sb)
             for (x in 0 until LoficSetup.RAW_WIDTH) {
                 val lv = l[x]
                 if (lv in 2001..14499) {

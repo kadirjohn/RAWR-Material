@@ -6,7 +6,7 @@
 
 > **Rawr 17U - unofficial modified version of Rawr.**
 > Based on Rawr 0.5.1 by adityawarmanfw (GPL-3.0-only, see `NOTICE` and `LICENSE`), synced with its main
-> branch up to #170:
+> branch up to #171:
 > [github.com/adityawarmanfw/rawr](https://github.com/adityawarmanfw/rawr)
 >
 > Modified by Paulo Gonçalves ([@utalpt](https://github.com/utalpt)), November 2026. Not affiliated with
@@ -54,7 +54,7 @@
 
 Everything the fork adds, kept here also once Ed has taken it into Rawr: those items say *(Already in
 Rawr: Ed's #N)*, with the pull request it came in. Entry by entry, with how each was checked:
-[CHANGELOG.md](CHANGELOG.md). Synced with Ed's main up to #170 (30 Nov 2026). Where each feature lives in the code,
+[CHANGELOG.md](CHANGELOG.md). Synced with Ed's main up to #171 (1 Dec 2026). Where each feature lives in the code,
 its commits and whether it is generic or 17U-only: [Porting notes](#porting-notes-for-ed-and-other-forks).
 
 **Photo: 50 and 200 MP**
@@ -96,13 +96,15 @@ its commits and whether it is generic or 17U-only: [Porting notes](#porting-note
 - **LOFIC on the main camera** (needs Anton Tretiakov's X17U LOFIC RAW root module; from his specification, demo
   app and feedback; tested on xiaomi.eu builds 309 and 312 only - on other builds, HyperOS 4 among them, it may not
   work): a **1x LOFIC** lens (Settings > Photo > Capture > LOFIC Lens, off by default) whose photo merges
-  the LOFIC Long and Short of one frame into a float DNG and a JPEG through the Renderer, and a separate **LOFIC
+  the LOFIC Long and Short of one frame into a 16-bit DNG and a JPEG through the Renderer, and a separate **LOFIC
   Camera** screen with his three setups. In Auto the photo takes its own exposure for the two readouts: shutter
   until the Short's highlights sit 0.75 EV under its clip, ISO above 50 only when the shutter is at its limit, and
   that limit from the gyroscope (up to 1/8 s when the phone is still, the camera's own when it is moving). A photo
   is four consecutive pairs stacked onto the steadiest one, the Long and the Short with the same alignment, averaged
   only where they agree within the noise (less noise in smooth areas, no ghosts, detail untouched). The viewfinder shows the Long and the Short merged, so highlights above
-  the Long's clip keep their colour. Noise model, merge gain and merge band from measurements on the 17U.
+  the Long's clip keep their colour. Noise model, merge gain and merge band from measurements on the 17U. The DNG
+  follows the layout Ed specified: 16-bit integers with black 1024 and white 65535, so raw developers such as
+  Lightroom read its black level; it keeps the noise under black and has lens shading corrected in its values.
 - **Long exposure up to 120 s** (Settings > Lenses > a lens > Advanced; 25 s before; asked for by dvrn.drmz): the 17U takes 30, 60 and 120 s
   in full. The countdown ends with the photo (the 17U reports a frame's start when it ends, so the countdown ran
   about 25 s past a 30 s photo), and the notification reads "Taking photos" while the exposure runs.
@@ -121,7 +123,7 @@ its commits and whether it is generic or 17U-only: [Porting notes](#porting-note
   **Tape** (the FOCAL tape alone) or
   **Wheel**, **Dial** or **Rocker** on the viewfinder's edge, reused from the
   [Telezoom](https://github.com/utalpt/x17u-telezoom) module; **Tele Zoom Always On** keeps it on screen while
-  the tele is selected. The tele opens at 75 mm (3.2x); Settings > Lenses lists its modes as
+  the tele is selected (held sideways with the bottom layout kept, an edge style is the tape, opened from the TELE cell). The tele opens at 75 mm (3.2x); Settings > Lenses lists its modes as
   "Tele Normal", "Tele DCG"... (7 instead of 14: the 3.2x ones were the 4.3x ones at rest, spotted by @rifandaadam). EXIF and DNG name the real focal length. The
   vendor tags were found by Anton Tretiakov (@designation_zero).
 
@@ -130,6 +132,8 @@ its commits and whether it is generic or 17U-only: [Porting notes](#porting-note
 - Lens bar grouping (Auto / Grouped / All) and button size (Compact / Normal / Large), from the eye panel.
 - **Exposure memory** (Settings > Viewfinder & controls > Control Style): **Per camera**, each lens keeps its own exposure mode,
   ISO, shutter, EV and WB, or **Shared**, one set for every lens (focus stays per lens).
+- **Lens per mode:** Photo and Video each come back to the last lens used in them, also after the app is reopened
+  (requested by Lynette on Telegram).
 - **S/I Toggle** (Settings > Photo > Capture, off by default): one tap switches between ISO priority and shutter
   priority, each entered with its saved value (ISO 50 and 1/1000 s by default; menus in third stops, ISO 50-6400
   and 1/8000-1/30), from a top-bar button (long press: Auto) or an S / I tab on the fixed exposure cell (S⇄I on the
@@ -239,6 +243,8 @@ its commits and whether it is generic or 17U-only: [Porting notes](#porting-note
   from the sources at build time. The newer texts (136 since the first translations) are translated too.
 
 **Video**
+- **Shutter as a speed** (asked for by itzdfplayer on Telegram): the video shutter reads 1/48 at 24 fps for 180°;
+  Settings > Video > Shutter as an angle shows the angles. Its tape has a label on every value.
 - **RAW video (testing)** (Settings > Video > Codec: RAW): the sensor's RAW frames, losslessly compressed (lossless
   JPEG / LJ92, as in compressed CinemaDNG) on the GPU with Vulkan compute (CPU NEON fallback, bit-identical; the
   first frame of each take is decoded back and checked), written with the sound to one `.rraw` file; each frame
@@ -301,7 +307,8 @@ its commits and whether it is generic or 17U-only: [Porting notes](#porting-note
   (High-res live). Each photo stops the viewfinder for about a second while the sensor switches mode. With Rexture it
   merges up to 8 frames at 50 MP (the HAL returns each in the corner of the buffer; the fork's own copy of Ed's
   full-size burst keeps that corner, where his burst drops it). The stream use case and buffer usage come from an
-  Unspektrawesome lens profile, `current_mode` 1 from Ed's 95mm 50MP (#143). Tested on a 15 Ultra.
+  Unspektrawesome lens profile, `current_mode` 1 from Ed's 95mm 50MP (#143). Tested on a 15 Ultra. The merge base is the
+  sharpest of the first frames, as in Ed's burst (#171; in testing on the 15 Ultra).
 - A **95mm 50MP HR Q** lens (in testing): the same with Rawr's own remosaic of the raw 50 MP quad-Bayer (Ed's
   Detail remosaic, as his Q85 for the vivo X200 Ultra's HP9 tele) instead of the HAL's, to compare the two.
 - A **95mm 50>25** lens: the same, resampled to 25 MP. (No 200 MP on the 15 Ultra's tele: its 16320x12288 mode
