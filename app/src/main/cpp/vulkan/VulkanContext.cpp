@@ -172,10 +172,19 @@ void VulkanContext::createDeviceForSurface(VkSurfaceKHR surface) {
     if (drmFormatModifierEnabled_) enabledExtensions.push_back(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
     if (conditionalRenderingEnabled_) enabledExtensions.push_back(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
     if (displayTimingEnabled_) enabledExtensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
-    // NOTE: LOW global priority for the merge queue (two same-family create
-    // infos) froze the viewfinder on Adreno 840 -- likely a driver scheduler
-    // issue with cross-queue semaphore + priority. Both queues stay MEDIUM;
-    // queue separation alone still removes the single-FIFO stalls.
+    // Keep the Adreno live viewfinder Vulkan queues below Android HWUI/SurfaceFlinger
+    // (GLOBAL_PRIORITY_MEDIUM) via a single VkDeviceQueueCreateInfo so heavy
+    // demosaic/FilmSim/scope batches (~23 ms) can be preempted immediately by
+    // 120 Hz Compose UI draws without creating mismatched cross-queue global priorities.
+    const char* globalPriorityExtension = nullptr;
+    if (surface != VK_NULL_HANDLE && properties.vendorID == 0x5143u) {
+        if (hasExtension(extensions, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME)) {
+            globalPriorityExtension = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
+        } else if (hasExtension(extensions, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME)) {
+            globalPriorityExtension = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+        }
+        if (globalPriorityExtension) enabledExtensions.push_back(globalPriorityExtension);
+    }
 
     VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcrEnable{};
     ycbcrEnable.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES;
@@ -197,8 +206,13 @@ void VulkanContext::createDeviceForSurface(VkSurfaceKHR surface) {
                                   : (float16ComputeEnabled_ ? static_cast<void*>(&float16Enable) : nullptr);
     conditionalEnable.conditionalRendering = conditionalRenderingEnabled_ ? VK_TRUE : VK_FALSE;
 
+    VkDeviceQueueGlobalPriorityCreateInfoKHR globalPriorityInfo{};
+    globalPriorityInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR;
+    globalPriorityInfo.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR;
+
     VkDeviceQueueCreateInfo queueInfo{};
     queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queueInfo.pNext = globalPriorityExtension ? &globalPriorityInfo : nullptr;
     queueInfo.queueFamilyIndex = queueFamily_;
     queueInfo.queueCount = wantedQueues;
     queueInfo.pQueuePriorities = queuePolicy.priorities.data();
@@ -218,7 +232,20 @@ void VulkanContext::createDeviceForSurface(VkSurfaceKHR surface) {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
     createInfo.ppEnabledExtensionNames = enabledExtensions.data();
     uint32_t createdQueues = 1;
-    vkCheck(vkCreateDevice(physical_, &createInfo, nullptr, &device_), "vkCreateDevice");
+    bool usingLowGlobalPriority = globalPriorityExtension != nullptr;
+    VkResult devResult = vkCreateDevice(physical_, &createInfo, nullptr, &device_);
+    if (devResult != VK_SUCCESS && usingLowGlobalPriority) {
+        __android_log_print(ANDROID_LOG_WARN, "RawrCamNative",
+                            "vkCreateDevice with globalPriority=LOW failed (VkResult=%d); retrying MEDIUM",
+                            static_cast<int>(devResult));
+        queueInfo.pNext = nullptr;
+        enabledExtensions.pop_back();
+        createInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
+        createInfo.ppEnabledExtensionNames = enabledExtensions.data();
+        usingLowGlobalPriority = false;
+        devResult = vkCreateDevice(physical_, &createInfo, nullptr, &device_);
+    }
+    vkCheck(devResult, "vkCreateDevice");
     createdQueues = wantedQueues;
     dispatch::loadDevice(device_);
     vkGetDeviceQueue(device_, queueFamily_, 0, &queue_);
@@ -236,8 +263,9 @@ void VulkanContext::createDeviceForSurface(VkSurfaceKHR surface) {
              hasMultiframeQueue_ ? &multiframeSubmission_.mutex() : &primarySubmission_.mutex()});
     }
     __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
-                        "GPU_QUEUE_POLICY vendor=0x%x queues=%u previewPriority=%.1f stillPriority=%.1f",
-                        properties.vendorID, createdQueues, queuePolicy.priorities[0], queuePolicy.priorities[1]);
+                        "GPU_QUEUE_POLICY vendor=0x%x queues=%u previewPriority=%.1f stillPriority=%.1f globalPriority=%s",
+                        properties.vendorID, createdQueues, queuePolicy.priorities[0], queuePolicy.priorities[1],
+                        usingLowGlobalPriority ? "LOW" : "MEDIUM");
 
     getAhbProps_ = reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
         vkGetDeviceProcAddr(device_, "vkGetAndroidHardwareBufferPropertiesANDROID"));

@@ -9,6 +9,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -43,7 +46,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
-import com.rawr.camera.ui.gentleSpring
 import com.rawr.camera.ui.snappySpring
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -173,8 +175,8 @@ fun SettingsScreen(
                 completion.animateTo(
                     1f,
                     tween(
-                        durationMillis = 220,
-                        easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                        durationMillis = 190,
+                        easing = FastOutLinearInEasing
                     )
                 )
                 committedPage = page
@@ -244,19 +246,17 @@ fun SettingsScreen(
         val gestureUnderlayActive = gesturePage == page || (committedPage != null && committedPage != page)
         if (gestureUnderlayActive) {
             val underlayDest = if (committedPage != null && committedPage != page) page.destination else previous.destination
-            Box(
-                Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }.graphicsLayer {
-                    val finish = completion.value.coerceIn(0f, 1f)
-                    val drag = progress.value.coerceIn(0f, 1f)
-                    val total = (drag + (1f - drag) * finish).coerceIn(0f, 1f)
-                    scaleX = .96f + total * .04f
-                    scaleY = scaleX
-                    translationX = -swipeSign * (1f - total) * 20.dp.toPx()
-                }
-            ) { renderPage(underlayDest, false) }
             val finish = completion.value.coerceIn(0f, 1f)
             val drag = progress.value.coerceIn(0f, 1f)
-            val scrimAlpha = (.24f * (1f - drag * .4f) * (1f - finish)).coerceIn(0f, .24f)
+            Box(
+                Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }.graphicsLayer {
+                    val underlaySettle = (drag * .35f + (1f - drag * .35f) * finish).coerceIn(0f, 1f)
+                    scaleX = .95f + underlaySettle * .05f
+                    scaleY = scaleX
+                    translationX = -swipeSign * (1f - finish) * (1f - drag * .4f) * 12.dp.toPx()
+                }
+            ) { renderPage(underlayDest, false) }
+            val scrimAlpha = (.36f * (.55f + drag * .45f) * (1f - finish)).coerceIn(0f, .36f)
             if (scrimAlpha > 0f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
             }
@@ -268,14 +268,18 @@ fun SettingsScreen(
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
                     val direction = if (targetState.depth > initialState.depth) 1 else -1
-                    (slideInHorizontally(gentleSpring()) { direction * it / 6 } + fadeIn(tween(185))) togetherWith
-                        (slideOutHorizontally(gentleSpring()) { -direction * it / 6 } + fadeOut(tween(145)))
+                    (slideInHorizontally(tween(210, delayMillis = 60, easing = FastOutSlowInEasing)) { direction * it / 6 } +
+                        fadeIn(tween(170, delayMillis = 60, easing = LinearOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(tween(120, easing = FastOutLinearInEasing)) { -direction * it / 8 } +
+                            fadeOut(tween(80, easing = FastOutLinearInEasing)))
                 }
             }
         ) { entry ->
             val active = entry == page
             val followingGesture = entry == gesturePage
-            val gestureBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
+            val gestureBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(
+                alpha = .28f * (1f - completion.value.coerceIn(0f, 1f))
+            )
             Box(
                 Modifier.fillMaxSize()
                     .then(if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })
@@ -283,18 +287,21 @@ fun SettingsScreen(
                         val finish = if (followingGesture) completion.value.coerceIn(0f, 1f) else 0f
                         val amount = if (followingGesture) progress.value else 0f
                         val gestureActive = followingGesture && (amount > 0f || finish > 0f)
-                        alpha = if (entry == committedPage) 0f else 1f
+                        alpha = when {
+                            entry == committedPage -> 0f
+                            gestureActive -> (1f - finish * 1.2f).coerceIn(0f, 1f)
+                            else -> 1f
+                        }
                         if (gestureActive) {
-                            val dragScale = 1f - amount * .08f
-                            val exitScale = dragScale * (1f - finish * .04f)
+                            val dragScale = 1f - amount * .10f
+                            val exitScale = dragScale * (1f - finish * .10f)
                             scaleX = exitScale
                             scaleY = exitScale
-                            // Keep card edge visible against same dark background and slide completely off-screen on release.
-                            val dragX = swipeSign * amount * 16.dp.toPx()
-                            translationX = dragX + swipeSign * finish * (size.width + 24.dp.toPx())
+                            val dragX = swipeSign * amount * 24.dp.toPx()
+                            translationX = dragX + swipeSign * finish * 64.dp.toPx()
                             translationY = dragShiftY * (1f - finish)
                             shape = RoundedCornerShape((amount * 28f + finish * 4f).coerceAtMost(28f).dp)
-                            shadowElevation = 16.dp.toPx()
+                            shadowElevation = (16.dp * (1f - finish)).toPx()
                             clip = true
                         } else {
                             scaleX = 1f

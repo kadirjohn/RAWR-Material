@@ -95,7 +95,34 @@ class SettingsPredictiveBackAndPaletteTest {
         compose.mainClock.advanceTimeBy(300)
         compose.waitForIdle()
         assertEquals(SettingsDestination.Home, controller.state.value.presentation.destination)
+        compose.onNodeWithTag(SettingsTestTags.sectionRoot("ControlStyle")).assertDoesNotExist()
         assertFalse(exited)
+    }
+
+    @Test
+    fun topBarBackFromNestedLensSectionClearsChildPageCleanly() {
+        val controller = PersistentSettingsController(SettingsFixtures.initialState(fullySupported = true))
+        compose.setContent {
+            SettingsTheme {
+                SettingsRoute(
+                    controller = controller,
+                    onExitSettings = {}
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(SettingsTestTags.homeEntry(SettingsSection.Lens.name)).performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertEquals(SettingsDestination.Section(SettingsSection.Lens), controller.state.value.presentation.destination)
+
+        compose.onNodeWithTag(SettingsTestTags.TOPBAR_BACK).performClick()
+        // At 75ms (mid-exit), sequential Shared-Axis-X has faded out the old page cleanly before Home fades in.
+        compose.mainClock.advanceTimeBy(75)
+        compose.mainClock.advanceTimeBy(225)
+        compose.waitForIdle()
+        assertEquals(SettingsDestination.Home, controller.state.value.presentation.destination)
+        compose.onNodeWithTag(SettingsTestTags.sectionRoot("Lens")).assertDoesNotExist()
     }
 
     @Test

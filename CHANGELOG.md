@@ -4,6 +4,21 @@ Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
 Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
 first and moves to `xiaomi-17u` once verified.
 
+## 0.5.1-redesigned.2
+
+Follow-up release for **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), locking 120 Hz UI responsiveness on active Adreno camera streams and polishing nested Settings transitions.
+
+### 120 Hz Vulkan Queue Priority Fix (`23mm` / `69mm` Live Viewfinder)
+
+- **Adreno Low Global Vulkan Queue Priority (`VulkanContext.cpp`)**: Enabled `VK_KHR_global_priority` (with `VK_EXT_global_priority` fallback) and `VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR` on live viewfinder `VkDevice` queues (`surface != VK_NULL_HANDLE`, `vendorID == 0x5143u`), with automatic fallback to `MEDIUM` if `vkCreateDevice` rejects low global priority. Prevents ~13–23 ms demosaic/FilmSim/scope Vulkan batches from blocking Android HWUI/SurfaceFlinger draws, keeping the Capture UI at 120 Hz on working lenses (`23mm` / `69mm`) even with heavy live effects enabled.
+
+### Settings Navigation & Predictive Back Polish
+
+- **Clean Subsetting -> Main Settings Transitions (`SettingsScreen.kt`)**:
+  - **Predictive Back release**: Replaced the opaque full-width horizontal slide (`alpha = 1f`, `width + 24.dp`) with a compact scale-and-fade dismiss (`0.90x -> 0.81x`, `64.dp` glide, `alpha` dissolve over a `0.36f` scrim and settling underlay), eliminating mid-text vertical slicing and duplicate `<-` top-bar arrows.
+  - **Top-bar `<-` & forward transitions**: Switched `AnimatedContent` to sequential Material 3 Shared Axis X timing (`fadeOut(80)` before `fadeIn(170, delayMillis = 60)`), removing translucent double-text overlap.
+  - **UI Test (`SettingsPredictiveBackAndPaletteTest.kt`)**: Added `topBarBackFromNestedLensSectionClearsChildPageCleanly` alongside existing predictive-back cancel/completion coverage.
+
 ## 0.5.1-redesigned.1
 
 First redesigned release of **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), rebuilt with Material 3 Expressive surfaces, dynamic Monet theming, and 120 Hz UI/camera responsiveness while preserving all camera/HAL/DNG functionality.
