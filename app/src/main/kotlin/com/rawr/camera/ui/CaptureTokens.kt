@@ -165,7 +165,7 @@ internal object CaptureDimens {
     // Two-line stacked height: value above, icon + label below.
     val CompactParamRowHeight = 30.dp
     val CompactExposureRowHeight = 44.dp
-    val KeptLandscapeExposureRowHeight = 60.dp
+    val KeptLandscapeExposureRowHeight = 64.dp
     val CompactParamTwoLineHeight = 46.dp
     val CompactParamRowEdgeInset = 8.dp
     val CompactParamColumnWeights = listOf(1f, 1f, 1f, 1.15f, 1f)

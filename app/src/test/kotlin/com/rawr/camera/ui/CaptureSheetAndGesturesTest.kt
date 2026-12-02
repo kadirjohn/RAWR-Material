@@ -322,6 +322,81 @@ class CaptureSheetAndGesturesTest {
     }
 
     @Test
+    fun afTargetShowsExposureRailInLandscapeAndBackendSyncedLockLabels() {
+        val caps = CaptureFixtures.baseline()
+        var exposureMode by mutableStateOf(com.rawr.camera.model.ExposureMode.Auto)
+        val previousTurn = DeviceLandscapeSide.rotationDegrees
+        DeviceLandscapeSide.rotationDegrees = 90
+        try {
+            compose.setContent {
+                CaptureTheme {
+                    Box(Modifier.width(400.dp).height(600.dp)) {
+                        AfTarget(
+                            state = CaptureUiState(
+                                capabilities = caps,
+                                orientation = Orientation.Landscape,
+                                exposureControl = com.rawr.camera.model.ExposureControlState.initial(caps).copy(
+                                    mode = exposureMode
+                                ),
+                                focus = com.rawr.camera.model.FocusUiState(
+                                    mode = com.rawr.camera.model.FocusMode.AfLock,
+                                    status = com.rawr.camera.model.TargetStatus.Settled
+                                )
+                            ),
+                            dispatch = {}
+                        )
+                    }
+                }
+            }
+            compose.mainClock.advanceTimeBy(250)
+            compose.waitForIdle()
+            compose.onNodeWithTag(CaptureTestTags.FOCUS_EV_RAIL).assertIsDisplayed()
+            compose.onNodeWithText("AF LOCK").assertIsDisplayed()
+
+            exposureMode = com.rawr.camera.model.ExposureMode.Manual
+            compose.waitForIdle()
+            compose.onNodeWithText("AE/AF LOCK").assertIsDisplayed()
+        } finally {
+            DeviceLandscapeSide.rotationDegrees = previousTurn
+        }
+    }
+
+    @Test
+    fun keptLandscapeWbCellSplitsTempAndTintWithoutEllipsis() {
+        val prevKept = PanelPlace.keptLandscape
+        PanelPlace.keptLandscape = true
+        try {
+            val caps = CaptureFixtures.baseline()
+            compose.setContent {
+                CaptureTheme {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalCompactParamOneLine provides true) {
+                        Box(Modifier.width(400.dp).height(CaptureDimens.KeptLandscapeExposureRowHeight)) {
+                            CompactWbButton(
+                                state = CaptureUiState(
+                                    capabilities = caps,
+                                    orientation = Orientation.Landscape,
+                                    whiteBalanceMode = com.rawr.camera.model.WhiteBalanceMode.ManualTempTint,
+                                    whiteBalanceTemperatureK = 4650,
+                                    whiteBalanceTint = -12
+                                ),
+                                dispatch = {},
+                                modifier = Modifier.width(80.dp).height(CaptureDimens.KeptLandscapeExposureRowHeight)
+                            )
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            if (ValuesBelowPicture.enabled) {
+                compose.onNodeWithText("4650K").assertIsDisplayed()
+                compose.onNodeWithText("-12").assertIsDisplayed()
+            }
+        } finally {
+            PanelPlace.keptLandscape = prevKept
+        }
+    }
+
+    @Test
     fun monetPresetAndFollowSystemToggleActivateDynamicAppTheme() {
         val previousPreset = CapturePalette.preset
         val previousDynamic = CapturePalette.dynamicColors

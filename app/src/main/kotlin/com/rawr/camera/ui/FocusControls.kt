@@ -114,6 +114,16 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
         )
     } else null
 
+    val evCandidates = state.capabilities.capabilityFor(ExposureParameter.Ev).candidates
+    val exposureLocked = com.rawr.camera.architecture.CaptureTransitions.isParameterLocked(state, ExposureParameter.Shutter) &&
+        com.rawr.camera.architecture.CaptureTransitions.isParameterLocked(state, ExposureParameter.Iso)
+    val lockBannerText = when {
+        locked && exposureLocked -> tr("AE/AF LOCK")
+        locked -> tr("AF LOCK")
+        else -> null
+    }
+    val canAdjustEv = !state.whiteBalancePickArmed && state.exposureControl.mode != ExposureMode.Manual &&
+        evCandidates.size > 1
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -163,37 +173,66 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                 drawCircle(color, radius = 1.8.dp.toPx())
             }
             AnimatedVisibility(
-                visible = locked, modifier = Modifier.align(Alignment.TopCenter).offset(y = (-24).dp),
-                enter = scaleIn(snappySpring(), initialScale = .85f) + fadeIn(), exit = fadeOut(tween(120))
+                visible = lockBannerText != null,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-28).dp)
+                    .uprightPanelInLandscape(state.orientation),
+                enter = scaleIn(snappySpring(), initialScale = .85f) + fadeIn(),
+                exit = fadeOut(tween(120))
             ) {
-                Row(
-                    Modifier.testTag("capture_af_lock_badge").background(Color(0xD4121318), CircleShape)
-                        .border(.75.dp, FocusAmber.copy(alpha = .5f), CircleShape)
-                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                        .uprightInLandscape(state.orientation),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = FocusAmber, modifier = Modifier.size(9.dp))
-                    Text(tr("AF-L"), color = FocusAmber, fontFamily = CaptureMono, fontWeight = FontWeight.Bold,
-                        fontSize = 8.sp, maxLines = 1, softWrap = false)
+                if (lockBannerText != null) {
+                    Row(
+                        Modifier
+                            .testTag("capture_af_lock_badge")
+                            .background(Color(0xE816171C), CircleShape)
+                            .border(1.dp, FocusAmber.copy(alpha = .75f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = FocusAmber, modifier = Modifier.size(10.dp))
+                        Text(
+                            lockBannerText,
+                            color = FocusAmber,
+                            fontFamily = CaptureMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                            letterSpacing = .4.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
-        val evCandidates = state.capabilities.capabilityFor(ExposureParameter.Ev).candidates
-        val canAdjustEv = !state.whiteBalancePickArmed && state.exposureControl.mode != ExposureMode.Manual &&
-            evCandidates.size > 1 && state.orientation == Orientation.Portrait
         if (canAdjustEv) {
             val x = maxWidth * target.x
             val y = maxHeight * target.y
-            // Keep the control beside the focus mark, including focus points near the right edge.
-            val left = if (x + 82.dp > maxWidth) x - 82.dp else x + 34.dp
+            val landscape = state.orientation == Orientation.Landscape
+            val railWidth = 56.dp
+            val railLength = 152.dp
+            val railX: androidx.compose.ui.unit.Dp
+            val railY: androidx.compose.ui.unit.Dp
+            if (landscape) {
+                val preferPositiveY = DeviceLandscapeSide.turnDegrees > 0f
+                val sideY = if (preferPositiveY) {
+                    if (y + 92.dp > maxHeight) y - 92.dp else y + 36.dp
+                } else {
+                    if (y - 92.dp < 0.dp) y + 36.dp else y - 92.dp
+                }
+                railX = (x - railLength / 2).coerceIn(0.dp, (maxWidth - railLength).coerceAtLeast(0.dp))
+                railY = sideY.coerceIn(0.dp, (maxHeight - railWidth).coerceAtLeast(0.dp))
+            } else {
+                val sideX = if (x + 92.dp > maxWidth) x - 92.dp else x + 36.dp
+                railX = sideX.coerceIn(0.dp, (maxWidth - railWidth).coerceAtLeast(0.dp))
+                railY = (y - railLength / 2).coerceIn(0.dp, (maxHeight - railLength).coerceAtLeast(0.dp))
+            }
             AnimatedVisibility(
                 visible = state.focus.status != TargetStatus.Hidden,
-                modifier = Modifier.offset(
-                    x = left.coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)),
-                    y = (y - 60.dp).coerceIn(0.dp, (maxHeight - 120.dp).coerceAtLeast(0.dp))
-                ),
+                modifier = Modifier
+                    .offset(x = railX, y = railY)
+                    .uprightPanelInLandscape(state.orientation),
                 enter = fadeIn(tween(140)) + scaleIn(panelSpring(), initialScale = .86f),
                 exit = fadeOut(tween(110))
             ) {
@@ -229,11 +268,17 @@ private fun FocusExposureRail(
             settledIndex.animateTo(index.toFloat(), detentSpring())
         }
     }
-    val trackAlpha by animateFloatAsState(if (dragging) .92f else .42f, captureColorSpec(), label = "focus exposure track")
+    // Smooth the sun's visual position & rotation during drags so motion never jumps harshly.
+    val smoothedDragPosition by animateFloatAsState(
+        targetValue = if (dragging) dragIndex else releaseIndex ?: settledIndex.value,
+        animationSpec = tween(durationMillis = if (dragging) 55 else 0),
+        label = "focus sun smooth position"
+    )
+    val trackAlpha by animateFloatAsState(if (dragging) .92f else .46f, captureColorSpec(), label = "focus exposure track")
     val sunScale by animateFloatAsState(if (dragging) 1.24f else 1f, snappySpring(), label = "focus sun scale")
     Canvas(
         Modifier
-            .size(width = 48.dp, height = 120.dp)
+            .size(width = 56.dp, height = 152.dp)
             .testTag(CaptureTestTags.FOCUS_EV_RAIL)
             .semantics {
                 contentDescription = tr("Exposure compensation")
@@ -246,7 +291,8 @@ private fun FocusExposureRail(
             }
             .pointerInput(candidates) {
                 coroutineScope {
-                    val travel = 120.dp.toPx()
+                    // Longer virtual travel (210.dp) gives slower, finer iOS-style exposure control.
+                    val travel = 210.dp.toPx()
                     var applied = 0
                     var pending: Job? = null
                     fun applyLatest() {
@@ -293,22 +339,22 @@ private fun FocusExposureRail(
             }
     ) {
         val x = center.x
-        val inset = 15.dp.toPx()
-        val position = if (dragging) dragIndex else releaseIndex ?: settledIndex.value
+        val inset = 18.dp.toPx()
+        val position = if (dragging) smoothedDragPosition else releaseIndex ?: settledIndex.value
         val knob = Offset(x, size.height - inset - position / candidates.lastIndex * (size.height - 2 * inset))
-        val gap = (10.dp * sunScale).toPx()
+        val gap = (12.dp * sunScale).toPx()
         val faded = color.copy(alpha = trackAlpha)
-        val trackStroke = (if (dragging) 2.dp else 1.25.dp).toPx()
+        val trackStroke = (if (dragging) 2.2.dp else 1.4.dp).toPx()
         if (knob.y - gap > inset) drawLine(faded, Offset(x, inset), Offset(x, knob.y - gap), trackStroke, StrokeCap.Round)
         if (knob.y + gap < size.height - inset) {
             drawLine(faded, Offset(x, knob.y + gap), Offset(x, size.height - inset), trackStroke, StrokeCap.Round)
         }
-        val haloRadius = (10.5.dp * sunScale).toPx()
-        val coreRadius = (3.4.dp * sunScale).toPx()
-        val rayInner = (5.4.dp * sunScale).toPx()
-        val rayOuter = (7.8.dp * sunScale).toPx()
-        val rayStroke = (if (dragging) 1.55.dp else 1.2.dp).toPx()
-        val spin = (position - candidates.lastIndex / 2f) * 0.55f
+        val haloRadius = (12.dp * sunScale).toPx()
+        val coreRadius = (3.8.dp * sunScale).toPx()
+        val rayInner = (6.0.dp * sunScale).toPx()
+        val rayOuter = (8.8.dp * sunScale).toPx()
+        val rayStroke = (if (dragging) 1.65.dp else 1.3.dp).toPx()
+        val spin = (position - candidates.lastIndex / 2f) * 0.25f
         drawCircle(Color(0xC8121318), haloRadius, knob)
         drawCircle(color, coreRadius, knob, style = Stroke(rayStroke))
         repeat(8) { ray ->

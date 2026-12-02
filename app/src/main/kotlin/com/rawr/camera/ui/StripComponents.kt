@@ -432,11 +432,12 @@ internal fun CompactParamShell(
     ) {
         if (labelled) {
             val kept = PanelPlace.keptLandscape && valueText.contains(' ') && valueText.length > 7
+            val splitParts = if (kept) valueText.split(' ', limit = 2) else null
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
                 modifier = if (PanelPlace.keptLandscape) {
-                    Modifier.fillMaxSize().turnedPanel().padding(horizontal = 3.dp)
+                    Modifier.fillMaxSize().turnedPanel().padding(horizontal = 1.dp)
                 } else {
                     Modifier.padding(horizontal = 4.dp)
                 }
@@ -447,29 +448,57 @@ internal fun CompactParamShell(
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Medium,
                     fontSize = 8.sp,
-                    lineHeight = 10.sp,
+                    lineHeight = 9.5.sp,
                     letterSpacing = if (PanelPlace.keptLandscape) .2.sp else .65.sp,
                     maxLines = 1,
                     style = ViewfinderTextStyle
                 )
-                Text(
-                    if (kept) valueText.replaceFirst(' ', '\n') else valueText,
-                    color = valueColor,
-                    fontFamily = CaptureMono,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = when {
-                        !kept && narrow && valueText.length > 7 -> 9.5.sp
-                        PanelPlace.keptLandscape -> 11.sp
-                        else -> 12.sp
-                    },
-                    lineHeight = if (PanelPlace.keptLandscape) 12.5.sp else 14.sp,
-                    textAlign = if (kept) androidx.compose.ui.text.style.TextAlign.Center else null,
-                    maxLines = if (kept) 2 else 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = ViewfinderTextStyle,
-                    modifier = valueMotion
-                )
+                if (splitParts != null && splitParts.size == 2) {
+                    Text(
+                        splitParts[0],
+                        color = valueColor,
+                        fontFamily = CaptureMono,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 10.5.sp,
+                        lineHeight = 11.5.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = ViewfinderTextStyle,
+                        modifier = valueMotion
+                    )
+                    Text(
+                        splitParts[1],
+                        color = valueColor.copy(alpha = .88f),
+                        fontFamily = CaptureMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 9.5.sp,
+                        lineHeight = 10.5.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = ViewfinderTextStyle,
+                        modifier = valueMotion
+                    )
+                } else {
+                    Text(
+                        valueText,
+                        color = valueColor,
+                        fontFamily = CaptureMono,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = when {
+                            narrow && valueText.length > 7 -> 9.5.sp
+                            PanelPlace.keptLandscape -> 11.sp
+                            else -> 12.sp
+                        },
+                        lineHeight = if (PanelPlace.keptLandscape) 12.5.sp else 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = ViewfinderTextStyle,
+                        modifier = valueMotion
+                    )
+                }
             }
             if (locked || lockDot > 0f) {
                 Box(

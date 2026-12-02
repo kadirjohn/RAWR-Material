@@ -203,7 +203,9 @@ internal fun CaptureViewfinder(
                             val minimumSwipe = 72.dp.toPx()
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                if (!canSwipeMode || quickPanelOpen) return@awaitEachGesture
+                                if (!canSwipeMode || quickPanelOpen || SliderBar.spec != null || TeleZoomSheetState.open) {
+                                    return@awaitEachGesture
+                                }
                                 val direction = if (landscape && DeviceLandscapeSide.turnDegrees < 0) -1f else 1f
                                 var claimed = false
                                 while (true) {
@@ -212,8 +214,8 @@ internal fun CaptureViewfinder(
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (change.isConsumed || !canSwipeMode || quickPanelOpen) break
                                     val delta = change.position - down.position
-                                    val along = direction * if (landscape) delta.y else delta.x
-                                    val across = if (landscape) delta.x else delta.y
+                                    val along = direction * delta.x
+                                    val across = delta.y
                                     if (change.changedToUp()) {
                                         if (claimed) {
                                             change.consume()
@@ -240,14 +242,14 @@ internal fun CaptureViewfinder(
                             // Swipe down anywhere on the viewfinder closes any open slider or mini popup;
                             // when nothing is open, a downward swipe from the top third opens the top sheet
                             // and an upward swipe closes it.
-                            val landscape = state.orientation == Orientation.Landscape
+                            val sideways = PanelPlace.sideways && state.orientation == Orientation.Landscape
                             var travel = 0f
                             var fromTop = false
                             var handled = false
                             val onStart = { start: Offset ->
                                 travel = 0f
                                 handled = false
-                                fromTop = if (landscape) start.x > size.width * 2f / 3f else start.y < size.height / 3f
+                                fromTop = if (sideways) start.x > size.width * 2f / 3f else start.y < size.height / 3f
                             }
                             val onDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, d: Float ->
                                     travel += d
@@ -282,7 +284,7 @@ internal fun CaptureViewfinder(
                                     }
                                     change.consume()
                             }
-                            if (landscape) {
+                            if (sideways) {
                                 detectHorizontalDragGestures(
                                     onDragStart = onStart,
                                     onHorizontalDrag = { change, dx -> onDrag(change, -dx) }
