@@ -44,6 +44,10 @@ internal fun WhiteBalanceSheet(state: CaptureUiState, dispatch: CaptureDispatch,
         (if (manualSupported) listOf(WhiteBalanceMode.ManualTempTint) else emptyList()) + presets
     val sensorK = sensorWhiteBalanceK(LocalAuxSensors.current?.collectAsStateWithLifecycle()?.value?.cctK)
         ?.takeIf { manualSupported }
+    val inManual = state.whiteBalanceMode == WhiteBalanceMode.ManualTempTint
+    val liveTelemetry = if (!inManual) rememberLiveTelemetry(state) else null
+    val effectiveTemp = liveTelemetry?.whiteBalanceTemperatureK ?: state.whiteBalanceTemperatureK
+    val effectiveTint = liveTelemetry?.whiteBalanceTint ?: state.whiteBalanceTint
     Column(
         modifier
             .flatSheet()
@@ -72,7 +76,7 @@ internal fun WhiteBalanceSheet(state: CaptureUiState, dispatch: CaptureDispatch,
                     tag = CaptureTestTags.whiteBalance(mode.name)
                 ) {
                     if (mode == WhiteBalanceMode.ManualTempTint) {
-                        dispatch(SetWhiteBalanceTempTint(state.whiteBalanceTemperatureK, state.whiteBalanceTint))
+                        dispatch(SetWhiteBalanceTempTint(effectiveTemp, effectiveTint))
                     } else {
                         dispatch(SetWhiteBalanceMode(mode))
                     }
@@ -88,35 +92,35 @@ internal fun WhiteBalanceSheet(state: CaptureUiState, dispatch: CaptureDispatch,
         Row(horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
             WbRail(
                 title = "TEMP",
-                current = "${state.whiteBalanceTemperatureK}K",
-                previous = previousTempText(state.whiteBalanceTemperatureK),
-                next = nextTempText(state.whiteBalanceTemperatureK),
+                current = "${effectiveTemp}K",
+                previous = previousTempText(effectiveTemp),
+                next = nextTempText(effectiveTemp),
                 enabled = manualSupported,
                 semanticsDescription =
-                    "White balance temperature, ${state.whiteBalanceTemperatureK} kelvin. Drag to adjust.",
-                value = state.whiteBalanceTemperatureK,
+                    "White balance temperature, ${effectiveTemp} kelvin. Drag to adjust.",
+                value = effectiveTemp,
                 min = WhiteBalanceMode.TEMP_MIN_K,
                 max = WhiteBalanceMode.TEMP_MAX_K,
                 step = 25,
                 stepPx = 5.dp,
                 detentEvery = 500,
-                onStep = { dispatch(SetWhiteBalanceTempTint(it, state.whiteBalanceTint)) },
+                onStep = { dispatch(SetWhiteBalanceTempTint(it, effectiveTint)) },
                 modifier = Modifier.weight(1f).height(CaptureDimens.ExposureControlHeight)
             )
             WbRail(
                 title = "TINT",
-                current = formatTint(state.whiteBalanceTint),
-                previous = previousTintText(state.whiteBalanceTint),
-                next = nextTintText(state.whiteBalanceTint),
+                current = formatTint(effectiveTint),
+                previous = previousTintText(effectiveTint),
+                next = nextTintText(effectiveTint),
                 enabled = manualSupported,
-                semanticsDescription = "White balance tint, ${state.whiteBalanceTint}. Drag to adjust.",
-                value = state.whiteBalanceTint,
+                semanticsDescription = "White balance tint, ${effectiveTint}. Drag to adjust.",
+                value = effectiveTint,
                 min = WhiteBalanceMode.TINT_MIN,
                 max = WhiteBalanceMode.TINT_MAX,
                 step = 1,
                 stepPx = 8.dp,
                 detentEvery = 5,
-                onStep = { dispatch(SetWhiteBalanceTempTint(state.whiteBalanceTemperatureK, it)) },
+                onStep = { dispatch(SetWhiteBalanceTempTint(effectiveTemp, it)) },
                 modifier = Modifier.weight(1f).height(CaptureDimens.ExposureControlHeight)
             )
         }

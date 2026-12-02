@@ -31,21 +31,25 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
     val haptics = LocalCaptureHaptics.current
     val manualSupported = state.capabilities.manualWhiteBalanceSupported
     val locked = CaptureTransitions.isWhiteBalanceLocked(state)
+    val autoWb = state.whiteBalanceMode != WhiteBalanceMode.ManualTempTint
+    val liveTelemetry = if (autoWb) rememberLiveTelemetry(state) else null
+    val effectiveTemp = liveTelemetry?.whiteBalanceTemperatureK ?: state.whiteBalanceTemperatureK
+    val effectiveTint = liveTelemetry?.whiteBalanceTint ?: state.whiteBalanceTint
     // Tap callbacks below run inside pointerInput blocks keyed only on
     // capability flags, so plain vals would go stale across mode changes.
     // Always read the fresh value through these holders.
     val latestLocked by rememberUpdatedState(locked)
-    val latestTemp by rememberUpdatedState(state.whiteBalanceTemperatureK)
-    val latestTint by rememberUpdatedState(state.whiteBalanceTint)
-    val tempText = "${state.whiteBalanceTemperatureK}K"
-    val tintText = if (state.whiteBalanceTint >= 0) "+${state.whiteBalanceTint}" else "${state.whiteBalanceTint}"
+    val latestTemp by rememberUpdatedState(effectiveTemp)
+    val latestTint by rememberUpdatedState(effectiveTint)
+    val tempText = "${effectiveTemp}K"
+    val tintText = if (effectiveTint >= 0) "+$effectiveTint" else "$effectiveTint"
     val valueText = "$tempText $tintText"
     val stepPxTemp = with(LocalDensity.current) { 5.dp.toPx() }
     val stepPxTint = with(LocalDensity.current) { 8.dp.toPx() }
     val touchSlopPx = LocalViewConfiguration.current.touchSlop
     var dragging by remember { mutableStateOf(false) }
-    var gestureTemp by remember { mutableIntStateOf(state.whiteBalanceTemperatureK) }
-    var gestureTint by remember { mutableIntStateOf(state.whiteBalanceTint) }
+    var gestureTemp by remember { mutableIntStateOf(effectiveTemp) }
+    var gestureTint by remember { mutableIntStateOf(effectiveTint) }
     var accumulatedTempPx by remember { mutableFloatStateOf(0f) }
     var accumulatedTintPx by remember { mutableFloatStateOf(0f) }
     // Axis lock: -1 = undecided, 0 = temperature, 1 = tint. The first axis to
@@ -70,7 +74,7 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
     val barLabels = remember(barTemps) { barTemps.map { "${it}K" } }
     val fineTempLabels = remember { (WhiteBalanceMode.TEMP_MIN_K..WhiteBalanceMode.TEMP_MAX_K step 25).map { "${it}K" } }
     val tintLabels = remember { (WhiteBalanceMode.TINT_MIN..WhiteBalanceMode.TINT_MAX).map { formatTint(it) } }
-    val barIndex = barTemps.indexOfFirst { it >= state.whiteBalanceTemperatureK }.let { if (it < 0) barTemps.lastIndex else it }
+    val barIndex = barTemps.indexOfFirst { it >= effectiveTemp }.let { if (it < 0) barTemps.lastIndex else it }
     androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_WB, barIndex) }
     fun openBar() {
         SliderBar.toggle(
@@ -100,7 +104,7 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
         locked = locked,
         scaleLabels = if (lockedAxis == 1) tintLabels else fineTempLabels,
         scaleIndex = if (lockedAxis == 1) gestureTint - WhiteBalanceMode.TINT_MIN
-            else ((if (dragging) gestureTemp else state.whiteBalanceTemperatureK) - WhiteBalanceMode.TEMP_MIN_K) / 25,
+            else ((if (dragging) gestureTemp else effectiveTemp) - WhiteBalanceMode.TEMP_MIN_K) / 25,
         fractionalOffset = if (lockedAxis == 1) accumulatedTintPx / stepPxTint else accumulatedTempPx / stepPxTemp,
         testTag = CaptureTestTags.COMPACT_WB,
         semanticsDescription =

@@ -66,11 +66,14 @@ internal fun CompactExposureButton(
     // Live backend readout for this axis. While the axis is auto, the button
     // mirrors it (same source as ExposureMonitor, so the two can never drift
     // apart); the requested value is only shown once locked.
-    val applied = when (parameter) {
-        ExposureParameter.Shutter -> state.exposureApplied.shutter
-        ExposureParameter.Iso -> state.exposureApplied.iso
-        ExposureParameter.Ev -> state.exposureApplied.evOrMeter
-    }
+    val liveTelemetry = if ((!locked && !isEv) || isManualMeter) rememberLiveTelemetry(state) else null
+    val applied = if (liveTelemetry != null) {
+        when (parameter) {
+            ExposureParameter.Shutter -> liveTelemetry.exposureApplied.shutter
+            ExposureParameter.Iso -> liveTelemetry.exposureApplied.iso
+            ExposureParameter.Ev -> liveTelemetry.exposureApplied.evOrMeter
+        }
+    } else null
     val showApplied = !locked && !isEv
     val seedId =
         if (locked || isEv) {

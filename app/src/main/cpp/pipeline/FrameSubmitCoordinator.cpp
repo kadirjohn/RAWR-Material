@@ -946,8 +946,8 @@ void FrameSubmitCoordinator::submitSplitVideoAndMonitor(const SubmitParams& para
     }
 }
 
-FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitCommands(const SubmitParams& params,
-                                                                                    const AcquiredSubmit& acquired) {
+FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitCommands(
+    const SubmitParams& params, const AcquiredSubmit& acquired, bool splitStages, bool& submitted) {
     auto& trace = rawrcam::diagnostics::RuntimeTraceRecorder::instance();
     const auto& metadata = *params.metadata;
     const auto& colorState = *params.colorState;
@@ -1062,25 +1062,101 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
                                  videoFrame, cameraToAp1, frameTonemapParams, performanceTracker_);
         };
     }
-    const auto recordResult = resources_.recorder()->record(recordInput, pipelineAuditSubmitCount_);
-    if (capturePort_.multiframeEnabled()) {
-        if (!slot->rawCopy.image && multiframeStarveLoggedGeneration_ != config_.generation) {
-            multiframeStarveLoggedGeneration_ = config_.generation;
-            lifecyclePort_.postDiagnostic(
-                "MULTIFRAME_RING_STARVED reason=bridge_image_released "
-                "remedy=reconfigure_session_with_multiframe_enabled");
+    uint32_t partsSubmitted = 0;
+    const auto submitPartial = [&](VkCommandBuffer command) -> VkCommandBuffer {
+        vkCheck(vkEndCommandBuffer(command), "vkEndCommandBuffer partial");
+        std::array<VkSemaphore, 1> waits{};
+        std::array<VkPipelineStageFlags, 1> stages{};
+        uint32_t waitCount = 0;
+        if (partsSubmitted == 0 && params.acquireFenceFd >= 0) {
+            const int fd = dup(params.acquireFenceFd);
+            if (fd < 0) throw std::runtime_error("dup acquire fence failed");
+            VkImportSemaphoreFdInfoKHR ii{};
+            ii.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR;
+            ii.semaphore = slot->cameraAcquire;
+            ii.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
+            ii.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+            ii.fd = fd;
+            const VkResult ir = vulkanContext_.importSemaphoreFd()(vulkanContext_.device(), &ii);
+            if (ir != VK_SUCCESS) {
+                close(fd);
+                vkCheck(ir, "vkImportSemaphoreFdKHR");
+            }
+            waits[0] = slot->cameraAcquire;
+            stages[0] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+            waitCount = 1;
         }
-        capturePort_.recordMultiframeFrame(slot->command, slot->rawCopy.image, params.timestampNs, metadata,
-                                           colorState);
+        VkSubmitInfo partialSubmit{};
+        partialSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        partialSubmit.waitSemaphoreCount = waitCount;
+        partialSubmit.pWaitSemaphores = waits.data();
+        partialSubmit.pWaitDstStageMask = stages.data();
+        partialSubmit.commandBufferCount = 1;
+        partialSubmit.pCommandBuffers = &command;
+        {
+            std::lock_guard<std::mutex> queueLock(queueSubmitMutex_);
+            vkCheck(vkQueueSubmit(vulkanContext_.queue(), 1, &partialSubmit, VK_NULL_HANDLE),
+                    "vkQueueSubmit partial");
+        }
+        ++partsSubmitted;
+        VkCommandBuffer next = slot->videoStageCommands.at(partsSubmitted - 1);
+        vkCheck(vkResetCommandBuffer(next, 0), "vkResetCommandBuffer partial");
+        vkCheck(vkBeginCommandBuffer(next, &bi), "vkBeginCommandBuffer partial");
+        return next;
+    };
+    if (splitStages) recordInput.splitSubmit = submitPartial;
+
+    rawrcam::pipeline::RawDevelopRecordResult recordResult{};
+    VkCommandBuffer activeCommand = slot->command;
+    try {
+        recordResult = resources_.recorder()->record(recordInput, pipelineAuditSubmitCount_);
+        if (recordResult.lastCommand != VK_NULL_HANDLE) activeCommand = recordResult.lastCommand;
+        if (capturePort_.multiframeEnabled()) {
+            if (!slot->rawCopy.image && multiframeStarveLoggedGeneration_ != config_.generation) {
+                multiframeStarveLoggedGeneration_ = config_.generation;
+                lifecyclePort_.postDiagnostic(
+                    "MULTIFRAME_RING_STARVED reason=bridge_image_released "
+                    "remedy=reconfigure_session_with_multiframe_enabled");
+            }
+            capturePort_.recordMultiframeFrame(activeCommand, slot->rawCopy.image, params.timestampNs, metadata,
+                                               colorState);
+        }
+        trace.record(rawrcam::diagnostics::RuntimeTraceStage::RecordEnd, params.timestampNs, metadata.frameOrdinal,
+                     static_cast<int32_t>(slotIndex), metadata.exposureTimeNs, metadata.sensitivity);
+        vkCheck(vkEndCommandBuffer(activeCommand), "vkEndCommandBuffer");
+    } catch (...) {
+        if (partsSubmitted > 0) {
+            std::array<VkSemaphore, 1> waits{};
+            std::array<VkPipelineStageFlags, 1> stages{};
+            uint32_t waitCount = 0;
+            if (acquired.swapIndex) {
+                waits[0] = slot->imageAvailable;
+                stages[0] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                waitCount = 1;
+            }
+            VkSubmitInfo retire{};
+            retire.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            retire.waitSemaphoreCount = waitCount;
+            retire.pWaitSemaphores = waits.data();
+            retire.pWaitDstStageMask = stages.data();
+            {
+                std::lock_guard<std::mutex> queueLock(queueSubmitMutex_);
+                (void)vkQueueSubmit(vulkanContext_.queue(), 1, &retire, slot->fence);
+            }
+            submitted = true;
+            slot->submitted = true;
+            slot->imageLease = params.lease->takeImage();
+            slot->timestampNs = params.timestampNs;
+            if (acquired.swapIndex) lifecyclePort_.notifySwapchainOutOfDate();
+        }
+        throw;
     }
-    trace.record(rawrcam::diagnostics::RuntimeTraceStage::RecordEnd, params.timestampNs, metadata.frameOrdinal,
-                 static_cast<int32_t>(slotIndex), metadata.exposureTimeNs, metadata.sensitivity);
-    vkCheck(vkEndCommandBuffer(slot->command), "vkEndCommandBuffer");
     // The GPU RAW10 unpack (compute) or RAW16 copy (transfer) reads the camera
     // buffer before the recorder's own first RAW access.
-    return RecordedSubmit{recordResult.rawWaitStage |
-                          (acquired.raw->gpuUnpack ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT
-                                                   : 0u)};
+    return RecordedSubmit{
+        recordResult.rawWaitStage |
+            (acquired.raw->gpuUnpack ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : 0u),
+        activeCommand, partsSubmitted > 0};
 }
 
 void FrameSubmitCoordinator::submitAndPresent(const SubmitParams& params, const AcquiredSubmit& acquired,
@@ -1097,7 +1173,7 @@ void FrameSubmitCoordinator::submitAndPresent(const SubmitParams& params, const 
         waits[waitCount] = slot->imageAvailable;
         stages[waitCount++] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     }
-    if (params.acquireFenceFd >= 0) {
+    if (params.acquireFenceFd >= 0 && !recorded.cameraWaitSubmitted) {
         int fd = dup(params.acquireFenceFd);
         if (fd < 0) throw std::runtime_error("dup acquire fence failed");
         VkImportSemaphoreFdInfoKHR ii{};
@@ -1126,8 +1202,9 @@ void FrameSubmitCoordinator::submitAndPresent(const SubmitParams& params, const 
     si.waitSemaphoreCount = waitCount;
     si.pWaitSemaphores = waits.data();
     si.pWaitDstStageMask = stages.data();
+    const VkCommandBuffer cmd = recorded.finalCommand ? recorded.finalCommand : slot->command;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &slot->command;
+    si.pCommandBuffers = &cmd;
     std::array<VkSemaphore, 2> signals{};
     uint32_t signalCount = 0;
     if (acquired.swapIndex) signals[signalCount++] = slot->renderFinished;
@@ -1356,7 +1433,8 @@ bool FrameSubmitCoordinator::submitAhb(uint64_t timestampNs, rawrcam::imaging::R
             submitSplitVideoAndMonitor(params, *acquired, queueSubmitted);
             return true;
         }
-        const auto recorded = recordSubmitCommands(params, *acquired);
+        const bool splitPreview = config_.diagnosticMode == 0u && acquired->swapIndex && !acquired->videoIndex;
+        const auto recorded = recordSubmitCommands(params, *acquired, splitPreview, queueSubmitted);
         submitAndPresent(params, *acquired, recorded, queueSubmitted);
         return true;
     } catch (const std::exception& e) {

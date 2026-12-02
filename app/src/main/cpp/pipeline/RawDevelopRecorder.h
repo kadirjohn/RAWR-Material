@@ -115,10 +115,14 @@ struct RawDevelopRecordInput {
     bool distortionCorrectionEnabled = false;
     // Video mode above 30 fps: frame inside the high-fps sensor mode's image area.
     bool videoHighFps = false;
+    // Optional: splits command recording across multiple vkQueueSubmit calls so
+    // UI RenderThread GPU draws can interleave between stages.
+    std::function<VkCommandBuffer(VkCommandBuffer)> splitSubmit{};
 };
 
 struct RawDevelopRecordResult {
     VkPipelineStageFlags rawWaitStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    VkCommandBuffer lastCommand = VK_NULL_HANDLE;
 };
 
 // Per-session pipeline audit lines cover only the first frames: the submit

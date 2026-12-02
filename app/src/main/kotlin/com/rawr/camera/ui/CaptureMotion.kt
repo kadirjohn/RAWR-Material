@@ -138,14 +138,17 @@ internal fun Modifier.animatedCapturePill(active: Boolean, shape: Shape): Modifi
 internal object TouchRefreshBoost {
     var active by mutableStateOf(false)
         private set
-    private var seq by mutableIntStateOf(0)
+
+    @Volatile
+    private var lastPokeMs = 0L
 
     fun poke() {
-        active = true
-        seq++
+        lastPokeMs = android.os.SystemClock.uptimeMillis()
+        if (!active) active = true
     }
 
     fun clear() {
+        lastPokeMs = 0L
         active = false
     }
 
@@ -161,11 +164,16 @@ internal object TouchRefreshBoost {
 
     @Composable
     fun Effect() {
-        val currentSeq = seq
-        LaunchedEffect(currentSeq, active) {
-            if (!active) return@LaunchedEffect
-            delay(1_500L)
-            if (seq == currentSeq) active = false
+        LaunchedEffect(active) {
+            while (active) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - lastPokeMs
+                val remaining = 1_500L - elapsed
+                if (remaining <= 0L) {
+                    active = false
+                    break
+                }
+                delay(remaining)
+            }
         }
     }
 }

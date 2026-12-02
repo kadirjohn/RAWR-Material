@@ -36,13 +36,14 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
     val ladder = FocusLadder.forCapability(capability)
     val mode = state.focus.mode
     val latestMode by rememberUpdatedState(mode)
+    val liveAppliedDiopters = if (mode == FocusMode.Mf) null else rememberLiveTelemetry(state).appliedFocusDiopters
     // Seed: the requested value once in MF, otherwise the live lens position so
     // grabbing the control never jumps focus.
     val seedDiopters =
         if (mode == FocusMode.Mf || ladder == null) {
             ladder?.dioptersOf(state.focus.mfNormalized) ?: 0f
         } else {
-            state.focus.appliedFocusDiopters?.takeIf { it.isFinite() } ?: ladder.dioptersOf(state.focus.mfNormalized)
+            liveAppliedDiopters?.takeIf { it.isFinite() } ?: ladder.dioptersOf(state.focus.mfNormalized)
         }
     val latestSeedDiopters by rememberUpdatedState(seedDiopters)
     val title = when (mode) {
@@ -50,7 +51,11 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
         FocusMode.AfLock -> "AF-L"
         FocusMode.Mf -> "MF"
     }
-    val valueText = state.focusDistanceLabel()
+    val valueText = if (mode == FocusMode.Mf) {
+        state.focusDistanceLabel()
+    } else {
+        state.copy(focus = state.focus.copy(appliedFocusDiopters = liveAppliedDiopters)).focusDistanceLabel()
+    }
     val locked = mode != FocusMode.Af
 
     var dragging by remember { mutableStateOf(false) }

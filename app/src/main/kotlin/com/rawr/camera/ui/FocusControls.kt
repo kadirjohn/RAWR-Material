@@ -705,14 +705,20 @@ private fun MfExposureScrub(state: CaptureUiState, dispatch: CaptureDispatch, mo
     val mf = state.focus.mfNormalized
     val latestMf by rememberUpdatedState(mf)
     val latestInMf by rememberUpdatedState(state.focus.mode == FocusMode.Mf)
+    val liveAppliedDiopters =
+        if (state.focus.mode == FocusMode.Mf) null else rememberLiveTelemetry(state).appliedFocusDiopters
     // Drag base when auto-entering from AF: the live lens position, so the first
     // movement continues from current focus instead of jumping to a stale value.
     val latestEntryBase by rememberUpdatedState(
-        state.focus.appliedFocusDiopters?.let {
+        liveAppliedDiopters?.let {
             mfNormalizedFromDiopters(it, capability.minimumFocusDistance)
         } ?: mf
     )
-    val readout = state.focusDistanceLabel()
+    val readout = if (state.focus.mode == FocusMode.Mf) {
+        state.focusDistanceLabel()
+    } else {
+        state.copy(focus = state.focus.copy(appliedFocusDiopters = liveAppliedDiopters)).focusDistanceLabel()
+    }
     val ladder = FocusLadder.forCapability(capability)
 
     var railWidthPx by remember { mutableIntStateOf(1) }

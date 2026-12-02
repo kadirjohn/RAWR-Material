@@ -67,6 +67,11 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
         listOf(WhiteBalanceMode.Auto, WhiteBalanceMode.ManualTempTint) + otherPresets
 
     val inManual = state.whiteBalanceMode == WhiteBalanceMode.ManualTempTint
+    val liveTelemetry = if (!inManual) rememberLiveTelemetry(state) else null
+    val effectiveTemp = liveTelemetry?.whiteBalanceTemperatureK ?: state.whiteBalanceTemperatureK
+    val effectiveTint = liveTelemetry?.whiteBalanceTint ?: state.whiteBalanceTint
+    val autoSeedTemp = liveTelemetry?.autoWhiteBalanceTemperatureK ?: state.autoWhiteBalanceTemperatureK
+    val autoSeedTint = liveTelemetry?.autoWhiteBalanceTint ?: state.autoWhiteBalanceTint
     // The colour temperature the phone's light sensor measures, where it has one: one tap sets manual WB to it.
     val sensorK = sensorWhiteBalanceK(LocalAuxSensors.current?.collectAsStateWithLifecycle()?.value?.cctK)
         ?.takeIf { state.capabilities.manualWhiteBalanceSupported }
@@ -74,10 +79,10 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
     // the rails' display state (the single live source fed by the snapshot
     // follow), so header, rails, compact strip and monitor can never drift
     // apart. Shown whenever a backend seed exists.
-    val hasSeed = state.autoWhiteBalanceTemperatureK != null && state.autoWhiteBalanceTint != null
+    val hasSeed = autoSeedTemp != null && autoSeedTint != null
     val headerReadout =
         if (!inManual && hasSeed) {
-            "· AUTO ≈ ${state.whiteBalanceTemperatureK}K ${formatTint(state.whiteBalanceTint)}"
+            "· AUTO ≈ ${effectiveTemp}K ${formatTint(effectiveTint)}"
         } else {
             null
         }
@@ -156,8 +161,8 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
                                 if (mode == WhiteBalanceMode.ManualTempTint) {
                                     dispatch(
                                         SetWhiteBalanceTempTint(
-                                            state.whiteBalanceTemperatureK,
-                                            state.whiteBalanceTint
+                                            effectiveTemp,
+                                            effectiveTint
                                         )
                                     )
                                 } else {
@@ -200,19 +205,19 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
                 val manualEnabled = state.capabilities.manualWhiteBalanceSupported
                 WbRail(
                     title = "TEMP",
-                    current = "${state.whiteBalanceTemperatureK}K",
-                    previous = previousTempText(state.whiteBalanceTemperatureK),
-                    next = nextTempText(state.whiteBalanceTemperatureK),
+                    current = "${effectiveTemp}K",
+                    previous = previousTempText(effectiveTemp),
+                    next = nextTempText(effectiveTemp),
                     enabled = manualEnabled,
                     semanticsDescription =
-                        "White balance temperature, ${state.whiteBalanceTemperatureK} kelvin. Drag to adjust.",
-                    value = state.whiteBalanceTemperatureK,
+                        "White balance temperature, ${effectiveTemp} kelvin. Drag to adjust.",
+                    value = effectiveTemp,
                     min = WhiteBalanceMode.TEMP_MIN_K,
                     max = WhiteBalanceMode.TEMP_MAX_K,
                     step = 25,
                     stepPx = 5.dp,
                     detentEvery = 500,
-                    onStep = { dispatch(SetWhiteBalanceTempTint(it, state.whiteBalanceTint)) },
+                    onStep = { dispatch(SetWhiteBalanceTempTint(it, effectiveTint)) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -220,19 +225,19 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
                 )
                 WbRail(
                     title = "TINT",
-                    current = formatTint(state.whiteBalanceTint),
-                    previous = previousTintText(state.whiteBalanceTint),
-                    next = nextTintText(state.whiteBalanceTint),
+                    current = formatTint(effectiveTint),
+                    previous = previousTintText(effectiveTint),
+                    next = nextTintText(effectiveTint),
                     enabled = manualEnabled,
                     semanticsDescription =
-                        "White balance tint, ${state.whiteBalanceTint}. Drag to adjust.",
-                    value = state.whiteBalanceTint,
+                        "White balance tint, ${effectiveTint}. Drag to adjust.",
+                    value = effectiveTint,
                     min = WhiteBalanceMode.TINT_MIN,
                     max = WhiteBalanceMode.TINT_MAX,
                     step = 1,
                     stepPx = 8.dp,
                     detentEvery = 5,
-                    onStep = { dispatch(SetWhiteBalanceTempTint(state.whiteBalanceTemperatureK, it)) },
+                    onStep = { dispatch(SetWhiteBalanceTempTint(effectiveTemp, it)) },
                     modifier =
                         Modifier
                             .fillMaxWidth()

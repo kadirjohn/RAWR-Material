@@ -148,22 +148,23 @@ RawDevelopRecorder::RawDevelopRecorder(raw_preview::RawPreview& rawPreview, tone
 
 RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& in, uint32_t auditSubmitCount) const {
     auto& slot = in.slot;
-    const MonitorFrame monitorFrame{slot.command,
-                                    in.slotIndex,
-                                    in.swapImageIndex,
-                                    in.previewWidth,
-                                    in.previewHeight,
-                                    slot.linear.image,
-                                    slot.tonemapped.image,
-                                    slot.linear.view,
-                                    slot.tonemapped.view,
-                                    in.diagnosticMode,
-                                    in.sensorOrientationDegrees,
-                                    in.displayRotationDegrees,
-                                    in.scopeDeviceRotationDegrees,
-                                    in.renderedExposureFeedbackEnabled,
-                                    in.tonemapParams.shadowLiftEV,
-                                    in.tonemapParams.blackPointEV};
+    VkCommandBuffer cmd = slot.command;
+    MonitorFrame monitorFrame{cmd,
+                              in.slotIndex,
+                              in.swapImageIndex,
+                              in.previewWidth,
+                              in.previewHeight,
+                              slot.linear.image,
+                              slot.tonemapped.image,
+                              slot.linear.view,
+                              slot.tonemapped.view,
+                              in.diagnosticMode,
+                              in.sensorOrientationDegrees,
+                              in.displayRotationDegrees,
+                              in.scopeDeviceRotationDegrees,
+                              in.renderedExposureFeedbackEnabled,
+                              in.tonemapParams.shadowLiftEV,
+                              in.tonemapParams.blackPointEV};
 
     const bool rawStorageViz = in.diagnosticMode == 7u;
     const bool rawSampledViz = in.diagnosticMode == 8u;
@@ -226,7 +227,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         performance_.markOverlayDone(slot.command, in.slotIndex);
         performance_.markPresentationDone(slot.command, in.slotIndex);
         performance_.markFrameDone(slot.command, in.slotIndex);
-        return {rawReadStage};
+        return {rawReadStage, cmd};
     }
 
     VkImageView rawPreviewInputView = in.raw.view;
@@ -368,7 +369,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         performance_.markOverlayDone(slot.command, in.slotIndex);
         performance_.markPresentationDone(slot.command, in.slotIndex);
         performance_.markFrameDone(slot.command, in.slotIndex);
-        return {rawReadStage};
+        return {rawReadStage, cmd};
     }
 
     raw_preview::RawFrameParameters params{};
@@ -520,7 +521,14 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         localTone_->record(lt);
     }
 
-    performance_.markTonemapInputReady(slot.command, in.slotIndex);
+    performance_.markTonemapInputReady(cmd, in.slotIndex);
+    if (in.splitSubmit) {
+        cmd = in.splitSubmit(cmd);
+        monitorFrame.command = cmd;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, displayImage == slot.linear.image ? 1u : 2u, linearBarriers);
+    }
 
     // The look stage (film or tonemap) runs at the preview size divided by
     // the viewfinder divisor, then upscales into slot.tonemapped so every
@@ -535,11 +543,11 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
     const uint32_t lookHeight = std::max(1u, in.previewHeight / lookDivisor);
     if (useFilm) {
         // Linear -> film input (linear filter blit at the divisor scale).
-        recordScaledBlit(slot.command, displayImage, in.previewWidth, in.previewHeight, VK_ACCESS_SHADER_WRITE_BIT,
+        recordScaledBlit(cmd, displayImage, in.previewWidth, in.previewHeight, VK_ACCESS_SHADER_WRITE_BIT,
                          slot.lookScaledLinear.image, lookWidth, lookHeight, 0);
 
         spektrafilm_native::SpektraFilmRecordInfo filmRecord{};
-        filmRecord.commandBuffer = slot.command;
+        filmRecord.commandBuffer = cmd;
         filmRecord.input = {slot.lookScaledLinear.view, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_LAYOUT_GENERAL,
                             lookWidth, lookHeight};
         filmRecord.output = {slot.lookScaledOut.view, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_GENERAL, lookWidth,
@@ -567,7 +575,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
             if (audit_) audit_(std::string("PIPELINE_FILM_SIM_FALLBACK error=") + e.what());
             const auto cameraToAp1 = composeCameraToAp1(in.sensorToLinearSrgb);
             tonemap::TonemapRecordInfo toneRecord{};
-            toneRecord.commandBuffer = slot.command;
+            toneRecord.commandBuffer = cmd;
             toneRecord.input = {displayView, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_LAYOUT_GENERAL, in.previewWidth,
                                 in.previewHeight};
             toneRecord.output = {slot.tonemapped.view, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_GENERAL,
@@ -576,13 +584,13 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
             toneRecord.cameraToWorkingColumnMajor3x3 = cameraToAp1.data();
             toneRecord.params = in.tonemapParams;
             tonemap_.record(toneRecord);
-            performance_.markTonemapDone(slot.command, in.slotIndex);
-            performance_.markTonemapRepeatInputReady(slot.command, in.slotIndex);
-            performance_.markTonemapRepeatDone(slot.command, in.slotIndex);
+            performance_.markTonemapDone(cmd, in.slotIndex);
+            performance_.markTonemapRepeatInputReady(cmd, in.slotIndex);
+            performance_.markTonemapRepeatDone(cmd, in.slotIndex);
             filmOk = false;
         }
         if (filmOk) {
-            recordScaledBlit(slot.command, slot.lookScaledOut.image, lookWidth, lookHeight, VK_ACCESS_SHADER_WRITE_BIT,
+            recordScaledBlit(cmd, slot.lookScaledOut.image, lookWidth, lookHeight, VK_ACCESS_SHADER_WRITE_BIT,
                              slot.tonemapped.image, in.previewWidth, in.previewHeight,
                              VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
             // Rawr 17U fork: split compare - the held card's engine renders the same input again and its second
@@ -601,7 +609,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
                                                                   static_cast<float>(std::max(lookWidth, lookHeight)));
                             const uint32_t cropW = std::max(1u, static_cast<uint32_t>(in.previewWidth / zoom));
                             const uint32_t cropH = std::max(1u, static_cast<uint32_t>(in.previewHeight / zoom));
-                            recordCenterCropBlit(slot.command, displayImage, in.previewWidth, in.previewHeight, cropW,
+                            recordCenterCropBlit(cmd, displayImage, in.previewWidth, in.previewHeight, cropW,
                                                  cropH, VK_ACCESS_SHADER_WRITE_BIT, slot.lookScaledLinear.image,
                                                  lookWidth, lookHeight, VK_ACCESS_SHADER_READ_BIT);
                             compareRecord.look.enlargerScale = std::clamp(compare.look.enlargerScale * zoom, 1.0f, 32.0f);
@@ -611,10 +619,10 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
                         compare.engine->record(compareRecord);
                         // whole viewfinder (halation) or loupe: the held look over the whole frame
                         if (compare.mode != 0)
-                            recordScaledBlit(slot.command, slot.lookScaledOut.image, lookWidth, lookHeight,
+                            recordScaledBlit(cmd, slot.lookScaledOut.image, lookWidth, lookHeight,
                                              VK_ACCESS_SHADER_WRITE_BIT, slot.tonemapped.image, in.previewWidth,
                                              in.previewHeight, VK_ACCESS_SHADER_READ_BIT);
-                        else recordSecondHalfBlit(slot.command, slot.lookScaledOut.image, lookWidth, lookHeight,
+                        else recordSecondHalfBlit(cmd, slot.lookScaledOut.image, lookWidth, lookHeight,
                                              VK_ACCESS_SHADER_WRITE_BIT, slot.tonemapped.image, in.previewWidth,
                                              in.previewHeight, VK_ACCESS_SHADER_READ_BIT);
                     } catch (const std::exception& e) {
@@ -622,9 +630,9 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
                     }
                 }
             }
-            performance_.markTonemapDone(slot.command, in.slotIndex);
-            performance_.markTonemapRepeatInputReady(slot.command, in.slotIndex);
-            performance_.markTonemapRepeatDone(slot.command, in.slotIndex);
+            performance_.markTonemapDone(cmd, in.slotIndex);
+            performance_.markTonemapRepeatInputReady(cmd, in.slotIndex);
+            performance_.markTonemapRepeatDone(cmd, in.slotIndex);
             if (filmOk && auditSubmitCount < kPipelineAuditFrames && audit_) {
                 audit_("PIPELINE_FILM_SIM_RECORDED generation=" + std::to_string(in.generation) +
                        " timestampNs=" + std::to_string(in.timestampNs) + " input=" + std::to_string(lookWidth) + "x" +
@@ -634,13 +642,13 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
     } else {
         const bool scaled = lookDivisor > 1u;
         if (scaled) {
-            recordScaledBlit(slot.command, displayImage, in.previewWidth, in.previewHeight, VK_ACCESS_SHADER_WRITE_BIT,
+            recordScaledBlit(cmd, displayImage, in.previewWidth, in.previewHeight, VK_ACCESS_SHADER_WRITE_BIT,
                              slot.lookScaledLinear.image, lookWidth, lookHeight, 0);
         }
         const VkImage toneTarget = scaled ? slot.lookScaledOut.image : slot.tonemapped.image;
         const auto cameraToAp1 = composeCameraToAp1(in.sensorToLinearSrgb);
         tonemap::TonemapRecordInfo toneRecord{};
-        toneRecord.commandBuffer = slot.command;
+        toneRecord.commandBuffer = cmd;
         toneRecord.input = {scaled ? slot.lookScaledLinear.view : displayView, VK_FORMAT_R16G16B16A16_SFLOAT,
                             VK_IMAGE_LAYOUT_GENERAL, lookWidth, lookHeight};
         toneRecord.output = {scaled ? slot.lookScaledOut.view : slot.tonemapped.view, VK_FORMAT_R8G8B8A8_UNORM,
@@ -650,22 +658,35 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         toneRecord.params = in.tonemapParams;
         tonemap_.record(toneRecord);
         if (scaled) {
-            recordScaledBlit(slot.command, slot.lookScaledOut.image, lookWidth, lookHeight, VK_ACCESS_SHADER_WRITE_BIT,
+            recordScaledBlit(cmd, slot.lookScaledOut.image, lookWidth, lookHeight, VK_ACCESS_SHADER_WRITE_BIT,
                              slot.tonemapped.image, in.previewWidth, in.previewHeight,
                              VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
         }
-        performance_.markTonemapDone(slot.command, in.slotIndex);
+        performance_.markTonemapDone(cmd, in.slotIndex);
         if (repeatProbe) {
             // Timing probe: repeats the tonemap dispatch only.
-            rawrcam::vulkan::computeWriteToComputeWrite(slot.command, toneTarget);
-            performance_.markTonemapRepeatInputReady(slot.command, in.slotIndex);
+            rawrcam::vulkan::computeWriteToComputeWrite(cmd, toneTarget);
+            performance_.markTonemapRepeatInputReady(cmd, in.slotIndex);
             tonemap_.record(toneRecord);
-            performance_.markTonemapRepeatDone(slot.command, in.slotIndex);
+            performance_.markTonemapRepeatDone(cmd, in.slotIndex);
         } else {
-            performance_.markTonemapRepeatInputReady(slot.command, in.slotIndex);
-            performance_.markTonemapRepeatDone(slot.command, in.slotIndex);
+            performance_.markTonemapRepeatInputReady(cmd, in.slotIndex);
+            performance_.markTonemapRepeatDone(cmd, in.slotIndex);
         }
     }  // else: tonemap path
+
+    if (in.splitSubmit) {
+        cmd = in.splitSubmit(cmd);
+        monitorFrame.command = cmd;
+        const VkImageMemoryBarrier tonemapReady[2] = {
+            generalImageBarrier(slot.linear.image, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                                VK_ACCESS_SHADER_READ_BIT),
+            generalImageBarrier(slot.tonemapped.image, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 2, tonemapReady);
+    }
 
     {
         // 17U: scopes skip padded bottom/right raw edges (the 512 blank rows of
@@ -686,8 +707,8 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
     }
 
     if (in.diagnosticMode == 2u) {
-        rawrcam::vulkan::computeWriteToComputeWrite(slot.command, slot.tonemapped.image);
-        diagnostics_.recordTonePattern(slot.command, in.slotIndex);
+        rawrcam::vulkan::computeWriteToComputeWrite(cmd, slot.tonemapped.image);
+        diagnostics_.recordTonePattern(cmd, in.slotIndex);
     }
 
     if (integrityProbe_.readyForCapture() &&
@@ -710,7 +731,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
             advanced.externalX = in.raw.externalSuggestedX;
             advanced.externalY = in.raw.externalSuggestedY;
         }
-        integrityProbe_.record(slot.command, zeroCopySweep ? in.raw.view : rawPreviewInputView, rawPreviewInputView,
+        integrityProbe_.record(cmd, zeroCopySweep ? in.raw.view : rawPreviewInputView, rawPreviewInputView,
                                zeroCopySweep, in.raw.linearCandidateAvailable ? in.raw.linearView : rawPreviewInputView,
                                zeroCopySweep && in.raw.linearCandidateAvailable, advanced, slot.linear.view,
                                slot.tonemapped.view, slot.linear.image, slot.tonemapped.image, in.slotIndex,
@@ -719,25 +740,25 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
 
     if (zeroCopySweep) {
         if (separateTransferReference) {
-            rawrcam::vulkan::releaseForeignImage(slot.command, in.raw.referenceTransferImage, in.queueFamily,
+            rawrcam::vulkan::releaseForeignImage(cmd, in.raw.referenceTransferImage, in.queueFamily,
                                                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         }
         if (in.raw.linearCandidateAvailable) {
-            rawrcam::vulkan::releaseForeignImage(slot.command, in.raw.linearImage, in.queueFamily,
+            rawrcam::vulkan::releaseForeignImage(cmd, in.raw.linearImage, in.queueFamily,
                                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         }
         if (in.diagnosticMode == 15u && in.raw.externalFormatCandidateAvailable) {
-            rawrcam::vulkan::releaseForeignImage(slot.command, in.raw.externalFormatImage, in.queueFamily,
+            rawrcam::vulkan::releaseForeignImage(cmd, in.raw.externalFormatImage, in.queueFamily,
                                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         }
         if (in.diagnosticMode == 15u && in.raw.drmCandidateAvailable) {
-            rawrcam::vulkan::releaseForeignImage(slot.command, in.raw.drmImage, in.queueFamily,
+            rawrcam::vulkan::releaseForeignImage(cmd, in.raw.drmImage, in.queueFamily,
                                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         }
-        releaseRawInputImage(slot.command, in.raw, in.queueFamily, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        releaseRawInputImage(cmd, in.raw, in.queueFamily, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT);
     } else if (in.diagnosticMode != 6u && !rawTransferCopy) {
-        releaseRawInputImage(slot.command, in.raw, in.queueFamily, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        releaseRawInputImage(cmd, in.raw, in.queueFamily, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT);
     }
     // Idle video-mode crop window in preview-source pixels. Shares the exact
@@ -820,9 +841,9 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         (presented.lensMirror & rawrcam::geometry::kLensMirrorHorizontal) != 0u,
         (presented.lensMirror & rawrcam::geometry::kLensMirrorVertical) != 0u);
     monitor_.present(presented, previewCrop.x, previewCrop.y, previewCrop.width, previewCrop.height);
-    performance_.markPresentationDone(slot.command, in.slotIndex);
-    performance_.markFrameDone(slot.command, in.slotIndex);
-    return {rawReadStage};
+    performance_.markPresentationDone(cmd, in.slotIndex);
+    performance_.markFrameDone(cmd, in.slotIndex);
+    return {rawReadStage, cmd};
 }
 
 std::array<float, 9> RawDevelopRecorder::composeCameraToAp1(const std::array<float, 9>& matrix) {

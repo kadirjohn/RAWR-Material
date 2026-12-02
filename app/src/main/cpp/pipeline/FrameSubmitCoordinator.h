@@ -271,10 +271,16 @@ class FrameSubmitCoordinator final {
     };
     struct RecordedSubmit {
         VkPipelineStageFlags rawWaitStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        VkCommandBuffer finalCommand = VK_NULL_HANDLE;
+        bool cameraWaitSubmitted = false;
     };
     std::optional<AcquiredSubmit> acquireSubmitSlot(const SubmitParams& params, pipeline::FrameSlot* slot,
                                                     uint32_t slotIndex);
-    RecordedSubmit recordSubmitCommands(const SubmitParams& params, const AcquiredSubmit& acquired);
+    // When splitStages is true, splits photo/idle preview across three
+    // vkQueueSubmit calls (demosaic, tonemap/film, scopes+present) so Android UI
+    // RenderThread GPU draws can interleave between stages.
+    RecordedSubmit recordSubmitCommands(const SubmitParams& params, const AcquiredSubmit& acquired, bool splitStages,
+                                        bool& submitted);
     // Rawr 17U fork, LOFIC viewfinder (phase 2): the levels a frame is read with. A frame merged with its Short
     // (imaging/LoficViewfinderMerge.h) has its own black and white and is lifted back by `headroom`; any other
     // frame keeps the camera's levels (headroom 1).

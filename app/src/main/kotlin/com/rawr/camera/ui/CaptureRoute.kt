@@ -14,9 +14,10 @@ import com.rawr.camera.architecture.SetOrientation
 import com.rawr.camera.integration.RawPreviewCoordinator
 import com.rawr.camera.model.FilmSimQuickState
 import com.rawr.camera.model.RenderProfileQuickState
-import com.rawr.camera.model.controlProjection
+import com.rawr.camera.model.liveTelemetryProjection
 import com.rawr.camera.model.effectiveVideoFps
 import com.rawr.camera.model.monitorProjection
+import com.rawr.camera.model.uiTreeProjection
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -43,10 +44,16 @@ fun CaptureRoute(
     auxSensors: kotlinx.coroutines.flow.StateFlow<com.rawr.camera.integration.AuxSensorReading?>? = null
 ) {
     val controlFlow = androidx.compose.runtime.remember(controller) {
-        controller.state.map { it.controlProjection() }.distinctUntilChanged()
+        controller.state.map { it.uiTreeProjection() }.distinctUntilChanged()
     }
-    val initialControls = androidx.compose.runtime.remember(controller) { controller.state.value.controlProjection() }
+    val initialControls = androidx.compose.runtime.remember(controller) { controller.state.value.uiTreeProjection() }
     val state by controlFlow.collectAsStateWithLifecycle(initialControls)
+    val liveTelemetrySource = androidx.compose.runtime.remember(controller) {
+        CaptureLiveTelemetrySource(
+            flow = controller.state.map { it.liveTelemetryProjection() }.distinctUntilChanged(),
+            current = { controller.state.value.liveTelemetryProjection() }
+        )
+    }
     val monitor: @Composable () -> Unit = androidx.compose.runtime.remember(controller) {
         {
             val monitorFlow = androidx.compose.runtime.remember(controller) {
@@ -115,7 +122,10 @@ fun CaptureRoute(
             DeviceLandscapeSide.rotationDegrees = it
         }
     )
-    androidx.compose.runtime.CompositionLocalProvider(LocalAuxSensors provides auxSensors) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalAuxSensors provides auxSensors,
+        LocalLiveTelemetrySource provides liveTelemetrySource
+    ) {
         CaptureScreen(
             state = state,
             dispatch = controller::dispatch,

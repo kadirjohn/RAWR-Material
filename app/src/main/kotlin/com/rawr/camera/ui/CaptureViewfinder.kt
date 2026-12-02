@@ -577,8 +577,8 @@ internal fun CaptureViewfinder(
                 val recording = state.captureMode == CaptureMode.Video && quick.locked
                 // Top centre as the user holds the phone: in landscape (turned 90° clockwise)
                 // that is the middle of the screen's right edge.
-                LightMeterOverlay(
-                    exposureTimeNs = state.appliedExposureTimeNs,
+                LiveLightMeterOverlay(
+                    state = state,
                     orientation = state.orientation,
                     focusAtDistance = { mm ->
                         tofFocusNormalized(mm, state.capabilities.manualFocus)?.let {
@@ -738,6 +738,22 @@ private fun Offset.toNormalized(size: androidx.compose.ui.unit.IntSize) = Normal
     x = x / size.width,
     y = y / size.height
 )
+
+@Composable
+private fun LiveLightMeterOverlay(
+    state: CaptureUiState,
+    orientation: Orientation,
+    focusAtDistance: (Float) -> Boolean,
+    modifier: Modifier = Modifier
+) {
+    val liveTelemetry = rememberLiveTelemetry(state)
+    LightMeterOverlay(
+        exposureTimeNs = liveTelemetry.appliedExposureTimeNs,
+        orientation = orientation,
+        focusAtDistance = focusAtDistance,
+        modifier = modifier
+    )
+}
 
 /** Rawr 17U fork: a point on the zoomed viewfinder in whole-frame coordinates (the crop is centred). */
 private fun NormalizedPoint.unzoomed(zoom: Float): NormalizedPoint =
