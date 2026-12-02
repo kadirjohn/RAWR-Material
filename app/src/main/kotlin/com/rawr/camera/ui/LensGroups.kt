@@ -1,20 +1,14 @@
 package com.rawr.camera.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import android.content.Context
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,28 +17,35 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
-import com.rawr.camera.settings.model.LensBarGrouping
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,19 +54,20 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
+import androidx.core.content.edit
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.SelectLens
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.LensCapability
+import com.rawr.camera.settings.model.LensBarGrouping
+import com.rawr.camera.settings.model.LensDoubleTapSettings
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.ArrowDropDown
+import com.rawr.camera.ui.icons.rounded.Check
+import com.rawr.camera.ui.icons.rounded.Tune
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -76,7 +78,7 @@ internal fun splitLensName(displayName: String): Pair<String, String> {
     return if (split > 0) name.substring(0, split) to name.substring(split + 1).trim() else name to ""
 }
 
-/** Lens button content: two lines on a Material 3 tonal Surface pill; accent fill when selected. */
+/** Lens button content: native Material 3 pill with Material typography and animated active tint. */
 @Composable
 internal fun LensButtonFace(
     displayName: String,
@@ -86,10 +88,11 @@ internal fun LensButtonFace(
     modifier: Modifier = Modifier,
     outlined: Boolean = false,
     moreVariants: Boolean = false,
+    variantsExpanded: Boolean = false,
     drawBacking: Boolean = true,
     onVariantSurface: Boolean = false
 ) {
-    val shape = CapturePalette.shape(14.dp)
+    val shape = CircleShape
     val filled = selected && !outlined
     val boxed = drawBacking && (CapturePalette.valueBackgrounds || filled || selected)
     val (top, bottom) = splitLensName(displayName)
@@ -104,9 +107,10 @@ internal fun LensButtonFace(
             !boxed -> Color.Transparent
             filled -> CaptureColors.Accent.copy(alpha = dim)
             selected -> MaterialTheme.colorScheme.secondaryContainer
-            else -> unselectedContainer.copy(alpha = if (enabled) 1f else .65f)
+            else -> unselectedContainer.copy(alpha = if (enabled) .85f else .45f)
         },
-        captureColorSpec(), label = "group lens container"
+        captureColorSpec(),
+        label = "group lens container"
     )
     val topColor by animateColorAsState(
         when {
@@ -114,7 +118,8 @@ internal fun LensButtonFace(
             selected -> CaptureColors.AccentSoft
             else -> MaterialTheme.colorScheme.onSurface
         }.copy(alpha = dim),
-        captureColorSpec(), label = "group lens label"
+        captureColorSpec(),
+        label = "group lens label"
     )
     val detailColor by animateColorAsState(
         when {
@@ -122,103 +127,84 @@ internal fun LensButtonFace(
             selected -> CaptureColors.AccentSoft
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }.copy(alpha = dim),
-        captureColorSpec(), label = "group lens detail"
+        captureColorSpec(),
+        label = "group lens detail"
     )
     val elevation by animateDpAsState(
-        when {
-            !boxed -> 0.dp
-            filled -> 2.dp
-            else -> 0.dp
-        },
-        snappySpring(), label = "group lens elevation"
+        if (boxed && filled) 2.dp else 0.dp,
+        snappySpring(),
+        label = "group lens elevation"
     )
-    // Scales the capsule itself, so the tap target grows with the label rather than just around it.
+    val arrowRotation by animateFloatAsState(
+        if (variantsExpanded) 180f else 0f,
+        snappySpring(),
+        label = "lens variant arrow"
+    )
     val scale = state.lensBarSize.scale
     Surface(
         shape = shape,
         color = containerColor,
         contentColor = topColor,
-        tonalElevation = if (boxed && !filled) 2.dp else 0.dp,
+        tonalElevation = if (boxed && !filled) 1.dp else 0.dp,
         shadowElevation = elevation,
         modifier = Modifier
-            .widthIn(min = (60.dp * scale))
-            .height(44.dp * scale)
+            .widthIn(min = 58.dp * scale)
+            .height(40.dp * scale)
             .then(modifier)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 10.dp).uprightInLandscape(state.orientation)
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .uprightInLandscape(state.orientation)
             ) {
-                Text(
-                    top,
-                    color = topColor,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 1
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        top,
+                        color = topColor,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1
+                    )
+                    if (moreVariants) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            tint = detailColor,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .graphicsLayer { rotationZ = arrowRotation }
+                        )
+                    }
+                }
                 if (bottom.isNotEmpty()) {
                     Text(
                         bottom,
                         color = detailColor,
-                        fontFamily = CaptureMono,
+                        style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        letterSpacing = .4.sp,
+                        lineHeight = 10.sp,
                         maxLines = 1
                     )
                 }
-            }
-            if (moreVariants) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        // Inside the corner curve of every button shape (Rounded/Pill corners are larger).
-                        .padding(
-                            top = when (CapturePalette.buttonShape) {
-                                ButtonShapeStyle.Square -> 5.dp
-                                ButtonShapeStyle.Rounded -> 6.dp
-                                ButtonShapeStyle.Pill -> 6.dp
-                            },
-                            end = when (CapturePalette.buttonShape) {
-                                ButtonShapeStyle.Square -> 5.dp
-                                ButtonShapeStyle.Rounded -> 7.dp
-                                ButtonShapeStyle.Pill -> 10.dp
-                            }
-                        )
-                        .size(4.dp)
-                        .background(
-                            if (filled) CaptureColors.OnAccent.copy(alpha = .85f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .75f),
-                            CircleShape
-                        )
-                )
             }
         }
     }
 }
 
-/** Places the popup centred above its anchor, kept inside the window. */
-private class AbovePositionProvider(private val gapPx: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize
-    ): IntOffset {
-        val x = (anchorBounds.center.x - popupContentSize.width / 2)
-            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-        val y = (anchorBounds.top - gapPx - popupContentSize.height).coerceAtLeast(0)
-        return IntOffset(x, y)
-    }
-}
-
 /**
- * One button per physical lens (optical group). A group shows its active variant (the selected
- * lens, or the one last used there). Tapping another group switches to that variant; tapping the
- * active group opens its variants above it. Long press opens the shown variant's settings.
+ * One pill per physical lens (optical group). Uses native Material 3 pills inside a tonal capsule
+ * track and a native Material 3 [DropdownMenu] for optical variants, eliminating popup teardown
+ * flicker on rapid open/close taps.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LensGroupSelector(
     state: CaptureUiState,
@@ -229,18 +215,12 @@ internal fun LensGroupSelector(
 ) {
     val haptics = LocalCaptureHaptics.current
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("rawr_lens_groups", android.content.Context.MODE_PRIVATE) }
-    remember { com.rawr.camera.settings.model.LensDoubleTapSettings.load(context) }
-    val doubleTapVariants = com.rawr.camera.settings.model.LensDoubleTapSettings.enabled
-    // Rawr 17U fork: one tele button - the 3.2x lenses are the 4.3x ones at 75 mm (TeleOpticalZoom).
-    // Rawr 17U fork, U6: held sideways only the lenses of the side in use (back or front) are on the row; the camera
-    // switch at its end (LensAndDcpSelector) changes side.
+    val prefs = remember { context.getSharedPreferences("rawr_lens_groups", Context.MODE_PRIVATE) }
+    remember { LensDoubleTapSettings.load(context) }
+    val doubleTapVariants = LensDoubleTapSettings.enabled
     val lenses = lensesOnRow(state)
-    // Auto keeps every lens on one row while the row still fits, and groups by optics when it would not.
-    // The width is the capsule (60 dp scaled) plus the 6 dp gap, against the usable width less the padding
-    // the capture layout puts around this row.
     val maxWidthDp = LocalConfiguration.current.screenWidthDp - 24
-    val flatFits = lenses.size * ((60 * state.lensBarSize.scale) + 6) <= maxWidthDp
+    val flatFits = lenses.size * ((58 * state.lensBarSize.scale) + 6) <= maxWidthDp
     val flat = when (state.lensBarGrouping) {
         LensBarGrouping.Flat -> true
         LensBarGrouping.Grouped -> false
@@ -250,23 +230,20 @@ internal fun LensGroupSelector(
         if (flat) lenses.map { ("lens:" + it.id) to listOf(it) }
         else lenses.groupBy { it.group.ifBlank { "lens:" + it.id } }.toList()
     }
-    // Remember the variant each group was last left on.
     val selectedGroup = groups.firstOrNull { (_, members) -> members.any { it.id == state.selectedLensId } }?.first
     LaunchedEffect(state.selectedLensId, selectedGroup) {
-        if (selectedGroup != null) prefs.edit().putString(selectedGroup, state.selectedLensId).apply()
+        if (selectedGroup != null) prefs.edit { putString(selectedGroup, state.selectedLensId) }
     }
     var expandedGroup by remember { mutableStateOf<String?>(null) }
-    val tapScope = androidx.compose.runtime.rememberCoroutineScope()
-    // Auto-close 3 s after the last interaction (scrolling the variants counts).
-    var popupTouch by remember { mutableStateOf(0) }
+    val tapScope = rememberCoroutineScope()
+    var popupTouch by remember { mutableIntStateOf(0) }
     LaunchedEffect(expandedGroup, popupTouch) {
         if (expandedGroup != null) {
-            delay(3000)
+            delay(3500)
             expandedGroup = null
         }
     }
     if (!enabled && expandedGroup != null) expandedGroup = null
-    // Rawr 17U fork: the modes popup opens where the TELE bar sits, so it closes that bar.
     LaunchedEffect(expandedGroup) {
         TeleZoomSheetState.lensPopupOpen = expandedGroup != null
         if (expandedGroup != null) {
@@ -275,196 +252,165 @@ internal fun LensGroupSelector(
         }
     }
 
-    Row(
-        modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    val trackBoxed = CapturePalette.valueBackgrounds
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = if (trackBoxed) MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .88f) else Color.Transparent,
+        tonalElevation = if (trackBoxed) 2.dp else 0.dp
     ) {
-        groups.forEach { (key, members) ->
-            val isActive = key == selectedGroup
-            val tapClock = remember(key) { LensTapClock() }
-            val popupVisibility = remember(key) { MutableTransitionState(false) }
-            val isTargetOpen = expandedGroup == key
-            popupVisibility.targetState = isTargetOpen
-            val shown = members.firstOrNull { it.id == state.selectedLensId }
-                ?: members.firstOrNull { it.id == prefs.getString(key, null) }
-                ?: members.first()
-            Box {
-                LensButtonFace(
-                    displayName = com.rawr.camera.model.TeleOpticalZoom.displayName(shown, state.teleZoomMm),
-                    selected = isActive,
-                    enabled = enabled,
-                    state = state,
-                    moreVariants = members.size > 1,
-                    drawBacking = true,
-                    modifier = Modifier
-                        .testTag(CaptureTestTags.lens(shown.id))
-                        .then(
-                            if (enabled) {
-                                Modifier.captureCombinedClickable(
-                                    shape = CapturePalette.shape(14.dp),
-                                    pressedAlpha = 1f,
-                                    pressedScale = .96f,
-                                    onLongClickLabel = "${shown.displayName} lens settings",
-                                    onLongClick = {
-                                        haptics.selection()
-                                        onOpenLensSettings(shown.id)
-                                    },
-                                ) {
-                                    haptics.selection()
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    val gap = now - tapClock.last
-                                    if (isActive && doubleTapVariants && members.size > 1) {
-                                        // Rawr 17U fork (iG0Lka's request, like the Find X9 Ultra's stock camera): a double
-                                        // tap on the lens in use steps to its next variant (10x -> H10x -> 20x -> 10x). Timed
-                                        // here, not by the click modifier, so the second tap still counts when the button
-                                        // is rebuilt between the taps (seen in 16:9). A single tap opens the variants once
-                                        // no second tap came.
-                                        // The second tap of a double tap that switched to this lens (from another one)
-                                        // only finishes that switch: no list, no step (Paulo: from the 1x, a double tap
-                                        // on the 0.6 opened its variants).
-                                        tapClock.pending?.cancel()
-                                        if (now - tapClock.selectedAt < DOUBLE_TAP_MS) {
-                                            tapClock.selectedAt = 0L
-                                        } else if (gap < DOUBLE_TAP_MS) {
-                                            tapClock.last = 0L
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            groups.forEach { (key, members) ->
+                val isActive = key == selectedGroup
+                val isTargetOpen = expandedGroup == key
+                val tapClock = remember(key) { LensTapClock() }
+                val interactionSource = remember(key) { MutableInteractionSource() }
+                val shown = members.firstOrNull { it.id == state.selectedLensId }
+                    ?: members.firstOrNull { it.id == prefs.getString(key, null) }
+                    ?: members.first()
+                Box {
+                    LensButtonFace(
+                        displayName = com.rawr.camera.model.TeleOpticalZoom.displayName(shown, state.teleZoomMm),
+                        selected = isActive,
+                        enabled = enabled,
+                        state = state,
+                        moreVariants = members.size > 1,
+                        variantsExpanded = isTargetOpen,
+                        drawBacking = true,
+                        modifier = Modifier
+                            .testTag(CaptureTestTags.lens(shown.id))
+                            .clip(CircleShape)
+                            .then(
+                                if (enabled) {
+                                    Modifier.combinedClickable(
+                                        interactionSource = interactionSource,
+                                        indication = ripple(bounded = true),
+                                        onLongClickLabel = "${shown.displayName} lens settings",
+                                        onLongClick = {
+                                            tapClock.pending?.cancel()
+                                            haptics.selection()
                                             expandedGroup = null
-                                            val i = members.indexOfFirst { it.id == state.selectedLensId }
-                                            dispatch(SelectLens(members[(i + 1).mod(members.size)].id))
-                                        } else {
-                                            tapClock.last = now
-                                            // A tap that closed the open variants (the list closes on any touch outside
-                                            // it, this button included) does not open them again.
-                                            val closedIt = now - tapClock.dismissedAt < DOUBLE_TAP_MS
-                                            tapClock.pending = tapScope.launch {
-                                                delay(DOUBLE_TAP_MS)
-                                                if (!closedIt) expandedGroup = if (expandedGroup != key) key else null
+                                            onOpenLensSettings(shown.id)
+                                        },
+                                        onClick = {
+                                            haptics.selection()
+                                            val now = SystemClock.uptimeMillis()
+                                            val gap = now - tapClock.last
+                                            tapClock.pending?.cancel()
+                                            if (expandedGroup == key) {
+                                                // Already open: close immediately cleanly without blocking rapid re-open.
+                                                expandedGroup = null
+                                            } else if (tapClock.dismissedAt > 0L && now - tapClock.dismissedAt < 80L) {
+                                                // Swallow paired UP from an outside-tap dismissal on the DropdownMenu.
+                                                tapClock.dismissedAt = 0L
+                                            } else if (isActive && doubleTapVariants && members.size > 1) {
+                                                if (now - tapClock.selectedAt < DOUBLE_TAP_MS) {
+                                                    tapClock.selectedAt = 0L
+                                                } else if (gap < DOUBLE_TAP_MS) {
+                                                    tapClock.last = 0L
+                                                    expandedGroup = null
+                                                    val i = members.indexOfFirst { it.id == state.selectedLensId }
+                                                    dispatch(SelectLens(members[(i + 1).mod(members.size)].id))
+                                                } else {
+                                                    tapClock.last = now
+                                                    tapClock.pending = tapScope.launch {
+                                                        delay(DOUBLE_TAP_MS)
+                                                        if (expandedGroup != key) expandedGroup = key
+                                                    }
+                                                }
+                                            } else if (isActive) {
+                                                if (members.size > 1) expandedGroup = key
+                                            } else {
+                                                tapClock.last = 0L
+                                                tapClock.selectedAt = now
+                                                expandedGroup = null
+                                                dispatch(SelectLens(shown.id))
                                             }
                                         }
-                                    } else if (isActive) {
-                                        expandedGroup = if (members.size > 1 && expandedGroup != key) key else null
-                                    } else {
-                                        tapClock.last = 0L
-                                        tapClock.selectedAt = now
-                                        expandedGroup = null
-                                        dispatch(SelectLens(shown.id))
-                                    }
+                                    )
+                                } else {
+                                    Modifier
                                 }
-                            } else {
-                                Modifier
+                            )
+                            .semantics {
+                                contentDescription = "Lens ${shown.displayName}" +
+                                    (if (members.size > 1) ", ${members.size} variants" else "") +
+                                    if (enabled) ". Long press for settings." else " (unavailable while recording)"
+                                role = Role.RadioButton
+                                selected = isActive
+                                if (!enabled) disabled()
                             }
-                        )
-                        .semantics {
-                            contentDescription = "Lens ${shown.displayName}" +
-                                (if (members.size > 1) ", ${members.size} variants" else "") +
-                                if (enabled) ". Long press for settings." else " (unavailable while recording)"
-                            role = Role.RadioButton
-                            selected = isActive
-                            if (!enabled) disabled()
-                        }
-                )
-                if (popupVisibility.currentState || popupVisibility.targetState) {
-                    val gapPx = with(LocalDensity.current) { 4.dp.roundToPx() }
-                    Popup(
-                        popupPositionProvider = remember(gapPx) { AbovePositionProvider(gapPx) },
-                        onDismissRequest = {
-                            expandedGroup = null
-                            tapClock.dismissedAt = android.os.SystemClock.uptimeMillis()
-                        },
-                        // With the double tap on, the list lets a touch outside it through (it still closes), so
-                        // a double tap on the lens button steps the variant with the list open too.
-                        properties = PopupProperties(focusable = !doubleTapVariants)
-                    ) {
-                        ExposeTestTags {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visibleState = popupVisibility,
-                                enter = fadeIn(tween(140)) +
-                                    scaleIn(
-                                        animationSpec = spring(dampingRatio = .78f, stiffness = 560f),
-                                        initialScale = .86f,
-                                        transformOrigin = TransformOrigin(.5f, 1f)
-                                    ) +
-                                    slideInVertically(
-                                        animationSpec = spring(dampingRatio = .82f, stiffness = 520f)
-                                    ) { it / 5 },
-                                exit = fadeOut(tween(110)) +
-                                    scaleOut(
-                                        animationSpec = tween(110),
-                                        targetScale = .90f,
-                                        transformOrigin = TransformOrigin(.5f, 1f)
-                                    ) +
-                                    slideOutVertically(tween(110)) { it / 6 }
-                            ) {
-                                val panelShape = RoundedCornerShape(20.dp)
-                                // Many variants: the panel is capped at the screen width and scrolls sideways,
-                                // starting on the current variant.
-                                val scroll = rememberScrollState()
-                                val maxPanel = LocalConfiguration.current.screenWidthDp.dp - 16.dp
-                                var currentX by remember { mutableStateOf(-1) }
-                                var viewport by remember { mutableStateOf(0) }
-                                LaunchedEffect(currentX, viewport) {
-                                    if (currentX >= 0 && viewport > 0) scroll.scrollTo((currentX - viewport / 3).coerceAtLeast(0))
-                                }
-                                LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) popupTouch++ }
-                                Box(Modifier.padding(6.dp)) {
-                                    Surface(
-                                        shape = panelShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                        tonalElevation = 6.dp,
-                                        shadowElevation = 8.dp,
-                                        modifier = Modifier
-                                            .widthIn(max = maxPanel)
-                                            .onSizeChanged { viewport = it.width }
-                                    ) {
-                                        Row(
-                                            Modifier
-                                                .horizontalScroll(scroll)
-                                                .padding(6.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            members.forEach { variant ->
-                                                val current = variant.id == state.selectedLensId
-                                                LensButtonFace(
-                                                    displayName = com.rawr.camera.model.TeleOpticalZoom.displayName(variant, state.teleZoomMm),
-                                                    selected = current,
-                                                    enabled = true,
-                                                    state = state,
-                                                    outlined = false,
-                                                    onVariantSurface = true,
-                                                    modifier = Modifier
-                                                        .then(
-                                                            if (current) {
-                                                                Modifier.onGloballyPositioned { currentX = it.positionInParent().x.toInt() }
-                                                            } else {
-                                                                Modifier
-                                                            }
-                                                        )
-                                                        .testTag(CaptureTestTags.lens(variant.id) + "_variant")
-                                                        .captureCombinedClickable(
-                                                            shape = CapturePalette.shape(14.dp),
-                                                            pressedAlpha = 1f,
-                                                            pressedScale = .96f,
-                                                            onLongClickLabel = "${variant.displayName} lens settings",
-                                                            onLongClick = {
-                                                                haptics.selection()
-                                                                expandedGroup = null
-                                                                onOpenLensSettings(variant.id)
-                                                            }
-                                                        ) {
-                                                            haptics.selection()
-                                                            expandedGroup = null
-                                                            if (!current) dispatch(SelectLens(variant.id))
-                                                        }
-                                                        .semantics {
-                                                            contentDescription = "Lens ${variant.displayName}"
-                                                            role = Role.RadioButton
-                                                            selected = current
-                                                        }
-                                                )
-                                            }
+                    )
+                    if (members.size > 1) {
+                        DropdownMenu(
+                            expanded = isTargetOpen,
+                            onDismissRequest = {
+                                tapClock.pending?.cancel()
+                                tapClock.dismissedAt = SystemClock.uptimeMillis()
+                                expandedGroup = null
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 8.dp
+                        ) {
+                            members.forEach { variant ->
+                                val current = variant.id == state.selectedLensId
+                                val label = com.rawr.camera.model.TeleOpticalZoom.displayName(
+                                    variant,
+                                    state.teleZoomMm
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (current) CaptureColors.AccentSoft
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    leadingIcon = if (current) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = CaptureColors.AccentSoft,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
-                                    }
-                                }
+                                    } else null,
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                haptics.selection()
+                                                expandedGroup = null
+                                                onOpenLensSettings(variant.id)
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = "${variant.displayName} settings",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        popupTouch++
+                                        haptics.selection()
+                                        expandedGroup = null
+                                        if (!current) dispatch(SelectLens(variant.id))
+                                    },
+                                    modifier = Modifier.testTag(CaptureTestTags.lens(variant.id) + "_variant")
+                                )
                             }
                         }
                     }
@@ -473,7 +419,6 @@ internal fun LensGroupSelector(
         }
     }
 }
-
 
 /** Rawr 17U fork: front lenses by the same rule the grip zoom uses (id starting "Front" or group "front"). */
 internal fun LensCapability.isFrontLens(): Boolean =
@@ -496,18 +441,19 @@ internal fun lensesOnRow(state: CaptureUiState): List<LensCapability> {
  * Rawr 17U fork, U6: the camera switch at the end of the lens row held sideways. Each side remembers the lens it was
  * left on; with two or more front entries the row then shows them all.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, enabled: Boolean) {
     val haptics = LocalCaptureHaptics.current
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("rawr_lens_groups", android.content.Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("rawr_lens_groups", Context.MODE_PRIVATE) }
     val all = com.rawr.camera.model.TeleOpticalZoom.visibleLenses(state.capabilities.lenses)
     val current = all.firstOrNull { it.id == state.selectedLensId }
     val onFront = current?.isFrontLens() ?: false
     LaunchedEffect(state.selectedLensId) {
-        if (current != null) prefs.edit().putString(if (onFront) "side:front" else "side:back", current.id).apply()
+        if (current != null) prefs.edit { putString(if (onFront) "side:front" else "side:back", current.id) }
     }
-    val shape = CapturePalette.shape(14.dp)
+    val shape = CircleShape
     val containerColor by animateColorAsState(
         if (onFront) CaptureColors.Accent else MaterialTheme.colorScheme.surfaceContainerHigh,
         captureColorSpec(),
@@ -521,23 +467,28 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
         shadowElevation = if (onFront) 2.dp else 0.dp,
         modifier = Modifier
             .size(40.dp)
+            .clip(shape)
             .then(
-                if (enabled) Modifier.captureCombinedClickable(
-                    shape = shape,
-                    pressedAlpha = 1f,
-                    pressedScale = .96f
-                ) {
-                    haptics.selection()
-                    val other = all.filter { it.isFrontLens() != onFront }
-                    val target = other.firstOrNull { it.id == prefs.getString(if (onFront) "side:back" else "side:front", null) }
-                        ?: other.firstOrNull { it.id.startsWith("1x") } ?: other.firstOrNull()
-                    if (target != null) dispatch(SelectLens(target.id))
+                if (enabled) {
+                    val interaction = remember { MutableInteractionSource() }
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = ripple(bounded = true),
+                        onClick = {
+                            haptics.selection()
+                            val other = all.filter { it.isFrontLens() != onFront }
+                            val target = other.firstOrNull {
+                                it.id == prefs.getString(if (onFront) "side:back" else "side:front", null)
+                            } ?: other.firstOrNull { it.id.startsWith("1x") } ?: other.firstOrNull()
+                            if (target != null) dispatch(SelectLens(target.id))
+                        }
+                    )
                 } else Modifier
             )
             .semantics { contentDescription = if (onFront) "Switch to the back camera" else "Switch to the front camera" }
     ) {
         Box(contentAlignment = Alignment.Center) {
-            androidx.compose.material3.Icon(
+            Icon(
                 CameraSwitchIcon,
                 contentDescription = null,
                 tint = when {
@@ -552,18 +503,22 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
 }
 
 /** Material "cameraswitch" (outlined, 24 dp): a camera body between two turning arrows. */
-private val CameraSwitchIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder(
-        name = "CameraSwitch", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f
+private val CameraSwitchIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CameraSwitch",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
     ).addPath(
-        pathData = androidx.compose.ui.graphics.vector.addPathNodes(
+        pathData = addPathNodes(
             "M16,7h-1l-1,-1h-4L9,7H8C6.9,7 6,7.9 6,9v6c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V9C18,7.9 17.1,7 16,7z" +
                 "M16,15H8V9h1.83l1,-1h2.34l1,1H16V15z" +
                 "M12,14c1.1,0 2,-0.9 2,-2c0,-1.1 -0.9,-2 -2,-2s-2,0.9 -2,2C10,13.1 10.9,14 12,14z" +
                 "M8.57,0.52L13.05,5l1.41,-1.41l-1.54,-1.54C17.7,2.46 21.53,6.24 21.94,11h1.5C22.93,4.33 16.06,-0.48 8.57,0.52z" +
                 "M9.54,20.41l1.54,1.54C6.3,21.54 2.47,17.76 2.06,13H0.56c0.51,6.67 7.38,11.48 14.87,10.48L10.95,19L9.54,20.41z"
         ),
-        fill = androidx.compose.ui.graphics.SolidColor(Color.Black)
+        fill = SolidColor(Color.Black)
     ).build()
 }
 
@@ -572,7 +527,7 @@ private class LensTapClock {
     var last = 0L
     var selectedAt = 0L
     var dismissedAt = 0L
-    var pending: kotlinx.coroutines.Job? = null
+    var pending: Job? = null
 }
 
 private const val DOUBLE_TAP_MS = 300L

@@ -2,24 +2,43 @@ package com.rawr.camera.ui
 
 import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -43,6 +62,32 @@ import com.rawr.camera.model.ViewfinderQuickState
 import com.rawr.camera.settings.model.CaptureSharpeningLevel
 import com.rawr.camera.settings.model.RawrMaxShutter
 import com.rawr.camera.settings.model.RawrMetering
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.outlined.AspectRatio
+import com.rawr.camera.ui.icons.outlined.BurstMode
+import com.rawr.camera.ui.icons.outlined.CenterFocusStrong
+import com.rawr.camera.ui.icons.outlined.Exposure
+import com.rawr.camera.ui.icons.outlined.HighQuality
+import com.rawr.camera.ui.icons.outlined.MovieFilter
+import com.rawr.camera.ui.icons.outlined.ShutterSpeed
+import com.rawr.camera.ui.icons.outlined.Visibility
+import com.rawr.camera.ui.icons.rounded.CameraAlt
+import com.rawr.camera.ui.icons.rounded.Close
+import com.rawr.camera.ui.icons.rounded.MonitorHeart
+import com.rawr.camera.ui.icons.rounded.RestartAlt
+import com.rawr.camera.ui.icons.rounded.Tonality
+import com.rawr.camera.ui.icons.rounded.Tune
+
+private val LocalQuickSheet = staticCompositionLocalOf { false }
+
+@Composable
+private fun Modifier.quickCardSurface(active: Boolean = false): Modifier {
+    if (!LocalQuickSheet.current) return this.viewfinderChip(active)
+    val shape = CircleShape
+    val fill = if (active) CaptureColors.Accent.copy(alpha = .20f) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val stroke = if (active) CaptureColors.Accent.copy(alpha = .55f) else Color.Transparent
+    return this.background(fill, shape).then(if (active) Modifier.border(1.dp, stroke, shape) else Modifier)
+}
 
 /** Lower rank = kept first when the rail runs out of height. */
 private class RailRank(val rank: Int) : ParentDataModifier {
@@ -199,19 +244,23 @@ private fun RailChip(
     width: Dp,
     help: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Rounded.Tune,
     onClick: () -> Unit
 ) {
     val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
+    val sheet = LocalQuickSheet.current
     Box(
         modifier
-            .width(width)
-            .height(StripDimens.ParamRowHeight)
+            .then(
+                if (sheet) Modifier.widthIn(min = 112.dp).height(48.dp)
+                else Modifier.width(width).height(StripDimens.ParamRowHeight)
+            )
             .alpha(if (enabled) 1f else .4f)
             .testTag(tag)
-            .viewfinderChip()
+            .quickCardSurface(active)
             .captureCombinedClickable(
-                shape = CaptureTextRippleShape,
+                shape = if (sheet) CircleShape else CaptureTextRippleShape,
                 enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = "Explain",
@@ -219,14 +268,45 @@ private fun RailChip(
             ) {
                 haptics.selection()
                 onClick()
-            }.semantics { contentDescription = description },
-        contentAlignment = Alignment.Center
+            }
+            .then(if (sheet) Modifier.padding(horizontal = 14.dp) else Modifier)
+            .semantics { contentDescription = description },
+        contentAlignment = if (sheet) Alignment.CenterStart else Alignment.Center
     ) {
-        StripTwoLineItem(
-            valueText = value,
-            valueColor = if (active) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f),
-            labelText = label
-        )
+        if (sheet) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (active) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        tr(label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        tr(value),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (active) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            StripTwoLineItem(
+                valueText = value,
+                valueColor = if (active) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f),
+                labelText = label
+            )
+        }
     }
 }
 
@@ -267,8 +347,14 @@ private const val HELP_HL_MODE =
         "OPP adds THR (where clipping starts) and CMP (highlight compression)."
 
 /** Tabs of the viewfinder top sheet, in order. LENS is photo only; VF follows the "eye controls" setting. */
-internal enum class QuickSheetTab(val label: String) {
-    Exposure("EXPO"), Highlights("HIGHL"), Detail("DETAIL"), Lens("LENS"), Monitor("MONITOR"), Scopes("SCOPES"), Vf("VF")
+internal enum class QuickSheetTab(val label: String, val icon: ImageVector) {
+    Exposure("Exposure", Icons.Outlined.Exposure),
+    Highlights("Highlights", Icons.Rounded.Tonality),
+    Detail("Detail", Icons.Outlined.HighQuality),
+    Lens("Lens", Icons.Rounded.CameraAlt),
+    Monitor("Monitor", Icons.Outlined.Visibility),
+    Scopes("Scopes", Icons.Rounded.MonitorHeart),
+    Vf("Viewfinder", Icons.Outlined.AspectRatio)
 }
 
 /**
@@ -298,36 +384,111 @@ internal fun ViewfinderQuickPanel(
         (it != QuickSheetTab.Lens || !quick.isVideo) && (it != QuickSheetTab.Vf || quick.eyeControls)
     }
     val shown = if (tab in tabs) tab else tabs.first()
-    androidx.compose.foundation.layout.Column(
-        modifier
-            .flatSheet()
-            .pointerInput(Unit) { detectTapGestures(onTap = {}) }  // taps inside never focus the viewfinder
-            .testTag("quick_sheet")
-            .padding(8.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(7.dp)
+    val shadeShape = if (PanelPlace.sideways) {
+        RoundedCornerShape(20.dp)
+    } else {
+        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+    }
+    Surface(
+        modifier = modifier.swipeDownToDismiss(onDismiss = onClose),
+        shape = shadeShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 2.dp
     ) {
-        // The chosen tab is scrolled into view (the eye opens on MONITOR, past the first tabs).
-        val tabScroll = rememberScrollState()
-        var shownTabX by remember { mutableStateOf(-1) }
-        val tabMarginPx = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }
-        androidx.compose.runtime.LaunchedEffect(shown, shownTabX) {
-            if (shownTabX >= 0) tabScroll.animateScrollTo((shownTabX - tabMarginPx).coerceAtLeast(0))
-        }
-        androidx.compose.foundation.layout.Row(
-            Modifier.horizontalScroll(tabScroll),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SheetTabChip("✕", active = false, tag = "quick_sheet_close", onClick = onClose)
-            tabs.forEach { t ->
-                SheetTabChip(
-                    t.label,
-                    active = t == shown,
-                    tag = "quick_sheet_tab_${t.name.lowercase()}",
-                    modifier = if (t == shown) Modifier.onGloballyPositioned { shownTabX = it.positionInParent().x.toInt() } else Modifier
-                ) { onTab(t) }
-            }
-        }
+        CompositionLocalProvider(LocalQuickSheet provides true) {
+            Column(
+                Modifier
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) } // taps inside never focus the viewfinder
+                    .testTag("quick_sheet")
+                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = shown.icon,
+                            contentDescription = null,
+                            tint = CaptureColors.AccentSoft,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            tr("Viewfinder · ${shown.label}"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = { onClose() },
+                        modifier = Modifier.size(36.dp).testTag("quick_sheet_close")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = tr("Close Viewfinder"),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                // The chosen tab is scrolled into view (the eye opens on MONITOR, past the first tabs).
+                val tabScroll = rememberScrollState()
+                var shownTabX by remember { mutableIntStateOf(-1) }
+                val tabMarginPx = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }
+                androidx.compose.runtime.LaunchedEffect(shown, shownTabX) {
+                    if (shownTabX >= 0) tabScroll.animateScrollTo((shownTabX - tabMarginPx).coerceAtLeast(0))
+                }
+                Row(
+                    Modifier.horizontalScroll(tabScroll),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { t ->
+                        val isSelected = t == shown
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onTab(t) },
+                            label = {
+                                Text(
+                                    tr(t.label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    t.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .75f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = CaptureColors.Accent.copy(alpha = .20f),
+                                selectedLabelColor = CaptureColors.AccentSoft,
+                                selectedLeadingIconColor = CaptureColors.AccentSoft
+                            ),
+                            border = null,
+                            modifier = Modifier
+                                .testTag("quick_sheet_tab_${t.name.lowercase()}")
+                                .then(
+                                    if (isSelected) Modifier.onGloballyPositioned {
+                                        shownTabX = it.positionInParent().x.toInt()
+                                    } else Modifier
+                                )
+                        )
+                    }
+                }
         androidx.compose.runtime.key(shown) {
             androidx.compose.foundation.layout.Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -336,20 +497,21 @@ internal fun ViewfinderQuickPanel(
                 when (shown) {
                     QuickSheetTab.Exposure -> {
                         RailChip(
-                            value = if (quick.rawrAeEnabled) "RAWR" else "DEVICE",
-                            label = "AE",
+                            value = if (quick.rawrAeEnabled) "Rawr" else "Device",
+                            label = "Auto Exp",
                             active = quick.rawrAeEnabled,
                             enabled = enabled,
                             description = "Auto exposure ${if (quick.rawrAeEnabled) "Rawr" else "Device"}. Tap to switch.",
                             tag = CaptureTestTags.RAIL_AE,
                             width = chipWidth,
-                            help = HELP_AE
+                            help = HELP_AE,
+                            icon = Icons.Outlined.Exposure
                         ) { onEvent(CaptureQuickEvent.ToggleRawrAe) }
                         // MTR depends on Rawr AE: dimmed and inert with Device AE, but it never moves.
                         val next = RawrMetering.entries[(quick.metering.ordinal + 1) % RawrMetering.entries.size]
                         RailChip(
-                            value = if (spotActive) "SPOT" else quick.metering.railLabel(),
-                            label = "MTR",
+                            value = if (spotActive) "Spot" else quick.metering.railLabel(),
+                            label = "Metering",
                             active = spotActive && quick.rawrAeEnabled,
                             enabled = enabled && quick.rawrAeEnabled,
                             description = if (quick.rawrAeEnabled) "Metering ${quick.metering.label}" +
@@ -357,20 +519,22 @@ internal fun ViewfinderQuickPanel(
                             else "Metering applies to Rawr AE only.",
                             tag = CaptureTestTags.RAIL_METERING,
                             width = chipWidth,
-                            help = HELP_METERING
+                            help = HELP_METERING,
+                            icon = Icons.Outlined.CenterFocusStrong
                         ) { onEvent(CaptureQuickEvent.SetMetering(next)) }
                         // SHUT: Rawr AE's slowest auto shutter (photo); dimmed with Device AE or in video.
                         val shutEnabled = enabled && quick.rawrAeEnabled && !quick.isVideo
                         val nextShutter = RawrMaxShutter.entries[(quick.maxShutter.ordinal + 1) % RawrMaxShutter.entries.size]
                         RailChip(
                             value = quick.maxShutter.railLabel(),
-                            label = "SHUT",
+                            label = "Max Shut",
                             active = quick.maxShutter != RawrMaxShutter.Auto && shutEnabled,
                             enabled = shutEnabled,
                             description = "Slowest auto shutter ${quick.maxShutter.label}. Tap for ${nextShutter.label}.",
                             tag = "quick_panel_max_shutter",
                             width = chipWidth,
-                            help = HELP_SHUT
+                            help = HELP_SHUT,
+                            icon = Icons.Outlined.ShutterSpeed
                         ) { onEvent(CaptureQuickEvent.SetMaxShutter(nextShutter)) }
                         val maxFrames = if (quick.frameLimit > 0) quick.frameLimit else 30
                         val defaultFrames = com.rawr.camera.settings.model.MultiframeTuning().maxFrames.coerceIn(1, maxFrames)
@@ -386,13 +550,14 @@ internal fun ViewfinderQuickPanel(
                         val nextMode = HighlightQuickMode.entries[(highlight.mode.ordinal + 1) % HighlightQuickMode.entries.size]
                         RailChip(
                             value = highlight.mode.railLabel(),
-                            label = "HL",
+                            label = "HL Mode",
                             active = highlight.mode != HighlightQuickMode.Off,
                             enabled = enabled,
                             description = "Highlight reconstruction ${highlight.mode.name}. Tap for ${nextMode.name}.",
                             tag = CaptureTestTags.RAIL_HIGHLIGHT,
                             width = chipWidth,
-                            help = HELP_HL
+                            help = HELP_HL,
+                            icon = Icons.Rounded.Tonality
                         ) { onEvent(CaptureQuickEvent.SetHighlightMode(nextMode)) }
                         val opp = enabled && highlight.mode == HighlightQuickMode.Opposed
                         StripNumericItem(
@@ -434,26 +599,28 @@ internal fun ViewfinderQuickPanel(
                                 else -> true to levels[quick.sharpeningLevel.ordinal + 1]
                             }
                             RailChip(
-                                value = if (quick.sharpeningEnabled) quick.sharpeningLevel.railLabel() else "OFF",
-                                label = "SHARP",
+                                value = if (quick.sharpeningEnabled) quick.sharpeningLevel.railLabel() else "Off",
+                                label = "Sharpen",
                                 active = quick.sharpeningEnabled,
                                 enabled = enabled,
                                 description = "Sharpening ${if (quick.sharpeningEnabled) quick.sharpeningLevel.label else "off"}. " +
                                     "Tap for ${if (nextOn) nextLevel.label else "off"}.",
                                 tag = "quick_panel_sharpening",
                                 width = chipWidth,
-                                help = HELP_SHARP
+                                help = HELP_SHARP,
+                                icon = Icons.Outlined.HighQuality
                             ) { onEvent(CaptureQuickEvent.SetSharpening(nextOn, nextLevel)) }
                         }
                         RailChip(
-                            value = if (quick.denoiseEnabled) "ON" else "OFF",
-                            label = "NR",
+                            value = if (quick.denoiseEnabled) "On" else "Off",
+                            label = "Denoise",
                             active = quick.denoiseEnabled,
                             enabled = enabled,
                             description = "Noise reduction ${if (quick.denoiseEnabled) "on" else "off"}. Tap to switch.",
                             tag = "quick_panel_denoise",
                             width = chipWidth,
-                            help = HELP_NR
+                            help = HELP_NR,
+                            icon = Icons.Rounded.Tune
                         ) { onEvent(CaptureQuickEvent.ToggleDenoise) }
                     }
                     QuickSheetTab.Lens -> {
@@ -472,135 +639,152 @@ internal fun ViewfinderQuickPanel(
                             onReset = { onEvent(CaptureQuickEvent.SetMultiframeFrames(defaultFrames)) }
                         )
                         RailChip(
-                            value = if (quick.ownMultiframe) "ON" else "OFF",
-                            label = "OWN MF",
+                            value = if (quick.ownMultiframe) "On" else "Off",
+                            label = "Own MF",
                             active = quick.ownMultiframe,
                             enabled = enabled && quick.multiframeEnabled,
                             description = "Own multiframe settings for this lens: ${if (quick.ownMultiframe) "on" else "off"}. Tap to switch.",
                             tag = "quick_panel_own_mf",
                             width = chipWidth,
-                            help = HELP_OWN_MF
+                            help = HELP_OWN_MF,
+                            icon = Icons.Outlined.BurstMode
                         ) { onEvent(CaptureQuickEvent.ToggleOwnMultiframe) }
                         RailChip(
-                            value = if (quick.ownLook) "ON" else "OFF",
-                            label = "OWN LOOK",
+                            value = if (quick.ownLook) "On" else "Off",
+                            label = "Own Look",
                             active = quick.ownLook,
                             enabled = enabled,
                             description = "Own look for this lens: ${if (quick.ownLook) "on" else "off"}. Tap to switch.",
                             tag = "quick_panel_own_look",
                             width = chipWidth,
-                            help = HELP_OWN_LOOK
+                            help = HELP_OWN_LOOK,
+                            icon = Icons.Outlined.MovieFilter
                         ) { onEvent(CaptureQuickEvent.ToggleOwnLook) }
                     }
                     QuickSheetTab.Monitor -> {
-                        // Same actions as Ed's MONITORING panel (MonitorPanel.kt), as chips.
+                        // Same actions as Ed's MONITORING panel (MonitorPanel.kt), as Material 3 Quick-Settings pills.
                         listOf(
-                            Triple("PEAKING", com.rawr.camera.model.OverlayMode.Peaking, HELP_PEAKING),
-                            Triple("RAW HIGHL", com.rawr.camera.model.OverlayMode.RawHighlights, HELP_RAW_HL),
-                            Triple("TONEMAP S", com.rawr.camera.model.OverlayMode.TonemapShadows, HELP_TONEMAP_S)
+                            Triple("Peaking", com.rawr.camera.model.OverlayMode.Peaking, HELP_PEAKING),
+                            Triple("Raw HL", com.rawr.camera.model.OverlayMode.RawHighlights, HELP_RAW_HL),
+                            Triple("Shadow", com.rawr.camera.model.OverlayMode.TonemapShadows, HELP_TONEMAP_S)
                         ).forEach { (label, overlay, help) ->
                             val on = overlay in state.armedOverlays
                             RailChip(
-                                value = if (on) "ON" else "OFF",
+                                value = if (on) "On" else "Off",
                                 label = label,
                                 active = on,
                                 enabled = true,
                                 description = "$label overlay ${if (on) "armed" else "off"}. Tap to switch.",
                                 tag = CaptureTestTags.monitorArm(overlay.name.lowercase()),
                                 width = chipWidth,
-                                help = help
+                                help = help,
+                                icon = when (overlay) {
+                                    com.rawr.camera.model.OverlayMode.Peaking -> Icons.Outlined.CenterFocusStrong
+                                    com.rawr.camera.model.OverlayMode.RawHighlights -> Icons.Rounded.Tonality
+                                    com.rawr.camera.model.OverlayMode.TonemapShadows -> Icons.Outlined.Visibility
+                                    com.rawr.camera.model.OverlayMode.FalseColor -> Icons.Outlined.Exposure
+                                }
                             ) { dispatch(com.rawr.camera.architecture.ToggleOverlayArmed(overlay)) }
                         }
                         RailChip(
-                            value = if (state.falseColorManual) "ON" else "OFF",
-                            label = "FALSE COL",
+                            value = if (state.falseColorManual) "On" else "Off",
+                            label = "False Col",
                             active = state.falseColorManual,
                             enabled = true,
                             description = "False colour ${if (state.falseColorManual) "on" else "off"}. Tap to switch.",
                             tag = CaptureTestTags.monitorArm("false_color"),
                             width = chipWidth,
-                            help = HELP_FALSE_COLOR
+                            help = HELP_FALSE_COLOR,
+                            icon = Icons.Outlined.Exposure
                         ) { dispatch(com.rawr.camera.architecture.ToggleFalseColor) }
                     }
                     QuickSheetTab.Scopes -> {
                         listOf(
-                            com.rawr.camera.model.ScopeType.Waveform to "WAVE",
-                            com.rawr.camera.model.ScopeType.Vectorscope to "VECTOR"
+                            com.rawr.camera.model.ScopeType.Waveform to "Wave",
+                            com.rawr.camera.model.ScopeType.Vectorscope to "Vector"
                         ).forEach { (scope, label) ->
                             val on = scope in state.activeScopes
                             RailChip(
-                                value = if (on) "ON" else "OFF",
+                                value = if (on) "On" else "Off",
                                 label = label,
                                 active = on,
                                 enabled = true,
                                 description = "$label scope ${if (on) "on" else "off"}. Tap to switch.",
                                 tag = CaptureTestTags.scope(scope.name),
                                 width = chipWidth,
-                                help = HELP_SCOPES
+                                help = HELP_SCOPES,
+                                icon = Icons.Rounded.MonitorHeart
                             ) { dispatch(com.rawr.camera.architecture.ToggleScope(scope)) }
                         }
                         val waveOn = com.rawr.camera.model.ScopeType.Waveform in state.activeScopes
                         RailChip(
                             value = when (state.waveformMode) {
-                                com.rawr.camera.model.WaveformMode.Luma -> "LUMA"
+                                com.rawr.camera.model.WaveformMode.Luma -> "Luma"
                                 com.rawr.camera.model.WaveformMode.RgbOverlay -> "RGB"
-                                com.rawr.camera.model.WaveformMode.RgbParade -> "PARADE"
+                                com.rawr.camera.model.WaveformMode.RgbParade -> "Parade"
                             },
-                            label = "WAVE MODE",
+                            label = "Wave Mode",
                             active = false,
                             enabled = waveOn,
                             description = "Waveform mode ${state.waveformMode.name}. Tap to cycle.",
                             tag = "quick_sheet_wave_mode",
                             width = chipWidth,
-                            help = HELP_SCOPES
+                            help = HELP_SCOPES,
+                            icon = Icons.Rounded.Tune
                         ) { dispatch(com.rawr.camera.architecture.ToggleWaveformMode) }
                     }
                     QuickSheetTab.Vf -> {
                         listOf(
-                            Triple(com.rawr.camera.settings.model.VfControl.Exposure, "EXPO", quick.showExposure),
-                            Triple(com.rawr.camera.settings.model.VfControl.InfoBar, "INFO", quick.showInfoBar)
+                            Triple(com.rawr.camera.settings.model.VfControl.Exposure, "Exposure", quick.showExposure),
+                            Triple(com.rawr.camera.settings.model.VfControl.InfoBar, "Info Bar", quick.showInfoBar)
                         ).forEach { (control, label, on) ->
                             RailChip(
-                                value = if (on) "SHOW" else "HIDE",
+                                value = if (on) "Shown" else "Hidden",
                                 label = label,
                                 active = on,
                                 enabled = true,
                                 description = "$label controls ${if (on) "shown" else "hidden"}. Tap to switch.",
                                 tag = "vf_controls_${control.name.lowercase()}",
                                 width = chipWidth,
-                                help = HELP_VF
+                                help = HELP_VF,
+                                icon = if (control == com.rawr.camera.settings.model.VfControl.Exposure)
+                                    Icons.Outlined.Exposure else Icons.Outlined.AspectRatio
                             ) { onEvent(CaptureQuickEvent.SetVfControlVisible(control, !on)) }
                         }
                         val groupings = com.rawr.camera.settings.model.LensBarGrouping.entries
                         val nextGrouping = groupings[(quick.lensBarGrouping.ordinal + 1) % groupings.size]
                         RailChip(
                             value = when (quick.lensBarGrouping) {
-                                com.rawr.camera.settings.model.LensBarGrouping.Auto -> "AUTO"
-                                com.rawr.camera.settings.model.LensBarGrouping.Grouped -> "GROUPED"
-                                com.rawr.camera.settings.model.LensBarGrouping.Flat -> "ALL"
+                                com.rawr.camera.settings.model.LensBarGrouping.Auto -> "Auto"
+                                com.rawr.camera.settings.model.LensBarGrouping.Grouped -> "Grouped"
+                                com.rawr.camera.settings.model.LensBarGrouping.Flat -> "All"
                             },
-                            label = "LENS BAR",
+                            label = "Lens Bar",
                             active = false,
                             enabled = true,
                             description = "Lens bar ${quick.lensBarGrouping.name}. Tap to cycle.",
                             tag = "lens_bar_grouping_cycle",
                             width = chipWidth,
-                            help = HELP_VF
+                            help = HELP_VF,
+                            icon = Icons.Rounded.CameraAlt
                         ) { onEvent(CaptureQuickEvent.SetLensBarGrouping(nextGrouping)) }
                         val sizes = com.rawr.camera.settings.model.LensBarSize.entries
                         val nextSize = sizes[(quick.lensBarSize.ordinal + 1) % sizes.size]
                         RailChip(
-                            value = quick.lensBarSize.label.uppercase(),
-                            label = "BTN SIZE",
+                            value = quick.lensBarSize.label,
+                            label = "Btn Size",
                             active = false,
                             enabled = true,
                             description = "Lens button size ${quick.lensBarSize.label}. Tap to cycle.",
                             tag = "lens_bar_size_cycle",
                             width = chipWidth,
-                            help = HELP_VF
+                            help = HELP_VF,
+                            icon = Icons.Outlined.AspectRatio
                         ) { onEvent(CaptureQuickEvent.SetLensBarSize(nextSize)) }
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -655,16 +839,19 @@ private fun ResetChip(
             onEvent(CaptureQuickEvent.UndoCameraControlsReset)
         }
     }
+    val sheet = LocalQuickSheet.current
     Box(
         Modifier
-            .width(width)
-            .height(StripDimens.ParamRowHeight)
+            .then(
+                if (sheet) Modifier.widthIn(min = 112.dp).height(48.dp)
+                else Modifier.width(width).height(StripDimens.ParamRowHeight)
+            )
             .alpha(if (enabled) 1f else .35f)
             .background(Color.Transparent)
-            .viewfinderChip()
+            .quickCardSurface()
             .testTag("quick_panel_reset")
             .captureCombinedClickable(
-                shape = CaptureTextRippleShape,
+                shape = if (sheet) CircleShape else CaptureTextRippleShape,
                 enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = "Reset all cameras",
@@ -681,10 +868,40 @@ private fun ResetChip(
                 resetFrames?.let { onEvent(CaptureQuickEvent.SetMultiframeFrames(it)) }
                 undo(lens)
             }
+            .then(if (sheet) Modifier.padding(horizontal = 14.dp) else Modifier)
             .semantics { contentDescription = "Reset $lens exposure, white balance and focus to automatic" },
-        contentAlignment = Alignment.Center
+        contentAlignment = if (sheet) Alignment.CenterStart else Alignment.Center
     ) {
-        StripTwoLineItem(valueText = "↺ RESET", valueColor = CaptureColors.AccentSoft, labelText = "$lens → AUTO")
+        if (sheet) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = CaptureColors.AccentSoft,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        tr("Reset"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CaptureColors.AccentSoft,
+                        maxLines = 1
+                    )
+                    Text(
+                        "$lens → Auto",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            StripTwoLineItem(valueText = "↺ RESET", valueColor = CaptureColors.AccentSoft, labelText = "$lens → AUTO")
+        }
     }
 }
 
@@ -706,7 +923,7 @@ private fun FrameStepper(
             .width(width)
             .height(StripDimens.ParamRowHeight)
             .alpha(if (enabled) 1f else .35f)
-            .viewfinderChip()
+            .quickCardSurface()
             .testTag("quick_panel_frames")
             .semantics { contentDescription = "Frames $frames. Use minus and plus to change." },
         verticalAlignment = Alignment.CenterVertically

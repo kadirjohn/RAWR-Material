@@ -1,20 +1,10 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,15 +16,21 @@ import com.rawr.camera.architecture.ToggleWhiteBalancePanel
 import com.rawr.camera.architecture.ToggleWhiteBalancePick
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.WhiteBalanceMode
+import kotlin.math.roundToInt
 
 /**
- * Rawr 17U fork: white balance as a strip in the FILM / LOOK sheets' format, just above the exposure row, so the
- * viewfinder stays in view while you set it (portrait; landscape keeps Ed's WhiteBalancePanel). The same actions
- * as Ed's panel: a row of chips (✕, PICK, AUTO, MANUAL, the camera's presets, SENSOR) and the TEMP / TINT rails
- * (WbRail, from WhiteBalancePanel.kt).
+ * Native Material 3 white-balance bottom sheet opened from the viewfinder top bar (and matching
+ * [LookSheetPanel] / [FilmSheetPanel]): drag handle + swipe-down dismiss, header actions (Pick,
+ * Sensor CCT, Close), Material 3 mode filter chips, and full-width Temp / Tint sliders.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WhiteBalanceSheet(state: CaptureUiState, dispatch: CaptureDispatch, modifier: Modifier = Modifier) {
+internal fun WhiteBalanceSheet(
+    state: CaptureUiState,
+    dispatch: CaptureDispatch,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalCaptureHaptics.current
     val manualSupported = state.capabilities.manualWhiteBalanceSupported
     val presets = WhiteBalanceMode.entries.filter {
         it != WhiteBalanceMode.Auto && it != WhiteBalanceMode.ManualTempTint &&
@@ -48,81 +44,90 @@ internal fun WhiteBalanceSheet(state: CaptureUiState, dispatch: CaptureDispatch,
     val liveTelemetry = if (!inManual) rememberLiveTelemetry(state) else null
     val effectiveTemp = liveTelemetry?.whiteBalanceTemperatureK ?: state.whiteBalanceTemperatureK
     val effectiveTint = liveTelemetry?.whiteBalanceTint ?: state.whiteBalanceTint
-    Column(
-        modifier
-            .flatSheet()
-            .pointerInput(Unit) { detectTapGestures(onTap = {}) }  // taps inside never reach the scrim
-            .testTag(CaptureTestTags.WB_PANEL)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
+
+    LookModalBottomSheet(
+        onDismiss = { dispatch(ToggleWhiteBalancePanel) },
+        modifier = modifier.testTag(CaptureTestTags.WB_PANEL),
+        containerAlpha = .96f
+    ) { dismissAnimated ->
+        LookPanelHeader(
+            title = if (!inManual) "White balance · ${effectiveTemp}K" else "White balance",
+            closeLabel = "Close White balance",
+            closeTag = "wb_sheet_close",
+            onClose = dismissAnimated
         ) {
-            SheetTabChip("✕", active = false, tag = "wb_sheet_close") { dispatch(ToggleWhiteBalancePanel) }
             if (manualSupported) {
-                SheetTabChip(
-                    if (state.whiteBalancePickArmed) "PICK: TAP VIEW" else "PICK",
-                    active = state.whiteBalancePickArmed,
-                    tag = CaptureTestTags.whiteBalance("Pick")
-                ) { dispatch(ToggleWhiteBalancePick) }
-            }
-            modes.forEach { mode ->
-                SheetTabChip(
-                    mode.shortLabel,
-                    active = state.whiteBalanceMode == mode,
-                    tag = CaptureTestTags.whiteBalance(mode.name)
-                ) {
-                    if (mode == WhiteBalanceMode.ManualTempTint) {
-                        dispatch(SetWhiteBalanceTempTint(effectiveTemp, effectiveTint))
-                    } else {
-                        dispatch(SetWhiteBalanceMode(mode))
-                    }
-                }
+                LookSheetHeaderButton(
+                    label = if (state.whiteBalancePickArmed) "Pick · Tap" else "Pick",
+                    tag = CaptureTestTags.whiteBalance("Pick"),
+                    onClick = { dispatch(ToggleWhiteBalancePick) }
+                )
             }
             if (sensorK != null) {
-                // Not a mode: locks manual WB at the light sensor's reading (tint 0); the rails fine-tune it.
-                SheetTabChip("SENSOR ${sensorK}K", active = false, tag = CaptureTestTags.WB_SENSOR) {
-                    dispatch(LockWhiteBalance(sensorK, 0))
-                }
+                LookSheetHeaderButton(
+                    label = "${sensorK}K",
+                    tag = CaptureTestTags.WB_SENSOR,
+                    onClick = { dispatch(LockWhiteBalance(sensorK, 0)) }
+                )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
-            WbRail(
-                title = "TEMP",
-                current = "${effectiveTemp}K",
-                previous = previousTempText(effectiveTemp),
-                next = nextTempText(effectiveTemp),
-                enabled = manualSupported,
-                semanticsDescription =
-                    "White balance temperature, ${effectiveTemp} kelvin. Drag to adjust.",
-                value = effectiveTemp,
-                min = WhiteBalanceMode.TEMP_MIN_K,
-                max = WhiteBalanceMode.TEMP_MAX_K,
-                step = 25,
-                stepPx = 5.dp,
-                detentEvery = 500,
-                onStep = { dispatch(SetWhiteBalanceTempTint(it, effectiveTint)) },
-                modifier = Modifier.weight(1f).height(CaptureDimens.ExposureControlHeight)
-            )
-            WbRail(
-                title = "TINT",
-                current = formatTint(effectiveTint),
-                previous = previousTintText(effectiveTint),
-                next = nextTintText(effectiveTint),
-                enabled = manualSupported,
-                semanticsDescription = "White balance tint, ${effectiveTint}. Drag to adjust.",
-                value = effectiveTint,
-                min = WhiteBalanceMode.TINT_MIN,
-                max = WhiteBalanceMode.TINT_MAX,
-                step = 1,
-                stepPx = 8.dp,
-                detentEvery = 5,
-                onStep = { dispatch(SetWhiteBalanceTempTint(effectiveTemp, it)) },
-                modifier = Modifier.weight(1f).height(CaptureDimens.ExposureControlHeight)
-            )
+        LookPanelChipTabs(
+            tabs = modes.map { it.name },
+            selectedTab = state.whiteBalanceMode.name,
+            tagFor = { CaptureTestTags.whiteBalance(it) },
+            labelFor = { name -> WhiteBalanceMode.valueOf(name).shortLabel },
+            onSelect = { name ->
+                val mode = WhiteBalanceMode.valueOf(name)
+                if (mode == WhiteBalanceMode.ManualTempTint) {
+                    dispatch(SetWhiteBalanceTempTint(effectiveTemp, effectiveTint))
+                } else {
+                    dispatch(SetWhiteBalanceMode(mode))
+                }
+            }
+        )
+        if (manualSupported) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LookSheetSliderRow(
+                    label = "Temperature",
+                    valueLabel = "${effectiveTemp}K",
+                    value = effectiveTemp.toFloat(),
+                    valueRange = WhiteBalanceMode.TEMP_MIN_K.toFloat()..WhiteBalanceMode.TEMP_MAX_K.toFloat(),
+                    steps = 0,
+                    modified = inManual,
+                    tag = "wb_temp_slider",
+                    onValueChange = { raw ->
+                        val snapped = ((raw / 25f).roundToInt() * 25)
+                            .coerceIn(WhiteBalanceMode.TEMP_MIN_K, WhiteBalanceMode.TEMP_MAX_K)
+                        if (snapped != effectiveTemp || !inManual) {
+                            if (snapped != effectiveTemp && snapped % 500 == 0) haptics.detent()
+                            dispatch(SetWhiteBalanceTempTint(snapped, effectiveTint))
+                        }
+                    },
+                    onReset = {
+                        dispatch(SetWhiteBalanceTempTint(5500, effectiveTint))
+                    }
+                )
+                LookSheetSliderRow(
+                    label = "Tint",
+                    valueLabel = formatTint(effectiveTint),
+                    value = effectiveTint.toFloat(),
+                    valueRange = WhiteBalanceMode.TINT_MIN.toFloat()..WhiteBalanceMode.TINT_MAX.toFloat(),
+                    steps = 0,
+                    modified = inManual && effectiveTint != 0,
+                    tag = "wb_tint_slider",
+                    onValueChange = { raw ->
+                        val snapped = raw.roundToInt()
+                            .coerceIn(WhiteBalanceMode.TINT_MIN, WhiteBalanceMode.TINT_MAX)
+                        if (snapped != effectiveTint || !inManual) {
+                            if (snapped != effectiveTint && snapped % 5 == 0) haptics.detent()
+                            dispatch(SetWhiteBalanceTempTint(effectiveTemp, snapped))
+                        }
+                    },
+                    onReset = {
+                        dispatch(SetWhiteBalanceTempTint(effectiveTemp, 0))
+                    }
+                )
+            }
         }
     }
 }

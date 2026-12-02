@@ -387,8 +387,7 @@ internal fun CompactParamShell(
     val scrubbing = ScrubReadout.activeTag == testTag
     if (scrubbing) {
         androidx.compose.runtime.SideEffect {
-            val (slice, at) = scaleAround(scaleLabels, scaleIndex)
-            ScrubReadout.publish(testTag, tr(title), valueText, slice, at, fractionalOffset)
+            ScrubReadout.publish(testTag, tr(title), valueText, scaleLabels, scaleIndex, fractionalOffset)
         }
     }
     var pressed by remember { mutableStateOf(false) }

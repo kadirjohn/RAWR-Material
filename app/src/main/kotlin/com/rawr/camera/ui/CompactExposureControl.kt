@@ -135,8 +135,35 @@ internal fun CompactExposureButton(
     }
 
     // Single tap (Settings › Control Style): a horizontal slider bar with this axis's values above the row.
-    val barLabels = capability.candidates.map { it.displayLabel }
+    // For magnetic scales (Photo Shutter / ISO), surface classic conventional 1/3-stop speeds on the
+    // slider bar with major tick labels on full stops / 1/50 / 1/60 instead of intermediate 1/24-EV numbers like 1/47.
     val magnetic = capability.magneticSnapAnchorIds.isNotEmpty()
+    val allLabels = remember(capability) { capability.candidates.map { it.displayLabel } }
+    val sliderCandidates = remember(capability, isVideoShutter) {
+        if (magnetic && !isVideoShutter) {
+            capability.candidates.filterIndexed { i, c ->
+                c.id in capability.magneticSnapAnchorIds || i == 0 || i == capability.candidates.lastIndex
+            }.ifEmpty { capability.candidates }
+        } else {
+            capability.candidates
+        }
+    }
+    val sliderLabels = remember(sliderCandidates) { sliderCandidates.map { it.displayLabel } }
+    val sliderMajors = remember(sliderCandidates, capability.fullStopAnchorIds) {
+        if (capability.fullStopAnchorIds.isEmpty()) null
+        else sliderCandidates.indices.filterTo(mutableSetOf()) { sliderCandidates[it].id in capability.fullStopAnchorIds }
+            .ifEmpty { null }
+    }
+    val sliderSeedIndex = remember(sliderCandidates, seedId, capability.candidates, seedIndex) {
+        val exact = sliderCandidates.indexOfFirst { it.id == seedId }
+        if (exact >= 0) exact
+        else {
+            val origPositions = capability.candidates.indices.associateBy { capability.candidates[it].id }
+            sliderCandidates.indices.minByOrNull { idx ->
+                kotlin.math.abs((origPositions[sliderCandidates[idx].id] ?: seedIndex) - seedIndex)
+            } ?: 0
+        }
+    }
     val fineStepPx = with(androidx.compose.ui.platform.LocalDensity.current) {
         CaptureDimens.ExposureDetentSpacing.toPx() / if (magnetic) 8f else 1f
     }
@@ -147,7 +174,7 @@ internal fun CompactExposureButton(
             SliderBarSpec(
                 tag = testTag,
                 title = title,
-                labels = barLabels,
+                labels = sliderLabels,
                 autoLabel = if (isEv) "0.0" else "AUTO",
                 onAuto = if (isEv) {
                     zeroEvId?.let { id ->
@@ -171,15 +198,17 @@ internal fun CompactExposureButton(
                         ensureLocked()
                         lockedForBar = true
                     }
-                    capability.candidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
-                }
+                    sliderCandidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
+                },
+                majors = sliderMajors,
+                spacingDp = if (magnetic && !isVideoShutter) 16f else 14f
             ),
-            latestSeedIndex
+            sliderSeedIndex
         )
     }
     androidx.compose.runtime.SideEffect {
         val open = SliderBar.spec
-        if (open?.tag == testTag && open.labels != barLabels) SliderBar.close() else SliderBar.sync(testTag, seedIndex)
+        if (open?.tag == testTag && open.labels != sliderLabels) SliderBar.close() else SliderBar.sync(testTag, sliderSeedIndex)
     }
 
     CompactParamShell(
@@ -190,7 +219,7 @@ internal fun CompactExposureButton(
         locked = (if (isEv) zeroEvId != null && requestedId != zeroEvId else locked) && !isManualMeter,
         testTag = testTag,
         semanticsDescription = compactExposureDescription(title, valueText, locked, isManualMeter),
-        scaleLabels = barLabels,
+        scaleLabels = allLabels,
         scaleIndex = if (dragging) gestureIndex else seedIndex,
         fractionalOffset = rawTrackOffsetPx / if (capability.candidates.getOrNull(gestureIndex)?.id in capability.magneticSnapAnchorIds) {
             magneticReleasePx

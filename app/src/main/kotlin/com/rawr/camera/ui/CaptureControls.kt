@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +20,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.outlined.BurstMode
 import com.rawr.camera.ui.icons.outlined.MovieFilter
+import com.rawr.camera.ui.icons.rounded.CameraAlt
+import com.rawr.camera.ui.icons.rounded.Videocam
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -29,6 +36,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -224,20 +234,29 @@ internal fun CaptureControls(
                         LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
                     }
                 }
-                if (isVideo) {
-                    VideoRecordButton(
-                        state = videoControls,
-                        orientation = state.orientation,
-                        onClick = onToggleVideoRecording,
-                        countingDown = state.selfTimerRemainingMs != null
-                    )
-                } else {
-                    Shutter(
-                        dispatch = dispatch,
-                        modifier = Modifier,
-                        countingDown = state.selfTimerRemainingMs != null,
-                        longExposure = state.longExposure
-                    )
+                AnimatedContent(
+                    targetState = isVideo,
+                    transitionSpec = {
+                        (scaleIn(snappySpring(), initialScale = .84f) + fadeIn(tween(140))) togetherWith
+                            (scaleOut(tween(110), targetScale = .84f) + fadeOut(tween(110)))
+                    },
+                    label = "shutter record transition"
+                ) { video ->
+                    if (video) {
+                        VideoRecordButton(
+                            state = videoControls,
+                            orientation = state.orientation,
+                            onClick = onToggleVideoRecording,
+                            countingDown = state.selfTimerRemainingMs != null
+                        )
+                    } else {
+                        Shutter(
+                            dispatch = dispatch,
+                            modifier = Modifier,
+                            countingDown = state.selfTimerRemainingMs != null,
+                            longExposure = state.longExposure
+                        )
+                    }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (!isVideo) {
@@ -476,64 +495,116 @@ internal fun ModeSelectorStrip(
 ) {
     val haptics = LocalCaptureHaptics.current
     val indicator = remember { CaptureSelectionIndicator() }
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier
+    val pillShape = CircleShape
+    // Pixel Camera inspired tonal switch: warm accent-tinted sliding circle on dark track,
+    // contrasting dark icon inside the active pill and crisp white icon on inactive.
+    val activePillColor = androidx.compose.ui.graphics.lerp(
+        CaptureColors.Accent,
+        Color.White,
+        .78f
+    ).copy(alpha = if (enabled) 1f else .5f)
+    val activeIconColor = androidx.compose.ui.graphics.lerp(
+        CaptureColors.Accent,
+        Color.Black,
+        .82f
+    )
+    Surface(
+        modifier = modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
-            .flatPanel(CaptureFlat.fill(Color(0xFF1A1A1A)), shape)
-            .padding(3.dp)
-            .captureSelectionTrack(
-                indicator,
-                CaptureMode.entries.map { it.name },
-                state.captureMode.name,
-                shape,
-                CaptureColors.Accent.copy(alpha = if (enabled) 1f else .45f)
-            ),
-        horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CaptureMode.entries.forEach { mode ->
-            val isSelected = state.captureMode == mode
-            val label = tr(if (mode == CaptureMode.Photo) "PHOTO" else "VIDEO")
-            val labelColor by animateColorAsState(
-                if (isSelected) CaptureColors.OnAccent.copy(alpha = if (enabled) 1f else .6f)
-                else Color.White.copy(alpha = if (enabled) .45f else .18f),
-                captureColorSpec(), label = "mode label"
-            )
-            Box(
-                Modifier.captureSelectionOption(indicator, mode.name)
-                    .height(28.dp)
-                    .padding(horizontal = 16.dp)
-                    .testTag(CaptureTestTags.captureMode(mode.name))
-                    .then(
-                        if (enabled) {
-                            Modifier.captureClickable(shape = CaptureTextRippleShape) {
-                                if (!isSelected) {
-                                    haptics.selection()
-                                    dispatch(SetCaptureMode(mode))
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(state.captureMode) {
+                        var dragX = 0f
+                        var switched = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragX = 0f
+                                switched = false
+                            },
+                            onHorizontalDrag = { change, amount ->
+                                dragX += amount
+                                if (!switched) {
+                                    val threshold = 22.dp.toPx()
+                                    val targetMode = when {
+                                        dragX <= -threshold -> CaptureMode.Video
+                                        dragX >= threshold -> CaptureMode.Photo
+                                        else -> null
+                                    }
+                                    if (targetMode != null && targetMode != state.captureMode) {
+                                        switched = true
+                                        haptics.selection()
+                                        dispatch(SetCaptureMode(targetMode))
+                                    }
                                 }
+                                change.consume()
                             }
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .semantics {
-                        contentDescription = "$label mode" + if (isSelected) ", active" else "" +
-                            if (enabled) "" else " (unavailable while recording)"
-                        role = Role.Tab
-                        selected = isSelected
-                        if (!enabled) disabled()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    color = labelColor,
-                    fontFamily = CaptureMono,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = .4.sp
+                        )
+                    }
+                } else Modifier
+            ),
+        shape = pillShape,
+        color = Color(0xFF1F1F21).copy(
+            alpha = if (CapturePalette.valueBackgrounds) .94f else .78f
+        ),
+        tonalElevation = 2.dp
+    ) {
+        Row(
+            Modifier
+                .padding(4.dp)
+                .captureSelectionTrack(
+                    indicator,
+                    CaptureMode.entries.map { it.name },
+                    state.captureMode.name,
+                    pillShape,
+                    activePillColor
+                ),
+            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CaptureMode.entries.forEach { mode ->
+                val isSelected = state.captureMode == mode
+                val isPhoto = mode == CaptureMode.Photo
+                val label = tr(if (isPhoto) "Photo" else "Video")
+                val iconTint by animateColorAsState(
+                    if (isSelected) activeIconColor.copy(alpha = if (enabled) 1f else .6f)
+                    else Color.White.copy(alpha = if (enabled) .88f else .35f),
+                    captureColorSpec(),
+                    label = "mode icon"
                 )
+                Box(
+                    Modifier
+                        .size(width = 50.dp, height = 40.dp)
+                        .captureSelectionOption(indicator, mode.name)
+                        .testTag(CaptureTestTags.captureMode(mode.name))
+                        .then(
+                            if (enabled) {
+                                Modifier.captureClickable(shape = pillShape, pressedScale = .95f) {
+                                    if (!isSelected) {
+                                        haptics.selection()
+                                        dispatch(SetCaptureMode(mode))
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .semantics {
+                            contentDescription = "$label mode" +
+                                (if (isSelected) ", active" else "") +
+                                (if (enabled) "" else " (unavailable while recording)")
+                            role = Role.Tab
+                            selected = isSelected
+                            if (!enabled) disabled()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPhoto) Icons.Rounded.CameraAlt else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

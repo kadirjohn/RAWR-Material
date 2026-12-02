@@ -140,13 +140,9 @@ internal fun PhysicalCaptureLayout(
             PanelPlace.keptLandscape = valuesBelow && keepBottom &&
                 state.orientation == com.rawr.camera.model.Orientation.Landscape
         }
-        val lookOrWhiteBalanceOpen = !cleanRecording && state.whiteBalancePanelOpen
-        val panelOpen = valuesBelow && !landscape && lookOrWhiteBalanceOpen
-        val sheetOverPicture = valuesBelow && landscape && lookOrWhiteBalanceOpen
-        val panelExtra by androidx.compose.animation.core.animateDpAsState(
-            if (panelOpen) with(androidx.compose.ui.platform.LocalDensity.current) { PanelPlace.lensRowPx.toDp() } else 0.dp,
-            gentleSpring(), label = "capture panel room"
-        )
+        val panelOpen = false
+        val sheetOverPicture = false
+        val panelExtra = 0.dp
         val exposureRowHeight = if (landscape && keepBottom) CaptureDimens.KeptLandscapeExposureRowHeight
             else CaptureDimens.CompactExposureRowHeight
         val valuesReserve = if (valuesBelow) exposureRowHeight + 4.dp else 0.dp

@@ -8,7 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -108,6 +109,7 @@ fun SettingsScreen(
     val progress = remember { Animatable(0f) }
     val completion = remember { Animatable(0f) }
     var swipeSign by remember { mutableFloatStateOf(1f) }
+    var dragShiftY by remember { mutableFloatStateOf(0f) }
     var gesturePage by remember { mutableStateOf<SettingsPageEntry?>(null) }
     var committedPage by remember { mutableStateOf<SettingsPageEntry?>(null) }
     var completingBack by remember { mutableStateOf(false) }
@@ -149,21 +151,36 @@ fun SettingsScreen(
         if (completingBack) return@PredictiveBackHandler
         committedPage = null
         var hadProgress = false
+        var initialTouchY: Float? = null
         try {
             events.collect { event ->
-                if (gesturePage != page) progress.snapTo(0f)
+                if (gesturePage != page) {
+                    progress.snapTo(0f)
+                    dragShiftY = 0f
+                    initialTouchY = event.touchY
+                } else if (initialTouchY == null) {
+                    initialTouchY = event.touchY
+                }
                 gesturePage = page
                 swipeSign = if (event.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
                 val p = event.progress.coerceIn(0f, 1f)
                 if (p > 0.01f) hadProgress = true
+                dragShiftY = ((event.touchY - (initialTouchY ?: event.touchY)) * .2f).coerceIn(-64f, 64f)
                 progress.snapTo(p)
             }
             if (gesturePage == page && hadProgress) {
                 completingBack = true
-                completion.animateTo(1f, tween(durationMillis = 175, easing = FastOutLinearInEasing))
+                completion.animateTo(
+                    1f,
+                    tween(
+                        durationMillis = 220,
+                        easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                    )
+                )
                 committedPage = page
             } else {
                 gesturePage = null
+                dragShiftY = 0f
                 progress.snapTo(0f)
                 completion.snapTo(0f)
             }
@@ -173,6 +190,7 @@ fun SettingsScreen(
                 completingBack = false
                 committedPage = null
                 completion.snapTo(0f)
+                dragShiftY = 0f
                 progress.animateTo(0f, snappySpring())
                 if (gesturePage == page) gesturePage = null
             }
@@ -229,13 +247,16 @@ fun SettingsScreen(
             Box(
                 Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }.graphicsLayer {
                     val finish = completion.value.coerceIn(0f, 1f)
-                    val amount = progress.value + (1f - progress.value) * finish
-                    scaleX = .96f + amount * .04f
+                    val drag = progress.value.coerceIn(0f, 1f)
+                    val total = (drag + (1f - drag) * finish).coerceIn(0f, 1f)
+                    scaleX = .96f + total * .04f
                     scaleY = scaleX
+                    translationX = -swipeSign * (1f - total) * 20.dp.toPx()
                 }
             ) { renderPage(underlayDest, false) }
             val finish = completion.value.coerceIn(0f, 1f)
-            val scrimAlpha = (.28f * (1f - finish)).coerceIn(0f, .28f)
+            val drag = progress.value.coerceIn(0f, 1f)
+            val scrimAlpha = (.24f * (1f - drag * .4f) * (1f - finish)).coerceIn(0f, .24f)
             if (scrimAlpha > 0f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
             }
@@ -253,30 +274,48 @@ fun SettingsScreen(
             }
         ) { entry ->
             val active = entry == page
+            val followingGesture = entry == gesturePage
+            val gestureBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
             Box(
                 Modifier.fillMaxSize()
                     .then(if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })
                     .graphicsLayer {
-                        val followingGesture = entry == gesturePage
                         val finish = if (followingGesture) completion.value.coerceIn(0f, 1f) else 0f
                         val amount = if (followingGesture) progress.value else 0f
-                        // Outgoing page keeps its exact drag transform while completing and stays invisible during handoff.
-                        alpha = if (entry == committedPage) 0f else 1f - finish
-                        if (followingGesture && (amount > 0f || finish > 0f)) {
-                            val dragScale = 1f - amount * .10f
-                            val exitScale = dragScale * (1f - finish * .08f)
+                        val gestureActive = followingGesture && (amount > 0f || finish > 0f)
+                        alpha = if (entry == committedPage) 0f else 1f
+                        if (gestureActive) {
+                            val dragScale = 1f - amount * .08f
+                            val exitScale = dragScale * (1f - finish * .04f)
                             scaleX = exitScale
                             scaleY = exitScale
-                            translationX = swipeSign * amount * 16.dp.toPx()
-                            shape = RoundedCornerShape((amount * 28f + finish * 8f).coerceAtMost(32f).dp)
+                            // Keep card edge visible against same dark background and slide completely off-screen on release.
+                            val dragX = swipeSign * amount * 16.dp.toPx()
+                            translationX = dragX + swipeSign * finish * (size.width + 24.dp.toPx())
+                            translationY = dragShiftY * (1f - finish)
+                            shape = RoundedCornerShape((amount * 28f + finish * 4f).coerceAtMost(28f).dp)
+                            shadowElevation = 16.dp.toPx()
                             clip = true
                         } else {
                             scaleX = 1f
                             scaleY = 1f
                             translationX = 0f
+                            translationY = 0f
+                            shadowElevation = 0f
                             clip = false
                         }
                     }
+                    .then(
+                        if (followingGesture && (progress.value > 0f || completion.value > 0f)) {
+                            Modifier.border(
+                                1.dp,
+                                gestureBorderColor,
+                                RoundedCornerShape((progress.value * 28f + completion.value * 4f).coerceAtMost(28f).dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) { renderPage(entry.destination, active) }
         }
     }

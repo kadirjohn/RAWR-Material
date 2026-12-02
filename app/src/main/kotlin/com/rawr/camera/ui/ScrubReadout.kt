@@ -1,67 +1,97 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rawr.camera.model.Orientation
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * While a viewfinder control is scrubbed (finger down and moved), its title and current value are
- * mirrored in a large readout at the top of the viewfinder: the finger covers the control itself.
+ * shown at the lower-center of the viewfinder with large typography and a smooth vertical rolling
+ * scale so quick adjustments stay readable without eye travel.
  */
 internal object ScrubReadout {
     /** testTag of the control being scrubbed, null when none. */
     var activeTag by mutableStateOf<String?>(null)
     var title by mutableStateOf("")
     var value by mutableStateOf("")
-    /** Neighbouring values for the scale under the readout (empty: no scale) and the current one's index. */
+    /** Ordered labels for the vertical rolling scale (empty: fallback single-value transition) and current index. */
     var scale by mutableStateOf<List<String>>(emptyList())
-    var scaleIndex by mutableStateOf(-1)
+    var scaleIndex by mutableIntStateOf(-1)
     var fractionalOffset by mutableFloatStateOf(0f)
         private set
 
-    fun publish(tag: String, title: String, value: String, scale: List<String> = emptyList(), scaleIndex: Int = -1,
-                fractionalOffset: Float = 0f) {
+    fun publish(
+        tag: String,
+        title: String,
+        value: String,
+        scale: List<String> = emptyList(),
+        scaleIndex: Int = -1,
+        fractionalOffset: Float = 0f
+    ) {
         activeTag = tag
         this.title = title
         this.value = value
@@ -84,11 +114,9 @@ internal fun scaleAround(labels: List<String>, index: Int, radius: Int = 3): Pai
 internal fun Modifier.viewfinderChip(active: Boolean = false): Modifier {
     if (LocalLookPanel.current) return this
     val shape = CapturePalette.shape()
-    // Ornaments off: an inactive control is just its (shadowed) text; the active one keeps its outline.
     if (!CapturePalette.valueBackgrounds) {
         return if (active) this.border(1.dp, CaptureColors.Accent, shape) else this
     }
-    // Rawr 17U fork, flat controls (CaptureFlat): one dark fill, an outline only on the control in hand.
     if (CaptureFlat.on) {
         return this.flatPanel(CaptureFlat.Fill, shape, overPicture = true)
             .border(1.dp, if (active) CaptureColors.Accent else Color.Transparent, shape)
@@ -125,19 +153,18 @@ internal fun Modifier.observeScrub(tag: String, onPressed: (Boolean) -> Unit): M
 }
 
 @Composable
-internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
-    // Keep the last value while fading out.
+internal fun ScrubReadoutOverlay(
+    modifier: Modifier = Modifier,
+    orientation: Orientation = Orientation.Portrait
+) {
+    var shownTag by remember { mutableStateOf("") }
     var shownTitle by remember { mutableStateOf("") }
     var shownValue by remember { mutableStateOf("") }
     var shownScale by remember { mutableStateOf<List<String>>(emptyList()) }
-    var shownIndex by remember { mutableStateOf(-1) }
+    var shownIndex by remember { mutableIntStateOf(-1) }
     val visible = ScrubReadout.activeTag != null
-    val offset by animateFloatAsState(
-        if (visible) ScrubReadout.fractionalOffset else 0f,
-        if (visible) snap() else detentSpring(),
-        label = "scrub settle"
-    )
     if (visible) {
+        shownTag = ScrubReadout.activeTag.orEmpty()
         shownTitle = ScrubReadout.title
         shownValue = ScrubReadout.value
         shownScale = ScrubReadout.scale
@@ -145,67 +172,207 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(90)) + scaleIn(snappySpring(), initialScale = .92f),
-        exit = fadeOut(tween(180, delayMillis = 250)) + scaleOut(tween(180, delayMillis = 250), targetScale = .96f),
+        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 4 } +
+            scaleIn(snappySpring(), initialScale = .94f),
+        exit = fadeOut(tween(160, delayMillis = 180)) +
+            slideOutVertically(tween(160, delayMillis = 180)) { it / 6 } +
+            scaleOut(tween(160, delayMillis = 180), targetScale = .96f),
         modifier = modifier
     ) {
-        // Rawr 17U fork: a slim capsule - title and value on one line - over a fine tick ruler (the scale's
-        // neighbours as ticks, the current one a red index), near the top edge, so it hides little of the picture.
         val boxed = CapturePalette.valueBackgrounds
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                Modifier
-                    .then(
-                        if (boxed) Modifier.background(Color.Black.copy(alpha = .47f), RoundedCornerShape(50))
-                        else Modifier
-                    )
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+        val hasScale = CapturePalette.dragScale && shownScale.size > 1 && shownIndex in shownScale.indices
+        val currentScaleLabel = shownScale.getOrNull(shownIndex)
+        val extraSummary = if (hasScale && shownValue.isNotBlank() && currentScaleLabel != null &&
+            shownValue != currentScaleLabel
+        ) {
+            shownValue
+        } else {
+            null
+        }
+        Surface(
+            shape = RoundedCornerShape(36.dp),
+            color = if (boxed) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .92f)
+            else Color.Black.copy(alpha = .68f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = if (boxed) 6.dp else 0.dp,
+            shadowElevation = if (boxed) 10.dp else 0.dp,
+            border = if (boxed) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)) else null,
+            modifier = Modifier
+                .widthIn(min = 152.dp, max = 216.dp)
+                .uprightPanelInLandscape(orientation)
+        ) {
+            Column(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    shownTitle,
-                    color = Color.White.copy(alpha = .6f),
-                    fontFamily = CaptureMono,
-                    fontSize = 8.sp,
-                    letterSpacing = 1.sp,
-                    maxLines = 1,
-                    style = ViewfinderTextStyle
-                )
-                Text(
-                    shownValue,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 1,
-                    style = ViewfinderTextStyle
-                )
-            }
-            if (CapturePalette.dragScale && shownScale.size > 1 && shownIndex in shownScale.indices) {
-                val accent = CaptureColors.Accent
-                val measurer = rememberTextMeasurer()
-                val labelStyle = TextStyle(fontSize = 8.sp, fontFamily = CaptureMono, color = Color.White.copy(alpha = .78f))
-                val labels = remember(shownScale, labelStyle, measurer) {
-                    shownScale.map { measurer.measure(it, labelStyle, maxLines = 1) }
-                }
-                Canvas(
-                    Modifier.padding(top = 4.dp).size(width = 216.dp, height = 22.dp).rulerEdgeFade()
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (boxed) .9f else .5f)
                 ) {
-                    val centerX = size.width / 2f
-                    val spacing = 34.dp.toPx()
-                    for ((i, label) in labels.withIndex()) {
-                        val x = centerX + (i - shownIndex - offset) * spacing
-                        drawLine(Color.White.copy(alpha = .5f), Offset(x, 1.dp.toPx()), Offset(x, 5.dp.toPx()), 1.dp.toPx())
-                        if (i != shownIndex && kotlin.math.abs(x - centerX) > spacing * .65f) {
-                            drawText(label, topLeft = Offset(x - label.size.width / 2f, 7.dp.toPx()))
-                        }
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).background(CaptureColors.Accent, CircleShape))
+                        Text(
+                            text = if (extraSummary != null) "$shownTitle · $extraSummary" else shownTitle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = .8.sp,
+                            maxLines = 1
+                        )
                     }
-                    drawLine(accent, Offset(centerX, 0f), Offset(centerX, 7.dp.toPx()), 1.5.dp.toPx())
+                }
+                if (hasScale) {
+                    key(shownTag) {
+                        VerticalRollingScale(
+                            tag = shownTag,
+                            labels = shownScale,
+                            fallbackIndex = shownIndex,
+                            dragging = visible
+                        )
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = shownValue,
+                        transitionSpec = {
+                            (fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 2 }) togetherWith
+                                (fadeOut(tween(90)) + slideOutVertically(tween(90)) { -it / 2 })
+                        },
+                        label = "scrub vertical value"
+                    ) { valueText ->
+                        Text(
+                            text = valueText,
+                            color = Color.White,
+                            fontFamily = CaptureMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun VerticalRollingScale(
+    tag: String,
+    labels: List<String>,
+    fallbackIndex: Int,
+    dragging: Boolean
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val maxIndex = (labels.lastIndex).coerceAtLeast(0)
+    val clampedFallback = fallbackIndex.coerceIn(0, maxIndex)
+    val settleAnim = remember { Animatable(clampedFallback.toFloat()) }
+    var lastLivePos by remember { mutableFloatStateOf(clampedFallback.toFloat()) }
+
+    LaunchedEffect(dragging, clampedFallback) {
+        if (!dragging) {
+            settleAnim.snapTo(lastLivePos)
+            settleAnim.animateTo(clampedFallback.toFloat(), detentSpring())
+        }
+    }
+
+    val baseStyle = remember {
+        TextStyle(
+            color = Color.White,
+            fontFamily = CaptureMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 30.sp,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    // Pre-cache measured layouts per index so 120 Hz Canvas draw phase stays O(visible) with zero GC.
+    val layoutCache = remember(labels, baseStyle) { HashMap<Int, TextLayoutResult>(16) }
+    val activeColor = Color.White
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val slotPillColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = .72f)
+    val accentColor = CaptureColors.Accent
+    val itemStepPx = with(density) { 29.dp.toPx() }
+    val slotHeightPx = with(density) { 38.dp.toPx() }
+
+    Canvas(
+        Modifier
+            .width(176.dp)
+            .height(92.dp)
+            .verticalEdgeFade()
+    ) {
+        // Read live scrub position directly in the draw phase while dragging so fast finger swipes
+        // stay locked to the actual parameter with 0-frame spring lag.
+        val pos = if (dragging && ScrubReadout.activeTag == tag && ScrubReadout.scaleIndex in labels.indices) {
+            (ScrubReadout.scaleIndex + ScrubReadout.fractionalOffset)
+                .coerceIn(0f, maxIndex.toFloat())
+                .also { lastLivePos = it }
+        } else if (!dragging) {
+            settleAnim.value
+        } else {
+            lastLivePos
+        }
+
+        val centerX = size.width / 2f
+        val centerY = size.height / 2f
+        drawRoundRect(
+            color = slotPillColor,
+            topLeft = Offset(0f, centerY - slotHeightPx / 2f),
+            size = Size(size.width, slotHeightPx),
+            cornerRadius = CornerRadius(slotHeightPx / 2f, slotHeightPx / 2f)
+        )
+        drawRoundRect(
+            color = accentColor,
+            topLeft = Offset(10.dp.toPx(), centerY - 7.dp.toPx()),
+            size = Size(3.5.dp.toPx(), 14.dp.toPx()),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        )
+        val from = (floor(pos).toInt() - 2).coerceAtLeast(0)
+        val to = (ceil(pos).toInt() + 2).coerceAtMost(labels.lastIndex)
+        for (i in from..to) {
+            val dist = i - pos
+            val absDist = abs(dist)
+            if (absDist > 1.85f) continue
+            // Smooth continuous interpolation from center (1.0x, bright white) to flanking items (0.54x, muted).
+            val focus = smoothstep(1f - (absDist / 1.05f).coerceIn(0f, 1f))
+            val scale = 0.54f + 0.46f * focus
+            val color = lerp(inactiveColor, activeColor, focus)
+            val alpha = (0.42f + 0.58f * focus) * (1f - ((absDist - 1.15f) / 0.70f).coerceIn(0f, 1f))
+            if (alpha <= 0.01f) continue
+
+            val layout = layoutCache.getOrPut(i) {
+                measurer.measure(labels[i], baseStyle, maxLines = 1)
+            }
+            val y = centerY + dist * itemStepPx
+            val pivotX = centerX.coerceAtLeast(14.dp.toPx() + (layout.size.width * scale) / 2f)
+            withTransform({
+                scale(scaleX = scale, scaleY = scale, pivot = Offset(pivotX, y))
+            }) {
+                drawText(
+                    layout,
+                    color = color,
+                    alpha = alpha.coerceIn(0f, 1f),
+                    topLeft = Offset(pivotX - layout.size.width / 2f, y - layout.size.height / 2f)
+                )
+            }
+        }
+    }
+}
+
+private fun smoothstep(t: Float): Float = t * t * (3f - 2f * t)
+
+private fun Modifier.verticalEdgeFade(): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithContent {
+    drawContent()
+    drawRect(
+        Brush.verticalGradient(0f to Color.Transparent, .20f to Color.White, .80f to Color.White, 1f to Color.Transparent),
+        blendMode = BlendMode.DstIn
+    )
 }
 
 internal fun Modifier.rulerEdgeFade(): Modifier = graphicsLayer {
@@ -213,7 +380,7 @@ internal fun Modifier.rulerEdgeFade(): Modifier = graphicsLayer {
 }.drawWithContent {
     drawContent()
     drawRect(
-        Brush.horizontalGradient(0f to Color.Transparent, .13f to Color.White, .87f to Color.White, 1f to Color.Transparent),
+        Brush.horizontalGradient(0f to Color.Transparent, .08f to Color.White, .92f to Color.White, 1f to Color.Transparent),
         blendMode = BlendMode.DstIn
     )
 }

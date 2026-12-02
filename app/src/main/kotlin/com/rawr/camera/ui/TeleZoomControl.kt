@@ -22,10 +22,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -48,6 +58,8 @@ import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.TeleOpticalZoom
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.outlined.Tune
+import com.rawr.camera.ui.icons.rounded.Check
+import com.rawr.camera.ui.icons.rounded.Close
 
 internal const val COMPACT_TELE_ZOOM = "compact_tele_zoom"
 
@@ -206,35 +218,91 @@ internal fun TeleZoomSheet(
     modifier: Modifier = Modifier
 ) {
     val mm = state.teleZoomMm.coerceIn(TeleOpticalZoom.MIN_MM, TeleOpticalZoom.MAX_MM)
-    Column(
-        modifier
-            .flatSheet()
-            .pointerInput(Unit) { detectTapGestures(onTap = {}) }  // taps inside never reach the viewfinder
-            .testTag("tele_zoom_sheet")
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+    val dismissible = !TeleZoomSheetState.alwaysOnNow
+    val sheetShape = if (PanelPlace.sideways) {
+        RoundedCornerShape(20.dp)
+    } else {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+    }
+    Surface(
+        modifier = modifier.then(
+            if (dismissible) Modifier.swipeDownToDismiss { TeleZoomSheetState.open = false }
+            else Modifier
+        ),
+        shape = sheetShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp
     ) {
-        if (TeleZoomSheetState.shownStyle != com.rawr.camera.model.TeleZoomStyle.TAPE) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!TeleZoomSheetState.alwaysOnNow) {
-                    SheetTabChip("✕", active = false, tag = "tele_sheet_close") { TeleZoomSheetState.open = false }
-                }
-                TeleOpticalZoom.presets.sorted().forEach { preset ->
-                    SheetTabChip("${preset}mm", active = mm == preset, tag = "tele_sheet_$preset") {
-                        dispatch(SetTeleZoomMm(preset))
+        Column(
+            Modifier
+                .pointerInput(Unit) { detectTapGestures(onTap = {}) } // taps inside never reach the viewfinder
+                .testTag("tele_zoom_sheet")
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (TeleZoomSheetState.shownStyle != com.rawr.camera.model.TeleZoomStyle.TAPE) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TeleOpticalZoom.presets.sorted().forEach { preset ->
+                        val active = mm == preset
+                        FilterChip(
+                            selected = active,
+                            onClick = { dispatch(SetTeleZoomMm(preset)) },
+                            label = {
+                                Text(
+                                    "${preset}mm",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = if (active) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                    )
+                                }
+                            } else null,
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = CaptureColors.Accent.copy(alpha = .20f),
+                                selectedLabelColor = CaptureColors.AccentSoft,
+                                selectedLeadingIconColor = CaptureColors.AccentSoft
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = active,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f),
+                                selectedBorderColor = CaptureColors.Accent.copy(alpha = .55f)
+                            ),
+                            modifier = Modifier.testTag("tele_sheet_$preset")
+                        )
+                    }
+                    if (dismissible) {
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
+                            onClick = { TeleZoomSheetState.open = false },
+                            modifier = Modifier.size(36.dp).testTag("tele_sheet_close")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
+            FocalRail(
+                mm = mm,
+                onSelect = { dispatch(SetTeleZoomMm(it)) },
+                modifier = Modifier.fillMaxWidth().height(CaptureDimens.ExposureControlHeight)
+            )
         }
-        FocalRail(
-            mm = mm,
-            onSelect = { dispatch(SetTeleZoomMm(it)) },
-            modifier = Modifier.fillMaxWidth().height(CaptureDimens.ExposureControlHeight)
-        )
     }
 }
 

@@ -121,16 +121,20 @@ private fun CompactStripStack(
         // Video mode always shows the tonemap strip (film controls hidden).
         // VF CONTROLS (eye panel / Settings › Display) can hide the look strip and the exposure row.
         // Rawr 17U fork: the LOOK button next to the shutter opens the sheet (LookSheet.kt); the viewfinder shows no
-        // LOOK or PARAMS chips. Film on: the film sheet; otherwise the look sheet. Turning Film on or off opens or
-        // closes it, as Ed's strip opened the film sheet when Film came on.
+        // LOOK or PARAMS chips. Film on: the film sheet; otherwise the look sheet. Only toggling FILM itself on/off
+        // in photo mode opens/closes it; switching Video -> Photo never pops open Portra 400 automatically.
         val filmOwner = state.filmSimEnabled && filmQuick != null && !forceTonemapStrip
-        val filmOn = state.filmSimEnabled && !forceTonemapStrip
-        var lastFilmOn by remember { mutableStateOf(filmOn) }
-        LaunchedEffect(filmOn) {
-            if (filmOn != lastFilmOn) {
-                lastFilmOn = filmOn
-                LookSheetState.open = filmOn
+        var lastFilmSimEnabled by remember { mutableStateOf(state.filmSimEnabled) }
+        LaunchedEffect(state.filmSimEnabled) {
+            if (state.filmSimEnabled != lastFilmSimEnabled) {
+                lastFilmSimEnabled = state.filmSimEnabled
+                if (!forceTonemapStrip) {
+                    LookSheetState.open = state.filmSimEnabled
+                }
             }
+        }
+        LaunchedEffect(state.captureMode) {
+            LookSheetState.open = false
         }
         // Film with no preset in use ("Custom"): the stock's name. Changed: the preset's look edited, or any film
         // value off its default (EV, push, ...).
@@ -178,17 +182,12 @@ private fun CompactStripStack(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        // Rawr 17U fork, U5: with the values under the picture an open WB sheet takes the tiles' room (PanelPlace);
-        // Looks/Film open as a native Material 3 ModalBottomSheet without collapsing the controls behind them.
-        val wbBelow = PanelPlace.below && state.whiteBalancePanelOpen
-        val panelBelow = wbBelow
-        CapturePanelVisibility(wbBelow) {
-            WhiteBalanceSheet(state, dispatch, Modifier.fillMaxWidth().padding(bottom = CaptureDimens.ControlGap))
+        // Rawr 17U fork, U5: Looks/Film/WB open as a native Material 3 ModalBottomSheet without
+        // collapsing the controls behind them.
+        LaunchedEffect(state.whiteBalancePanelOpen, LookSheetState.open) {
+            if (state.whiteBalancePanelOpen || LookSheetState.open) SliderBar.close()
         }
-        LaunchedEffect(panelBelow, LookSheetState.open) {
-            if (panelBelow || LookSheetState.open) SliderBar.close()
-        }
-        if (quick.showExposure && !panelBelow) {
+        if (quick.showExposure) {
             // Rawr 17U fork: the TELE sheet (tele optical zoom), above the row like the WB strip.
             CapturePanelVisibility(
                 TeleZoomSheetState.alwaysOnNow && TeleZoomSheetState.barShown &&

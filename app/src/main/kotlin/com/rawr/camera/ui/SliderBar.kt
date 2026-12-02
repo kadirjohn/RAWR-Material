@@ -8,9 +8,8 @@ import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -49,7 +48,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -123,7 +122,11 @@ internal object SliderBar {
 }
 
 @Composable
-internal fun SliderBarView(modifier: Modifier = Modifier, visible: Boolean = true) {
+internal fun SliderBarView(
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
+    orientation: com.rawr.camera.model.Orientation = com.rawr.camera.model.Orientation.Portrait
+) {
     val current = SliderBar.spec
     var previous by remember { mutableStateOf<SliderBarSpec?>(null) }
     if (visible && current != null) previous = current
@@ -132,18 +135,23 @@ internal fun SliderBarView(modifier: Modifier = Modifier, visible: Boolean = tru
     AnimatedVisibility(
         visible = active,
         modifier = modifier,
-        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 6 } +
-            scaleIn(snappySpring(), initialScale = .96f),
-        exit = fadeOut(tween(90)) + scaleOut(tween(90), targetScale = .97f)
+        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 4 },
+        exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { it / 3 }
     ) {
-        if (shown != null) key(shown.tag) { SliderBarContent(shown, active) }
+        if (shown != null) key(shown.tag) { SliderBarContent(shown, active, orientation) }
     }
 }
 
 @Composable
-private fun SliderBarContent(spec: SliderBarSpec, active: Boolean) {
+private fun SliderBarContent(
+    spec: SliderBarSpec,
+    active: Boolean,
+    orientation: com.rawr.camera.model.Orientation
+) {
     val haptics = LocalCaptureHaptics.current
     var rulerDragging by remember { mutableStateOf(false) }
+    val keptLandscape = orientation == com.rawr.camera.model.Orientation.Landscape && !PanelPlace.sideways
+    val labelOrientation = if (keptLandscape) orientation else com.rawr.camera.model.Orientation.Portrait
     LaunchedEffect(active, SliderBar.touchSeq, spec.tag) {
         if (!active) return@LaunchedEffect
         kotlinx.coroutines.delay(4_000)
@@ -152,42 +160,49 @@ private fun SliderBarContent(spec: SliderBarSpec, active: Boolean) {
     val index = SliderBar.index
     val currentLabel = spec.labels.getOrNull(index).orEmpty()
     val pillColor by animateColorAsState(
-        if (rulerDragging) CaptureColors.Accent.copy(alpha = .20f)
+        if (rulerDragging) CaptureColors.Accent
         else MaterialTheme.colorScheme.surfaceContainerHighest,
         captureColorSpec(),
         label = "slider value pill"
     )
     val pillTextColor by animateColorAsState(
-        if (rulerDragging) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurface,
+        if (rulerDragging) Color.White else MaterialTheme.colorScheme.onSurface,
         captureColorSpec(),
         label = "slider value text"
     )
 
+    val sheetShape = if (PanelPlace.sideways) {
+        RoundedCornerShape(20.dp)
+    } else {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .height(if (keptLandscape) 98.dp else 78.dp)
+            .swipeDownToDismiss(enabled = active) { SliderBar.close() }
             .testTag("slider_bar_${spec.tag}"),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .95f),
+        shape = sheetShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .80f),
         contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (spec.autoLabel != null && spec.onAuto != null) {
                 val autoInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .widthIn(min = 54.dp)
-                        .height(42.dp)
+                        .widthIn(min = if (keptLandscape) 42.dp else 56.dp)
+                        .height(if (keptLandscape) 56.dp else 42.dp)
                         .testTag("slider_bar_${spec.tag}_auto")
                         .clip(CircleShape)
                         .clickable(
@@ -201,53 +216,87 @@ private fun SliderBarContent(spec: SliderBarSpec, active: Boolean) {
                             spec.onAuto.invoke()
                         }
                 ) {
-                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.padding(
+                            horizontal = if (keptLandscape) 6.dp else 14.dp,
+                            vertical = if (keptLandscape) 8.dp else 0.dp
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             com.rawr.camera.i18n.tr(spec.autoLabel),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            modifier = Modifier.uprightPanelInLandscape(labelOrientation)
                         )
                     }
                 }
             }
             Column(
                 Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    Text(
-                        com.rawr.camera.i18n.tr(spec.title),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.align(Alignment.CenterStart)
+                if (!keptLandscape) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        Text(
+                            com.rawr.camera.i18n.tr(spec.title),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        )
+                        if (currentLabel.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = pillColor,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            ) {
+                                Text(
+                                    currentLabel,
+                                    color = pillTextColor,
+                                    fontFamily = CaptureMono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SliderRuler(
+                        spec = spec,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        active = active,
+                        keptLandscape = keptLandscape,
+                        onDraggingChange = { rulerDragging = it },
+                        onDetent = { major -> if (major) haptics.detent() else haptics.sliderTick() }
                     )
-                    if (currentLabel.isNotEmpty()) {
+                    if (keptLandscape && currentLabel.isNotEmpty()) {
                         Surface(
                             shape = CircleShape,
-                            color = pillColor,
-                            modifier = Modifier.align(Alignment.Center)
+                            color = pillColor
                         ) {
                             Text(
                                 currentLabel,
                                 color = pillTextColor,
                                 fontFamily = CaptureMono,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                                    .uprightPanelInLandscape(labelOrientation)
                             )
                         }
                     }
                 }
-                SliderRuler(
-                    spec = spec,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    active = active,
-                    onDraggingChange = { rulerDragging = it },
-                    onDetent = { major -> if (major) haptics.detent() else haptics.sliderTick() }
-                )
             }
         }
     }
@@ -258,6 +307,7 @@ private fun SliderRuler(
     spec: SliderBarSpec,
     modifier: Modifier,
     active: Boolean,
+    keptLandscape: Boolean,
     onDraggingChange: (Boolean) -> Unit,
     onDetent: (Boolean) -> Unit
 ) {
@@ -284,12 +334,14 @@ private fun SliderRuler(
     val labelEvery = if (spec.labels.size <= 16) 1 else if (spec.labels.size <= 40) 3 else 5
     fun majorTick(i: Int) = spec.majors?.contains(i) ?: (i % labelEvery == 0)
     val accent = CaptureColors.Accent
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = .55f)
-    val tickColor = MaterialTheme.colorScheme.onSurface
+    val inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val baseTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = .40f)
+    val stopColor = MaterialTheme.colorScheme.onSurfaceVariant
     val labelStyle = TextStyle(
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .8f),
-        fontSize = 9.sp,
-        fontFamily = CaptureMono
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .85f),
+        fontSize = 9.5.sp,
+        fontFamily = CaptureMono,
+        fontFeatureSettings = "tnum"
     )
 
     fun commitPosition(rawCenterPx: Float) {
@@ -391,45 +443,83 @@ private fun SliderRuler(
 
     Canvas(modifier.then(tapModifier).then(dragModifier).rulerEdgeFade()) {
         val cx = size.width / 2f
-        val grooveTop = 3.dp.toPx()
-        val grooveHeight = 16.dp.toPx()
-        val baseY = grooveTop + grooveHeight - 2.dp.toPx()
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(4.dp.toPx(), grooveTop),
-            size = Size((size.width - 8.dp.toPx()).coerceAtLeast(0f), grooveHeight),
-            cornerRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
-        )
+        val grooveTop = 5.dp.toPx()
+        val grooveHeight = 14.dp.toPx()
+        val trackCenterY = grooveTop + grooveHeight / 2f
+        val trackLeft = 4.dp.toPx()
+        val trackRight = (size.width - 4.dp.toPx()).coerceAtLeast(trackLeft)
+        val trackRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
+        val innerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
         val center = if (dragging || dragPx != 0f) SliderBar.index * spacingPx - dragPx else animatedCenter.value
+        val maxCenter = (spec.labels.lastIndex.coerceAtLeast(0)) * spacingPx
+        val rangeLeft = maxOf(trackLeft, cx - center)
+        val rangeRight = minOf(trackRight, cx + maxCenter - center)
+        val handleGap = 5.dp.toPx()
+
+        // Subtle outer track container across the viewport, split M3 active/inactive segments around the handle.
+        drawRoundRect(
+            color = baseTrackColor,
+            topLeft = Offset(trackLeft, grooveTop),
+            size = Size((trackRight - trackLeft).coerceAtLeast(0f), grooveHeight),
+            cornerRadius = trackRadius
+        )
+        val activeEnd = minOf(rangeRight, cx - handleGap)
+        if (activeEnd > rangeLeft) {
+            drawRoundRect(
+                color = accent.copy(alpha = if (dragging) .88f else .72f),
+                topLeft = Offset(rangeLeft, grooveTop),
+                size = Size(activeEnd - rangeLeft, grooveHeight),
+                cornerRadius = if (activeEnd >= cx - handleGap - 1f) innerRadius else trackRadius
+            )
+        }
+        val inactiveStart = maxOf(rangeLeft, cx + handleGap)
+        if (rangeRight > inactiveStart) {
+            drawRoundRect(
+                color = inactiveTrackColor,
+                topLeft = Offset(inactiveStart, grooveTop),
+                size = Size(rangeRight - inactiveStart, grooveHeight),
+                cornerRadius = trackRadius
+            )
+        }
+
         val nearest = (center / spacingPx).toInt()
         val range = (size.width / spacingPx / 2f).toInt() + 2
+        val labelY = grooveTop + grooveHeight + 6.dp.toPx()
         for (k in -range..range) {
             val i = nearest + k
             if (i !in spec.labels.indices) continue
             val x = cx + i * spacingPx - center
-            if (x < 0f || x > size.width) continue
+            if (x < trackLeft || x > trackRight) continue
             val distFromCenter = abs(x - cx)
-            if (distFromCenter < 3.dp.toPx()) continue
             val major = majorTick(i)
-            val tickHeight = if (major) 9.dp.toPx() else 5.dp.toPx()
-            val tickTop = baseY - tickHeight
-            val alpha = if (major) .72f else .34f
-            drawLine(
-                color = tickColor.copy(alpha = alpha),
-                start = Offset(x, tickTop),
-                end = Offset(x, baseY),
-                strokeWidth = if (major) 1.75.dp.toPx() else 1.25.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+            if (distFromCenter >= handleGap + 4.dp.toPx()) {
+                val onActiveSide = x < cx
+                val dotRadius = if (major) 2.2.dp.toPx() else 1.1.dp.toPx()
+                val dotColor = if (onActiveSide) Color.White.copy(alpha = if (major) .82f else .35f)
+                    else stopColor.copy(alpha = if (major) .72f else .32f)
+                drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
+            }
             if (major && distFromCenter > 22.dp.toPx()) {
-                val layout = measurer.measure(spec.labels[i], labelStyle)
-                drawText(layout, topLeft = Offset(x - layout.size.width / 2f, grooveTop + grooveHeight + 2.dp.toPx()))
+                val layout = measurer.measure(spec.labels[i], labelStyle, maxLines = 1)
+                if (keptLandscape) {
+                    val pivotY = grooveTop + grooveHeight + 6.dp.toPx() + layout.size.width / 2f
+                    withTransform({
+                        rotate(DeviceLandscapeSide.turnDegrees, pivot = Offset(x, pivotY))
+                    }) {
+                        drawText(
+                            layout,
+                            topLeft = Offset(x - layout.size.width / 2f, pivotY - layout.size.height / 2f)
+                        )
+                    }
+                } else {
+                    drawText(layout, topLeft = Offset(x - layout.size.width / 2f, labelY))
+                }
             }
         }
-        // Native Material capsule thumb/needle anchored at center.
-        val needleWidth = (3.dp + 1.dp * needleExpansion).toPx()
-        val needleHeight = (18.dp + 4.dp * needleExpansion).toPx()
-        val needleTop = grooveTop + (grooveHeight - needleHeight) / 2f
+        // Native Material 3 vertical capsule handle anchored at center with clear track separation.
+        val needleWidth = (4.dp + 1.dp * needleExpansion).toPx()
+        val needleHeight = (22.dp + 3.dp * needleExpansion).toPx()
+        val needleTop = trackCenterY - needleHeight / 2f
         drawRoundRect(
             color = accent,
             topLeft = Offset(cx - needleWidth / 2f, needleTop),

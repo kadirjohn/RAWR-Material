@@ -53,7 +53,12 @@ private val WbBodyHeight = 88.dp
 
 /** Compact top-bar white-balance controls: HAL presets + manual temp/tint rails. */
 @Composable
-internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch, modifier: Modifier) {
+internal fun WhiteBalancePanel(
+    state: CaptureUiState,
+    dispatch: CaptureDispatch,
+    modifier: Modifier,
+    onClose: (() -> Unit)? = null
+) {
     val haptics = LocalCaptureHaptics.current
     val landscape = state.orientation == Orientation.Landscape
     val otherPresets =
@@ -93,6 +98,7 @@ internal fun WhiteBalancePanel(state: CaptureUiState, dispatch: CaptureDispatch,
         modifier = modifier.testTag(CaptureTestTags.WB_PANEL),
         leadingWeight = .52f,
         trailingWeight = .48f,
+        onClose = onClose,
         leading = {
             Column(
                 modifier =

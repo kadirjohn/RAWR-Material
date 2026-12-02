@@ -402,6 +402,24 @@ class NativeCameraPresentationTest {
         assertEquals(6400, presenter.exposureProjection!!.isoValues.values.max())
     }
 
+    @Test
+    fun photoShutterProjectionIncludesClassic50And60Without49Or51Or47FullStop() {
+        val projected = NativeCapabilityProjection.project(
+            snapshot().copy(exposureTimeMinNs = 125_000L, exposureTimeMaxNs = 1_000_000_000L)
+        )
+        val labels = projected.capabilities.shutter.candidates.map { it.displayLabel }
+        val fullStopLabels = projected.capabilities.shutter.candidates
+            .filter { it.id in projected.capabilities.shutter.fullStopAnchorIds }
+            .map { it.displayLabel }
+        assertTrue("1/50" in labels)
+        assertTrue("1/60" in labels)
+        assertFalse("1/49" in labels)
+        assertFalse("1/51" in labels)
+        assertTrue("1/50" in fullStopLabels)
+        assertTrue("1/60" in fullStopLabels)
+        assertFalse("1/47" in fullStopLabels)
+    }
+
     private fun snapshot() = NativeCameraUiSnapshot(
         generation = 7,
         cameraId = "0",

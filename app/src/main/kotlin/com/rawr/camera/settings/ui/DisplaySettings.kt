@@ -270,7 +270,7 @@ internal fun ControlStyleSettings(state: SettingsUiState, dispatch: SettingsDisp
                 SettingsSwitchRow(
                     title = "Follow system colors",
                     checked = appearance.followSystem,
-                    supportingText = "Use Material You colors in Settings.",
+                    supportingText = "Use wallpaper Material You (Monet) colors across the camera and Settings.",
                     testTag = SettingsTestTags.row("ControlStyle", "follow_system_colors"),
                     onCheckedChange = appearance::setDynamicColor
                 )

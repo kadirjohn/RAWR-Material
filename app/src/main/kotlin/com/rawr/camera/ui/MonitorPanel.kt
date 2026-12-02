@@ -21,7 +21,12 @@ import com.rawr.camera.model.ScopeType
 
 /** Compact top-bar controls for overlays and scope enablement. */
 @Composable
-internal fun MonitorPanel(state: CaptureUiState, dispatch: CaptureDispatch, modifier: Modifier) {
+internal fun MonitorPanel(
+    state: CaptureUiState,
+    dispatch: CaptureDispatch,
+    modifier: Modifier,
+    onClose: (() -> Unit)? = null
+) {
     val haptics = LocalCaptureHaptics.current
     val landscape = state.orientation == Orientation.Landscape
 
@@ -31,6 +36,7 @@ internal fun MonitorPanel(state: CaptureUiState, dispatch: CaptureDispatch, modi
         modifier = modifier.testTag(CaptureTestTags.MONITOR_PANEL),
         leadingWeight = .62f,
         trailingWeight = .38f,
+        onClose = onClose,
         // Two rows of choices under a caption: the shared 128dp default leaves a dead band below
         // them, and the eye stack has no room to spare now that VF CONTROLS carries the lens bar.
         bodyHeight = 88.dp,

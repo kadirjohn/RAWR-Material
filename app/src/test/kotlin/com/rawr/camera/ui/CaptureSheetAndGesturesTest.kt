@@ -1,0 +1,346 @@
+package com.rawr.camera.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import com.rawr.camera.architecture.CaptureAction
+import com.rawr.camera.architecture.CloseFocusSelector
+import com.rawr.camera.architecture.SetCaptureMode
+import com.rawr.camera.architecture.SetTeleZoomMm
+import com.rawr.camera.architecture.ToggleMonitorPanel
+import com.rawr.camera.fixtures.CaptureFixtures
+import com.rawr.camera.model.CaptureMode
+import com.rawr.camera.model.CaptureUiState
+import com.rawr.camera.model.TeleZoomStyle
+import com.rawr.camera.model.ViewfinderQuickState
+import com.rawr.camera.registerComposeTestActivity
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp")
+class CaptureSheetAndGesturesTest {
+    init { registerComposeTestActivity() }
+
+    @get:Rule val compose = createComposeRule()
+
+    @After
+    fun cleanUpSharedState() {
+        SliderBar.close()
+        TeleZoomSheetState.open = false
+        TeleZoomSheetState.alwaysOn = false
+    }
+
+    @Test
+    fun sliderBarDismissesOnSwipeDown() {
+        SliderBar.toggle(
+            SliderBarSpec(
+                tag = CaptureTestTags.COMPACT_SS,
+                title = "SS",
+                labels = listOf("1/1000", "1/500", "1/250", "1/125"),
+                autoLabel = "AUTO",
+                onAuto = {},
+                onSelect = {}
+            ),
+            currentIndex = 1
+        )
+        compose.setContent {
+            CaptureTheme {
+                Box(Modifier.fillMaxWidth()) {
+                    SliderBarView(visible = true)
+                }
+            }
+        }
+        compose.onNodeWithTag("slider_bar_${CaptureTestTags.COMPACT_SS}")
+            .assertIsDisplayed()
+            .performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertNull(SliderBar.spec)
+    }
+
+    @Test
+    fun viewfinderQuickSheetSwitchesMaterialTabsAndDismissesOnSwipeDown() {
+        var open by mutableStateOf(true)
+        var tab by mutableStateOf(QuickSheetTab.Exposure)
+        compose.setContent {
+            CaptureTheme {
+                if (open) {
+                    ViewfinderQuickPanel(
+                        quick = ViewfinderQuickState(eyeControls = true),
+                        spotActive = false,
+                        onEvent = {},
+                        state = CaptureUiState(capabilities = CaptureFixtures.baseline()),
+                        dispatch = {},
+                        tab = tab,
+                        onTab = { tab = it },
+                        onClose = { open = false },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("quick_sheet").assertIsDisplayed()
+        compose.onNodeWithTag("quick_sheet_tab_monitor").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(QuickSheetTab.Monitor, tab) }
+        compose.onNodeWithTag("quick_sheet").performTouchInput { swipeDown() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertFalse(open)
+    }
+
+    @Test
+    fun teleZoomSheetSelectsPresetAndDismissesOnSwipeDown() {
+        TeleZoomSheetState.open = true
+        TeleZoomSheetState.alwaysOn = false
+        TeleZoomSheetState.style = TeleZoomStyle.BAR
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                if (TeleZoomSheetState.open) {
+                    TeleZoomSheet(
+                        state = CaptureUiState(capabilities = CaptureFixtures.baseline(), teleZoomMm = 75),
+                        dispatch = { actions += it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("tele_sheet_85").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertTrue(actions.any { it is SetTeleZoomMm && it.mm == 85 }, "Expected SetTeleZoomMm(85) in $actions")
+        compose.onNodeWithTag("tele_zoom_sheet").performTouchInput { swipeDown() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertFalse(TeleZoomSheetState.open)
+    }
+
+    @Test
+    fun whiteBalanceSheetRendersMaterialControlsAndCloses() {
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                WhiteBalanceSheet(
+                    state = CaptureUiState(
+                        capabilities = CaptureFixtures.baseline(),
+                        whiteBalancePanelOpen = true
+                    ),
+                    dispatch = { actions += it }
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.WB_PANEL).assertIsDisplayed()
+        compose.onNodeWithTag("wb_temp_slider").assertIsDisplayed()
+        compose.onNodeWithTag("wb_tint_slider").assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.whiteBalance(com.rawr.camera.model.WhiteBalanceMode.ManualTempTint.name))
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(CaptureTestTags.whiteBalance("Pick"))
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleWhiteBalancePick))
+        assertTrue(actions.any { it is com.rawr.camera.architecture.SetWhiteBalanceTempTint })
+    }
+
+    @Test
+    fun modeSelectorStripSwitchesPhotoAndVideo() {
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                ModeSelectorStrip(
+                    state = CaptureUiState(
+                        capabilities = CaptureFixtures.baseline(),
+                        captureMode = CaptureMode.Photo
+                    ),
+                    dispatch = { actions += it }
+                )
+            }
+        }
+        compose.onNodeWithTag(CaptureTestTags.captureMode(CaptureMode.Video.name))
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(listOf<CaptureAction>(SetCaptureMode(CaptureMode.Video)), actions)
+    }
+
+    @Test
+    fun modeSelectorStripSwitchesOnHorizontalSwipe() {
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                ModeSelectorStrip(
+                    state = CaptureUiState(
+                        capabilities = CaptureFixtures.baseline(),
+                        captureMode = CaptureMode.Photo
+                    ),
+                    dispatch = { actions += it }
+                )
+            }
+        }
+        compose.onNodeWithTag(CaptureTestTags.MODE_SELECTOR)
+            .assertIsDisplayed()
+            .performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(listOf<CaptureAction>(SetCaptureMode(CaptureMode.Video)), actions)
+    }
+
+    @Test
+    fun switchingVideoToPhotoWithFilmSimEnabledDoesNotAutoOpenFilmSheet() {
+        LookSheetState.open = false
+        var mode by mutableStateOf(CaptureMode.Video)
+        compose.setContent {
+            CaptureTheme {
+                val isVideo = mode == CaptureMode.Video
+                CompactViewfinderStrip(
+                    state = CaptureUiState(
+                        capabilities = CaptureFixtures.baseline(),
+                        captureMode = mode,
+                        filmSimEnabled = true
+                    ),
+                    dispatch = {},
+                    modifier = Modifier.fillMaxWidth(),
+                    forceTonemapStrip = isVideo,
+                    filmQuick = com.rawr.camera.model.FilmSimQuickState(
+                        activePresetName = "Portra 400",
+                        selectedPresetId = "portra400",
+                        modified = false
+                    )
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertFalse(LookSheetState.open)
+        mode = CaptureMode.Photo
+        compose.waitForIdle()
+        assertFalse(LookSheetState.open)
+    }
+
+    @Test
+    fun lensGroupSelectorRapidOpenCloseDoesNotLeavePopupStuck() {
+        val lens1 = com.rawr.camera.model.LensCapability(
+            id = "tele_1",
+            displayName = "95mm",
+            group = "tele"
+        )
+        val lens2 = com.rawr.camera.model.LensCapability(
+            id = "tele_2",
+            displayName = "95mm 50MP",
+            group = "tele"
+        )
+        val caps = CaptureFixtures.baseline().copy(lenses = listOf(lens1, lens2))
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                LensGroupSelector(
+                    state = CaptureUiState(
+                        capabilities = caps,
+                        selectedLensId = "tele_1",
+                        lensBarGrouping = com.rawr.camera.settings.model.LensBarGrouping.Grouped
+                    ),
+                    dispatch = { actions += it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        val anchor = compose.onNodeWithTag(CaptureTestTags.lens("tele_1"))
+        anchor.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertIsDisplayed()
+        anchor.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertDoesNotExist()
+        anchor.performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.lens("tele_2") + "_variant").assertIsDisplayed()
+    }
+
+    @Test
+    fun monetPresetAndFollowSystemToggleActivateDynamicAppTheme() {
+        val previousPreset = CapturePalette.preset
+        val previousDynamic = CapturePalette.dynamicColors
+        try {
+            CapturePalette.selectPreset(ThemePreset.Monet)
+            assertTrue(CapturePalette.isMonetActive)
+            CapturePalette.selectPreset(ThemePreset.Leica)
+            CapturePalette.updateDynamicColors(true)
+            assertTrue(CapturePalette.isMonetActive)
+            CapturePalette.updateDynamicColors(false)
+            assertFalse(CapturePalette.isMonetActive)
+        } finally {
+            CapturePalette.selectPreset(previousPreset)
+            CapturePalette.updateDynamicColors(previousDynamic)
+        }
+    }
+
+    @Test
+    fun monitorPanelAndFocusControlsDismissOnSwipeDown() {
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                Box(Modifier.fillMaxWidth()) {
+                    MonitorPanel(
+                        state = CaptureUiState(capabilities = CaptureFixtures.baseline()),
+                        dispatch = {},
+                        modifier = Modifier,
+                        onClose = { actions += ToggleMonitorPanel }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag(CaptureTestTags.MONITOR_PANEL)
+            .assertIsDisplayed()
+            .performTouchInput { swipeDown(startY = top + 20f, endY = bottom - 20f) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertTrue(actions.contains(ToggleMonitorPanel))
+    }
+
+    @Test
+    fun focusBottomControlsDismissOnSwipeDown() {
+        val actions = mutableListOf<CaptureAction>()
+        compose.setContent {
+            CaptureTheme {
+                Box(Modifier.fillMaxWidth()) {
+                    FocusBottomControls(
+                        state = CaptureUiState(capabilities = CaptureFixtures.baseline()),
+                        dispatch = { actions += it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("focus_bottom_panel")
+                            .swipeDownToDismiss { actions += CloseFocusSelector }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("focus_bottom_panel")
+            .assertIsDisplayed()
+            .performTouchInput { swipeDown() }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertTrue(actions.contains(CloseFocusSelector))
+    }
+}

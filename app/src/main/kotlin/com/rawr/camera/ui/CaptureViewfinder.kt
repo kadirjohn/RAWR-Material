@@ -237,22 +237,47 @@ internal fun CaptureViewfinder(
                                 }
                             }
                         }.pointerInput(swipePx, openSwipePx, state.orientation) {
-                            // Swipe down from the top third opens the top sheet, swipe up closes it. In landscape
-                            // "down" as the phone is held runs from the screen's right edge to the left.
+                            // Swipe down anywhere on the viewfinder closes any open slider or mini popup;
+                            // when nothing is open, a downward swipe from the top third opens the top sheet
+                            // and an upward swipe closes it.
                             val landscape = state.orientation == Orientation.Landscape
                             var travel = 0f
                             var fromTop = false
+                            var handled = false
                             val onStart = { start: Offset ->
                                 travel = 0f
+                                handled = false
                                 fromTop = if (landscape) start.x > size.width * 2f / 3f else start.y < size.height / 3f
                             }
                             val onDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, d: Float ->
                                     travel += d
-                                    if (fromTop && travel > openSwipePx && !quickPanelOpen) {
-                                        quickPanelOpen = true
-                                        haptics.selection()
-                                    } else if (travel < -swipePx && quickPanelOpen) {
+                                    if (!handled && travel > swipePx) {
+                                        val dismissed = when {
+                                            SliderBar.spec != null -> {
+                                                SliderBar.close()
+                                                true
+                                            }
+                                            TeleZoomSheetState.open && !TeleZoomSheetState.alwaysOnNow -> {
+                                                TeleZoomSheetState.open = false
+                                                true
+                                            }
+                                            quickPanelOpen -> {
+                                                quickPanelOpen = false
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                        if (dismissed) {
+                                            handled = true
+                                            haptics.selection()
+                                        } else if (fromTop && travel > openSwipePx && !quickPanelOpen) {
+                                            quickPanelOpen = true
+                                            handled = true
+                                            haptics.selection()
+                                        }
+                                    } else if (!handled && travel < -swipePx && quickPanelOpen) {
                                         quickPanelOpen = false
+                                        handled = true
                                         haptics.selection()
                                     }
                                     change.consume()
@@ -435,34 +460,76 @@ internal fun CaptureViewfinder(
         Box(controlFrameModifier.zIndex(5f)) {
             val ruler: @Composable (Modifier) -> Unit = { anchor ->
                 Box(anchor) {
-                    SliderBarView(visible = canShowRuler)
+                    SliderBarView(visible = canShowRuler, orientation = state.orientation)
                     CapturePanelVisibility(showTeleRuler) {
                         TeleZoomSheet(state, dispatch, Modifier.fillMaxWidth())
                     }
                 }
             }
-            if (state.orientation == Orientation.Landscape) {
+            if (PanelPlace.sideways) {
                 Box(Modifier.fillMaxSize().turnedPanel().padding(horizontal = 8.dp)) {
                     val besideControls = if (DeviceLandscapeSide.turnDegrees > 0f) Alignment.CenterEnd
                         else Alignment.CenterStart
                     ruler(Modifier.align(besideControls).width(240.dp))
                 }
             } else {
-                val bottom = if (bottomSlotInside) with(density) { bottomStackPx.toDp() } + 4.dp else 8.dp
-                ruler(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = bottom))
+                val bottom = if (bottomSlotInside) with(density) { bottomStackPx.toDp() } else 0.dp
+                ruler(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom))
             }
         }
 
         if (popupOpen) {
             // Focus bottom controls sit above the scrim (z21 vs z20) so they stay
-            // interactive; taps on the image area still dismiss. Modal palettes
-            // keep full coverage.
+            // interactive; taps or downward swipes anywhere on the image area dismiss.
             var scrimCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
             Box(
                 Modifier
                     .matchParentSize()
                     .zIndex(20f)
                     .onGloballyPositioned { scrimCoords = it }
+                    .pointerInput(
+                        state.focus.selectorOpen,
+                        state.monitorPanelOpen,
+                        state.whiteBalancePanelOpen,
+                        state.orientation
+                    ) {
+                        val landscape = state.orientation == Orientation.Landscape
+                        var dragTravel = 0f
+                        var dragHandled = false
+                        val handleSwipeDown = { delta: Float ->
+                            dragTravel += delta
+                            if (!dragHandled && dragTravel > swipePx) {
+                                dragHandled = true
+                                if (state.focus.selectorOpen) dispatch(CloseFocusSelector)
+                                if (state.monitorPanelOpen) dispatch(ToggleMonitorPanel)
+                                if (state.whiteBalancePanelOpen) dispatch(ToggleWhiteBalancePanel)
+                                haptics.selection()
+                            }
+                        }
+                        if (landscape) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    dragTravel = 0f
+                                    dragHandled = false
+                                },
+                                onHorizontalDrag = { change, dx ->
+                                    handleSwipeDown(-dx)
+                                    change.consume()
+                                }
+                            )
+                        } else {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    dragTravel = 0f
+                                    dragHandled = false
+                                },
+                                onVerticalDrag = { change, dy ->
+                                    handleSwipeDown(dy)
+                                    change.consume()
+                                }
+                            )
+                        }
+                    }
                     .pointerInput(
                         state.focus.selectorOpen,
                         state.monitorPanelOpen,
@@ -493,46 +560,33 @@ internal fun CaptureViewfinder(
                     // Scrolls rather than clipping its last row: the stack is taller than a short
                     // control frame once VF CONTROLS carries the lens bar options.
                     Column(
-                        paletteModifier.verticalScroll(rememberScrollState()),
+                        paletteModifier.swipeDownToDismiss { dispatch(ToggleMonitorPanel) }.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        MonitorPanel(state, dispatch, Modifier)
+                        MonitorPanel(state, dispatch, Modifier, onClose = { dispatch(ToggleMonitorPanel) })
                         if (quick.eyeControls) {
                             VfControlsPanel(quick, state.orientation, onQuickEvent)
                         }
                     }
                 }
-                // U5: with the values under the picture the portrait WB strip opens in the controls' room (CompactStripStack).
-                // U6: held sideways the panel beside the picture holds it too (CaptureLayout landscapePanel).
+                // Landscape WB opens as a turned top-bar palette beside the picture; portrait uses the
+                // native Material 3 ModalBottomSheet ([WhiteBalanceSheet]).
                 CapturePanelVisibility(
-                    state.whiteBalancePanelOpen && !PanelPlace.below,
-                    modifier = if (state.orientation == Orientation.Landscape) Modifier.matchParentSize()
-                        else Modifier.align(Alignment.BottomCenter),
-                    fromTop = state.orientation == Orientation.Landscape
+                    state.whiteBalancePanelOpen && state.orientation == Orientation.Landscape,
+                    modifier = Modifier.matchParentSize(),
+                    fromTop = true
                 ) {
-                    if (state.orientation == Orientation.Landscape) {
-                        Box(Modifier.fillMaxSize()) { WhiteBalancePanel(state, dispatch, paletteModifier) }
-                    } else {
-                        // Rawr 17U fork: portrait WB as a strip just above the exposure row (WhiteBalanceSheet.kt).
-                        WhiteBalanceSheet(
+                    Box(Modifier.fillMaxSize()) {
+                        WhiteBalancePanel(
                             state,
                             dispatch,
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = CaptureDimens.ViewfinderHorizontalPadding,
-                                    end = CaptureDimens.ViewfinderHorizontalPadding,
-                                    // The exposure row under the picture (regrouped screen): the strip sits at
-                                    // the picture's bottom edge, not above a row that is no longer there.
-                                    bottom = if (bottomSlotInside) {
-                                        CaptureDimens.ViewfinderBottomPadding + StripDimens.ParamRowHeight +
-                                            CaptureDimens.ControlGap
-                                    } else {
-                                        CaptureDimens.ControlGap
-                                    }
-                                )
+                            paletteModifier,
+                            onClose = { dispatch(ToggleWhiteBalancePanel) }
                         )
                     }
+                }
+                if (state.whiteBalancePanelOpen && state.orientation != Orientation.Landscape) {
+                    WhiteBalanceSheet(state, dispatch)
                 }
             }
         }
@@ -552,12 +606,12 @@ internal fun CaptureViewfinder(
                 // Landscape: turned a quarter, along the right edge (the top as the phone is held), from the top.
                 modifier = if (state.orientation == Orientation.Landscape)
                     Modifier.align(Alignment.TopEnd).padding(end = 6.dp, top = 6.dp)
-                else Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 6.dp, end = 6.dp)
+                else Modifier.align(Alignment.TopCenter)
             ) {
-                // Portrait: full width; the compact scopes move down below it (scopeTopInset).
+                // Portrait: full-width shade docked flush under the top bar; the compact scopes move down below it.
                 val frameWidth = slotFrame?.width ?: with(density) { viewfinderSize.width.toDp() }
                 val sheetWidth = if (state.orientation == Orientation.Landscape) 320.dp
-                else (frameWidth - 12.dp).coerceAtLeast(200.dp)
+                else frameWidth.coerceAtLeast(200.dp)
                 ViewfinderQuickPanel(
                     quick = quick,
                     spotActive = state.spotAe.active,
@@ -604,7 +658,11 @@ internal fun CaptureViewfinder(
             )
             // One status pill for every capture wait, in one place: moving it
             // while it fades out left an empty pill behind.
-            ScrubReadoutOverlay(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+            val scrubBottomPad = if (bottomSlotInside) with(density) { bottomStackPx.toDp() } + 16.dp else 24.dp
+            ScrubReadoutOverlay(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = scrubBottomPad),
+                orientation = state.orientation
+            )
             CaptureStatusNotice(
                 longExposure = state.longExposure,
                 holdActive = state.bracketHoldActive,
@@ -674,7 +732,11 @@ internal fun ViewfinderBottomSlot(
                 // Long-press on the focus area swaps the bottom slot: exposure
                 // rails + AMSI/SHD-HL are hidden and replaced by focus mode
                 // buttons + MF rail. Same slot, same heights, no overlay.
-                FocusBottomControls(state, dispatch, Modifier.fillMaxWidth())
+                FocusBottomControls(
+                    state,
+                    dispatch,
+                    Modifier.fillMaxWidth().swipeDownToDismiss { dispatch(CloseFocusSelector) }
+                )
             } else if (forceCompact || state.captureLayout == CaptureControlLayout.Compact) {
                 // V2: bare WB/SS/ISO/EV strip floats over the preview bottom
                 // (scrimmed for legibility). Focus selector still swaps in

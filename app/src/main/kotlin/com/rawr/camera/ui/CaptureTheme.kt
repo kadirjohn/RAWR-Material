@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.rawr.camera.BuildConfig
@@ -28,47 +30,41 @@ internal fun ExposeTestTags(content: @Composable () -> Unit) {
 
 @Composable
 fun CaptureTheme(content: @Composable () -> Unit) {
-    CapturePalette.init(androidx.compose.ui.platform.LocalContext.current)
+    val context = LocalContext.current
+    CapturePalette.init(context)
+    val dynamicScheme = if (CapturePalette.isMonetActive) {
+        dynamicDarkColorScheme(context).also { CapturePalette.applyMonetScheme(it) }
+    } else null
+    val colorScheme = dynamicScheme ?: darkColorScheme(
+        background = CaptureColors.Background,
+        surface = CaptureColors.Surface,
+        primary = CaptureColors.Accent,
+        onPrimary = CaptureColors.OnAccent,
+        primaryContainer = CaptureColors.Accent,
+        onPrimaryContainer = CaptureColors.OnAccent,
+        secondary = CaptureColors.AccentSoft,
+        onSecondary = androidx.compose.ui.graphics.Color.White,
+        secondaryContainer = CaptureColors.Chip,
+        onSecondaryContainer = androidx.compose.ui.graphics.Color.White,
+        tertiary = CaptureColors.AccentSoft,
+        onTertiary = androidx.compose.ui.graphics.Color.White,
+        tertiaryContainer = CaptureColors.Chip,
+        onTertiaryContainer = androidx.compose.ui.graphics.Color.White,
+        surfaceVariant = CaptureColors.Chip,
+        onSurfaceVariant = CaptureColors.TextSecondary,
+        surfaceContainerLowest = CaptureColors.Background,
+        surfaceContainerLow = CaptureColors.Panel,
+        surfaceContainer = androidx.compose.ui.graphics.Color(0xFF161616),
+        surfaceContainerHigh = CaptureColors.Chip,
+        surfaceContainerHighest = androidx.compose.ui.graphics.Color(0xFF262626),
+        outline = androidx.compose.ui.graphics.Color(0xFF5A5A5A),
+        outlineVariant = CaptureColors.Outline,
+        error = CaptureColors.Danger,
+        onBackground = androidx.compose.ui.graphics.Color(0xFFF4F4F4),
+        onSurface = androidx.compose.ui.graphics.Color(0xFFF4F4F4)
+    )
     MaterialTheme(
-        colorScheme =
-            darkColorScheme(
-                background = CaptureColors.Background,
-                surface = CaptureColors.Surface,
-                primary = CaptureColors.Accent,
-                onPrimary = CaptureColors.OnAccent,
-                primaryContainer = CaptureColors.Accent,
-                onPrimaryContainer = CaptureColors.OnAccent,
-                secondary = CaptureColors.AccentSoft,
-                onSecondary = androidx.compose.ui.graphics.Color.White,
-                secondaryContainer = CaptureColors.Chip,
-                onSecondaryContainer = androidx.compose.ui.graphics.Color.White,
-                tertiary = CaptureColors.AccentSoft,
-                onTertiary = androidx.compose.ui.graphics.Color.White,
-                tertiaryContainer = CaptureColors.Chip,
-                onTertiaryContainer = androidx.compose.ui.graphics.Color.White,
-                surfaceVariant = CaptureColors.Chip,
-                onSurfaceVariant = CaptureColors.TextSecondary,
-                surfaceContainerLowest = CaptureColors.Background,
-                surfaceContainerLow = CaptureColors.Panel,
-                surfaceContainer =
-                    androidx.compose.ui.graphics
-                        .Color(0xFF161616),
-                surfaceContainerHigh = CaptureColors.Chip,
-                surfaceContainerHighest =
-                    androidx.compose.ui.graphics
-                        .Color(0xFF262626),
-                outline =
-                    androidx.compose.ui.graphics
-                        .Color(0xFF5A5A5A),
-                outlineVariant = CaptureColors.Outline,
-                error = CaptureColors.Danger,
-                onBackground =
-                    androidx.compose.ui.graphics
-                        .Color(0xFFF4F4F4),
-                onSurface =
-                    androidx.compose.ui.graphics
-                        .Color(0xFFF4F4F4)
-            ),
+        colorScheme = colorScheme,
         typography =
             Typography(
                 labelSmall = MaterialTheme.typography.labelSmall.copy(fontFamily = CaptureMono),

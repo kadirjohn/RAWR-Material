@@ -1,20 +1,36 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +39,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawr.camera.model.Orientation
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.Close
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * Shared capture-screen UI primitives.
@@ -32,6 +53,108 @@ import com.rawr.camera.model.Orientation
  * Feature compositions (CaptureControls, QuickControls, MonitorPanel, ...)
  * live in their own files.
  */
+
+/**
+ * Dismisses floating sliders and mini popups when swiped downward without interfering with
+ * horizontal slider drags or taps inside the control.
+ */
+@Composable
+internal fun Modifier.swipeDownToDismiss(
+    enabled: Boolean = true,
+    canStart: () -> Boolean = { true },
+    onDismiss: () -> Unit
+): Modifier {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestCanStart by rememberUpdatedState(canStart)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val offsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 24.dp.toPx() }
+    val dismissVelocityPx = with(density) { 280.dp.toPx() }
+    val slideOutPx = with(density) { 64.dp.toPx() }
+
+    LaunchedEffect(enabled) {
+        if (enabled) {
+            offsetY.snapTo(0f)
+        } else {
+            // Keep the dismissed offset until AnimatedVisibility exit completes so it never blinks back.
+            delay(260)
+            offsetY.snapTo(0f)
+        }
+    }
+
+    // Apply pointerInput BEFORE graphicsLayer so translationY never shifts the coordinate space
+    // of incoming pointer deltas or velocity tracking.
+    return this
+        .pointerInput(dismissThresholdPx) {
+            val tracker = VelocityTracker()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (!latestEnabled) return@awaitEachGesture
+                tracker.resetTracking()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                var totalDx = 0f
+                var totalDy = 0f
+                var dragY = 0f
+                var lockedDown = false
+                var abandoned = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (lockedDown) {
+                            change.consume()
+                            val vy = tracker.calculateVelocity().y
+                            if (dragY >= dismissThresholdPx || vy >= dismissVelocityPx) {
+                                scope.launch {
+                                    offsetY.animateTo(slideOutPx, tween(90))
+                                    latestOnDismiss()
+                                }
+                            } else {
+                                scope.launch { offsetY.animateTo(0f, snappySpring()) }
+                            }
+                        }
+                        break
+                    }
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    val delta = change.positionChange()
+                    if (lockedDown) {
+                        change.consume()
+                        dragY = (dragY + delta.y).coerceAtLeast(0f)
+                        val targetY = dragY
+                        scope.launch { offsetY.snapTo(targetY) }
+                    } else if (!abandoned) {
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        val slop = viewConfiguration.touchSlop
+                        when {
+                            abs(totalDx) > slop && abs(totalDx) >= abs(totalDy) * .9f -> abandoned = true
+                            totalDy < -slop -> abandoned = true
+                            totalDy > slop && totalDy > abs(totalDx) * 1.15f -> {
+                                if (latestCanStart()) {
+                                    lockedDown = true
+                                    change.consume()
+                                    dragY = (totalDy - slop).coerceAtLeast(0f)
+                                    val targetY = dragY
+                                    scope.launch { offsetY.snapTo(targetY) }
+                                } else {
+                                    abandoned = true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            val y = offsetY.value
+            if (y > 0f) {
+                translationY = y
+                alpha = (1f - (y / slideOutPx) * .45f).coerceIn(.35f, 1f)
+            }
+        }
+}
 
 @Composable
 internal fun SmallChoice(
@@ -93,7 +216,8 @@ internal fun CompactTopBarPalette(
     trailingWeight: Float,
     leading: @Composable BoxScope.() -> Unit,
     trailing: @Composable BoxScope.() -> Unit,
-    bodyHeight: Dp = CaptureDimens.TopBarPaletteBodyHeight
+    bodyHeight: Dp = CaptureDimens.TopBarPaletteBodyHeight,
+    onClose: (() -> Unit)? = null
 ) {
     val width =
         if (orientation == Orientation.Landscape) {
@@ -104,7 +228,8 @@ internal fun CompactTopBarPalette(
     CaptureTopPanel(
         title = title,
         orientation = orientation,
-        modifier = modifier.width(width)
+        modifier = modifier.width(width),
+        onClose = onClose
     ) {
         Row(
             Modifier.fillMaxWidth().height(bodyHeight),
@@ -116,7 +241,7 @@ internal fun CompactTopBarPalette(
                 Modifier
                     .width(1.dp)
                     .fillMaxHeight()
-                    .background(CaptureColors.Line)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
             )
             Box(Modifier.weight(trailingWeight).fillMaxHeight(), content = trailing)
         }
@@ -162,6 +287,7 @@ internal fun CaptureTopPanel(
     title: String,
     orientation: Orientation,
     modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -169,20 +295,38 @@ internal fun CaptureTopPanel(
             modifier
                 .padding(10.dp)
                 .widthIn(max = 360.dp)
-                .uprightPanelInLandscape(orientation),
-        shape = CaptureSheetShape,
-        color = CaptureFlat.sheet,
-        border = BorderStroke(.75.dp, CaptureSheetEdge),
-        shadowElevation = 4.dp
+                .uprightPanelInLandscape(orientation)
+                .then(
+                    if (onClose != null) Modifier.swipeDownToDismiss(onDismiss = onClose)
+                    else Modifier
+                ),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .24f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(
-                title,
-                fontFamily = CaptureMono,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 10.sp,
-                letterSpacing = 1.2.sp
-            )
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
             content()
         }
     }

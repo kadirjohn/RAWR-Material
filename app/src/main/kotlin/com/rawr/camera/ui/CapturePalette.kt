@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 /** Theme presets: LEICA is today's palette; the others only swap the two accents. */
 internal enum class ThemePreset(val label: String, val accent: Long, val accentSoft: Long) {
     Leica("LEICA", 0xFFE2001A, 0xFFFF4D5E),
+    Monet("MONET", 0xFFA8C7FA, 0xFFD3E3FD),
     Mono("MONO", 0xFFEDEDED, 0xFFBDBDBD),
     Steel("STEEL", 0xFF7F9BB3, 0xFFA9BED0),
     Sage("SAGE", 0xFF8FA88A, 0xFFB3C7AE),
@@ -50,6 +51,10 @@ internal object CapturePalette {
     var preset by mutableStateOf(ThemePreset.Leica)
         private set
     private val overrides = mutableStateMapOf<ThemeColor, Color>()
+    private val monetColors = mutableStateMapOf<ThemeColor, Color>()
+    var dynamicColors by mutableStateOf(false)
+        private set
+    val isMonetActive: Boolean get() = dynamicColors || preset == ThemePreset.Monet
     var buttonShape by mutableStateOf(ButtonShapeStyle.Square)
         private set
     /** Boxes behind viewfinder values and buttons ("ornaments"); off = text with shadow only. */
@@ -64,6 +69,22 @@ internal object CapturePalette {
     /** Surfaces of the capture screen's controls (Settings › Control Style › Surfaces). */
     var surface by mutableStateOf(SurfaceStyle.MatteDark)
         private set
+
+    fun updateDynamicColors(enabled: Boolean) {
+        dynamicColors = enabled
+    }
+
+    fun applyMonetScheme(scheme: androidx.compose.material3.ColorScheme) {
+        fun setIfChanged(key: ThemeColor, color: Color) {
+            if (monetColors[key] != color) monetColors[key] = color
+        }
+        setIfChanged(ThemeColor.Accent, scheme.primary)
+        setIfChanged(ThemeColor.AccentSoft, androidx.compose.ui.graphics.lerp(scheme.primary, Color.White, .18f))
+        setIfChanged(ThemeColor.Background, scheme.surfaceContainerLowest)
+        setIfChanged(ThemeColor.Panel, scheme.surfaceContainerLow)
+        setIfChanged(ThemeColor.Chip, scheme.surfaceContainerHigh)
+        setIfChanged(ThemeColor.TextSecondary, scheme.onSurfaceVariant)
+    }
 
     /** Corner shape for viewfinder buttons; [squareRadius] is the control's own radius in SQUARE. */
     fun shape(squareRadius: androidx.compose.ui.unit.Dp = 10.dp): androidx.compose.ui.graphics.Shape = when (buttonShape) {
@@ -85,7 +106,10 @@ internal object CapturePalette {
     fun updateTapSliderBar(v: Boolean) { tapSliderBar = v; save() }
     fun updateSurface(v: SurfaceStyle) { surface = v; save() }
 
-    fun color(c: ThemeColor): Color = overrides[c] ?: Color(defaultFor(preset, c))
+    fun color(c: ThemeColor): Color {
+        if (isMonetActive) monetColors[c]?.let { return it }
+        return overrides[c] ?: Color(defaultFor(preset, c))
+    }
 
     fun defaultFor(p: ThemePreset, c: ThemeColor): Long = when (c) {
         ThemeColor.Accent -> p.accent
@@ -95,7 +119,10 @@ internal object CapturePalette {
 
     fun init(context: Context) {
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences("rawr_theme", Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        dynamicColors = app.getSharedPreferences("rawr_settings_appearance", Context.MODE_PRIVATE)
+            .getBoolean("followSystem", false)
+        val p = app.getSharedPreferences("rawr_theme", Context.MODE_PRIVATE)
         prefs = p
         preset = p.getString(KEY_PRESET, null)?.let { name -> ThemePreset.entries.firstOrNull { it.name == name } }
             ?: ThemePreset.Leica

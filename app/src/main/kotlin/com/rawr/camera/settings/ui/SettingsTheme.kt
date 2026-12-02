@@ -27,6 +27,7 @@ internal class SettingsAppearance(private val preferences: SharedPreferences) {
     fun setDynamicColor(enabled: Boolean) {
         followSystem = enabled
         preferences.edit { putBoolean("followSystem", enabled) }
+        CapturePalette.updateDynamicColors(enabled)
     }
 }
 
@@ -39,8 +40,12 @@ internal fun SettingsTheme(content: @Composable () -> Unit) {
         SettingsAppearance(context.getSharedPreferences("rawr_settings_appearance", android.content.Context.MODE_PRIVATE))
     }
     CapturePalette.init(context)
+    val useDynamic = appearance.followSystem || CapturePalette.isMonetActive
+    val dynamicScheme = if (useDynamic) {
+        dynamicDarkColorScheme(context).also { CapturePalette.applyMonetScheme(it) }
+    } else null
     val accent = CaptureColors.Accent
-    val scheme = if (appearance.followSystem) dynamicDarkColorScheme(context) else darkColorScheme(
+    val scheme = dynamicScheme ?: darkColorScheme(
         primary = lerp(accent, Color.White, .40f),
         onPrimary = Color(0xFF241C1D),
         primaryContainer = lerp(Color(0xFF252228), accent, .32f),
