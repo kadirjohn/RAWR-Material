@@ -4,11 +4,15 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 
 import com.rawr.camera.i18n.tr
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation as GestureOrientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -390,14 +395,34 @@ internal fun CompactParamShell(
             ScrubReadout.publish(testTag, tr(title), valueText, scaleLabels, scaleIndex, fractionalOffset)
         }
     }
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
     var pressed by remember { mutableStateOf(false) }
     val active = scrubbing || SliderBar.spec?.tag == testTag
     val emphasis by animateFloatAsState(
         if (active) 1f else if (pressed) .60f else 0f,
-        snappySpring(), label = "camera value emphasis"
+        expressiveFastSpring(), label = "camera value emphasis"
+    )
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.94f else 1f,
+        expressiveFastSpring(), label = "camera cell press scale"
+    )
+    val oneLine = LocalCompactParamOneLine.current
+    val labelled = ValuesBelowPicture.enabled && oneLine
+    val cellShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val cellBg by animateColorAsState(
+        when {
+            !labelled -> Color.Transparent
+            active -> colorScheme.primaryContainer
+            locked -> colorScheme.secondaryContainer
+            pressed -> colorScheme.surfaceContainerHigh
+            else -> Color.Transparent
+        }, captureColorSpec(), label = "camera parameter bg"
     )
     val labelColor by animateColorAsState(
         when {
+            labelled && active -> colorScheme.onPrimaryContainer
+            labelled && locked -> colorScheme.primary
+            labelled -> colorScheme.onSurfaceVariant
             active || pressed -> Color.White.copy(alpha = .87f)
             locked -> CaptureColors.AccentSoft
             else -> Color.White.copy(alpha = .54f)
@@ -405,24 +430,46 @@ internal fun CompactParamShell(
     )
     val valueColor by animateColorAsState(
         when {
+            labelled && active -> colorScheme.onPrimaryContainer
+            labelled && locked -> colorScheme.onSecondaryContainer
+            labelled && pressed -> colorScheme.onSurface
+            labelled -> colorScheme.onSurface.copy(alpha = .92f)
             active || pressed -> Color.White
             locked -> Color.White.copy(alpha = .94f)
             else -> Color.White.copy(alpha = .78f)
         }, captureColorSpec(), label = "camera parameter value"
     )
-    val lockDot by animateFloatAsState(if (locked) 1f else 0f, snappySpring(), label = "camera parameter lock")
-    val oneLine = LocalCompactParamOneLine.current
-    val labelled = ValuesBelowPicture.enabled && oneLine
+    val lockDot by animateFloatAsState(if (locked) 1f else 0f, expressiveSpatialSpring(), label = "camera parameter lock")
     var cellWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val narrow = with(LocalDensity.current) { cellWidthPx > 0 && cellWidthPx.toDp() < 68.dp }
     val valueMotion = Modifier.graphicsLayer {
-        scaleX = 1f + emphasis * .13f
+        scaleX = 1f + emphasis * .08f
         scaleY = scaleX
-        translationY = -1.dp.toPx() * emphasis
+        translationY = -0.5.dp.toPx() * emphasis
+    }
+    val cellTextStyle = if (labelled) {
+        TextStyle(fontFeatureSettings = "tnum")
+    } else {
+        ViewfinderTextStyle
+    }
+    val cleanTitle = when (title.uppercase()) {
+        "SS", "SHUTTER" -> "Shutter"
+        "ISO" -> "ISO"
+        "EV" -> "EV"
+        "WB" -> "WB"
+        "TELE" -> "Tele"
+        else -> title
     }
 
     Box(
         modifier
+            .graphicsLayer {
+                if (labelled) {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+            }
+            .then(if (labelled) Modifier.background(cellBg, cellShape) else Modifier)
             .testTag(testTag)
             .systemGestureExclusion()
             .observeScrub(testTag) { pressed = it }
@@ -433,78 +480,78 @@ internal fun CompactParamShell(
         if (labelled) {
             val kept = PanelPlace.keptLandscape && valueText.contains(' ') && valueText.length > 7
             val splitParts = if (kept) valueText.split(' ', limit = 2) else null
+            val keptRotation by animateFloatAsState(
+                targetValue = if (PanelPlace.keptLandscape) DeviceLandscapeSide.turnDegrees else 0f,
+                animationSpec = panelSpring(),
+                label = "compactCellRotation"
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
                 modifier = if (PanelPlace.keptLandscape) {
-                    Modifier.fillMaxSize().turnedPanel().padding(horizontal = 1.dp)
+                    Modifier.fillMaxSize().turnedPanel(angle = keptRotation).padding(horizontal = 2.dp)
                 } else {
-                    Modifier.padding(horizontal = 4.dp)
+                    Modifier.graphicsLayer { rotationZ = keptRotation }.padding(horizontal = 3.dp)
                 }
             ) {
                 Text(
-                    tr(if (title == "SS") "SHUTTER" else title).uppercase(),
+                    tr(cleanTitle),
                     color = labelColor,
-                    fontFamily = CaptureMono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 8.sp,
-                    lineHeight = 9.5.sp,
-                    letterSpacing = if (PanelPlace.keptLandscape) .2.sp else .65.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (PanelPlace.keptLandscape) 11.sp else 9.5.sp,
+                    lineHeight = if (PanelPlace.keptLandscape) 12.5.sp else 11.sp,
                     maxLines = 1,
-                    style = ViewfinderTextStyle
+                    style = cellTextStyle
                 )
                 if (splitParts != null && splitParts.size == 2) {
                     Text(
                         splitParts[0],
                         color = valueColor,
-                        fontFamily = CaptureMono,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        lineHeight = 11.5.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 13.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 1,
                         softWrap = false,
-                        style = ViewfinderTextStyle,
+                        style = cellTextStyle,
                         modifier = valueMotion
                     )
                     Text(
                         splitParts[1],
-                        color = valueColor.copy(alpha = .88f),
-                        fontFamily = CaptureMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 9.5.sp,
-                        lineHeight = 10.5.sp,
+                        color = valueColor.copy(alpha = .90f),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        lineHeight = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 1,
                         softWrap = false,
-                        style = ViewfinderTextStyle,
+                        style = cellTextStyle,
                         modifier = valueMotion
                     )
                 } else {
                     Text(
                         valueText,
                         color = valueColor,
-                        fontFamily = CaptureMono,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                         fontSize = when {
                             narrow && valueText.length > 7 -> 9.5.sp
-                            PanelPlace.keptLandscape -> 11.sp
+                            PanelPlace.keptLandscape -> 13.sp
                             else -> 12.sp
                         },
-                        lineHeight = if (PanelPlace.keptLandscape) 12.5.sp else 14.sp,
+                        lineHeight = if (PanelPlace.keptLandscape) 14.5.sp else 14.sp,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        style = ViewfinderTextStyle,
+                        style = cellTextStyle,
                         modifier = valueMotion
                     )
                 }
             }
-            if (locked || lockDot > 0f) {
+            if (locked || lockDot > 0.01f) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).size(3.dp)
+                    Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).size(4.5.dp)
                         .graphicsLayer { scaleX = lockDot; scaleY = lockDot }
-                        .background(CaptureColors.AccentSoft, androidx.compose.foundation.shape.CircleShape)
+                        .background(colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
                 )
             }
         } else if (oneLine) {
@@ -589,6 +636,157 @@ internal fun CompactParamShell(
     }
 }
 
+/**
+ * Shared Material 3 Expressive morphing capture toggle button used by Look, HDR+, and Film
+ * flanking the shutter: full circle (idle) ↔ 15dp squircle (active), bounded ripple, spring
+ * press squish, tap icon micro-pop, and clean caption underneath.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ExpressiveCaptureToggleButton(
+    icon: ImageVector,
+    caption: String,
+    active: Boolean,
+    testTag: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    modifiedDot: Boolean = false,
+    semanticsRole: Role = Role.Button,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null
+) {
+    val haptics = LocalCaptureHaptics.current
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var tapTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val compactToggle = PanelPlace.sideways || PanelPlace.keptLandscape
+    val boxSize by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (compactToggle) 44.dp else 48.dp,
+        animationSpec = panelSpring(),
+        label = "expressiveToggleSize"
+    )
+    val cornerRadius by rememberExpressiveCornerRadius(
+        active = active,
+        pressed = pressed,
+        inactiveRadius = boxSize / 2,
+        activeRadius = if (compactToggle) 13.dp else 15.dp,
+        pressedRadius = if (compactToggle) 11.dp else 13.dp
+    )
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius)
+    val containerColor by animateColorAsState(
+        targetValue = if (active) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+        animationSpec = captureColorSpec(),
+        label = "expressiveToggleBg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        animationSpec = captureColorSpec(),
+        label = "expressiveToggleIcon"
+    )
+    val captionColor by animateColorAsState(
+        targetValue = if (active) colorScheme.primary else colorScheme.onSurfaceVariant,
+        animationSpec = captureColorSpec(),
+        label = "expressiveToggleCaption"
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = expressiveFastSpring(),
+        label = "expressiveToggleScale"
+    )
+    val dotScale by animateFloatAsState(
+        targetValue = if (modifiedDot) 1f else 0f,
+        animationSpec = expressiveSpatialSpring(),
+        label = "expressiveToggleDot"
+    )
+
+    Column(
+        modifier = modifier.uprightPanelWhenKept(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compactToggle) 2.dp else 3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(boxSize)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(shape)
+                .background(containerColor, shape)
+                .testTag(testTag)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(bounded = true),
+                    role = semanticsRole,
+                    onClick = {
+                        tapTick++
+                        haptics.selection()
+                        onClick()
+                    },
+                    onLongClickLabel = onLongClickLabel,
+                    onLongClick = onLongClick?.let { action ->
+                        {
+                            haptics.longPress()
+                            action()
+                        }
+                    }
+                )
+                .semantics {
+                    this.contentDescription = contentDescription
+                    role = semanticsRole
+                    onClick {
+                        tapTick++
+                        haptics.selection()
+                        onClick()
+                        true
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier
+                    .size(if (compactToggle) 18.dp else 20.dp)
+                    .animateIconPopOnTap(tapTick)
+            )
+            if (dotScale > 0.01f) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(6.dp)
+                        .graphicsLayer {
+                            scaleX = dotScale
+                            scaleY = dotScale
+                        }
+                        .background(
+                            if (active) colorScheme.onPrimaryContainer else colorScheme.primary,
+                            androidx.compose.foundation.shape.CircleShape
+                        )
+                )
+            }
+        }
+        Text(
+            text = tr(caption),
+            color = captionColor,
+            fontSize = if (compactToggle) 10.sp else 10.5.sp,
+            lineHeight = if (compactToggle) 11.5.sp else 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .widthIn(max = if (compactToggle) 54.dp else 62.dp)
+                .height(if (compactToggle) 13.dp else 14.dp)
+        )
+    }
+}
+
 @Composable
 internal fun CompactSidePill(
     icon: ImageVector,
@@ -601,61 +799,16 @@ internal fun CompactSidePill(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
-    val haptics = LocalCaptureHaptics.current
-    val contentColor by animateColorAsState(
-        if (active) CaptureColors.OnAccent else Color.White.copy(alpha = .7f),
-        captureColorSpec(), label = "pill label"
+    ExpressiveCaptureToggleButton(
+        icon = icon,
+        caption = label,
+        active = active,
+        testTag = testTag,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        semanticsRole = Role.Switch,
+        onLongClick = onLongClick,
+        onLongClickLabel = onLongClickLabel
     )
-    // Boxed toggle (matches the lens buttons): dark when off, solid Leica red when on.
-    val shape = CapturePalette.shape()
-    Box(
-        modifier
-            .widthIn(min = 52.dp)
-            .height(52.dp)
-            .animatedCapturePill(active, shape)
-            .testTag(testTag)
-            .captureCombinedClickable(
-                shape = CapturePillRippleShape,
-                role = Role.Button,
-                onClick = {
-                    haptics.selection()
-                    onClick()
-                },
-                onLongClickLabel = onLongClickLabel,
-                onLongClick =
-                    onLongClick?.let { action ->
-                        {
-                            haptics.longPress()
-                            action()
-                        }
-                    }
-            )
-            .semantics {
-                this.contentDescription = contentDescription
-                role = Role.Switch
-                onClick {
-                    haptics.selection()
-                    onClick()
-                    true
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).uprightWhenKept()
-        ) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
-            Text(
-                tr(label),
-                color = contentColor,
-                fontFamily = CaptureMono,
-                fontWeight = FontWeight.Bold,
-                fontSize = 8.sp,
-                letterSpacing = .5.sp,
-                maxLines = 1
-            )
-        }
-    }
 }

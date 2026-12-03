@@ -116,18 +116,6 @@ internal fun PhysicalCaptureLayout(
     val cleanNow = androidx.compose.runtime.rememberUpdatedState(cleanRecording)
     val cleanAlpha by animateFloatAsState(if (cleanRecording) 0f else 1f, tween(150), label = "recordingClean")
     BoxWithConstraints(modifier) {
-        // Reserve the shutter/record area and both monitors before sizing the
-        // 3:4 viewfinder. A short display must not push the readout below nav.
-        val controlsHeight = if (state.captureLayout == CaptureControlLayout.Compact) {
-            CaptureDimens.CompactVideoControlsMinimumHeight
-        } else {
-            CaptureDimens.VideoControlsClassicHeight
-        }
-        // Rawr 17U fork: with the values under the picture, the readout row above it goes (its figures repeat the
-        // exposure row's) and that height, plus the slack under the mode strip, holds the exposure row instead.
-        val valuesBelow = compactControls && ValuesBelowPicture.enabled
-        // Rawr 17U fork: "Keep the bottom layout in landscape" (LandscapeLayoutSettings, asked for by KavasCr) keeps
-        // the portrait arrangement held sideways, with only the labels turned: no panel beside the picture.
         val layoutContext = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.remember(layoutContext) {
             com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext)
@@ -135,8 +123,17 @@ internal fun PhysicalCaptureLayout(
             true
         }
         val keepBottom = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout
-        // U5: an open FILM / LOOK sheet takes the tiles' and the lens row's room.
         val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
+        val keptLandscapeNow = compactControls && ValuesBelowPicture.enabled && keepBottom && landscape
+        // Reserve the shutter/record area and both monitors before sizing the
+        // 3:4 viewfinder. In keptLandscape the rotated lens/shutter rows need a little more vertical room so
+        // Photo/Video mode strip and lens pills never clip.
+        val controlsHeight = when {
+            keptLandscapeNow -> CaptureDimens.CompactVideoControlsMinimumHeight + 18.dp
+            state.captureLayout == CaptureControlLayout.Compact -> CaptureDimens.CompactVideoControlsMinimumHeight
+            else -> CaptureDimens.VideoControlsClassicHeight
+        }
+        val valuesBelow = compactControls && ValuesBelowPicture.enabled
         val landscapePanel = valuesBelow && !keepBottom && landscape
         androidx.compose.runtime.SideEffect {
             PanelPlace.below = valuesBelow
@@ -168,7 +165,10 @@ internal fun PhysicalCaptureLayout(
                 // U4: the time code and the recording's figures in place of the top row.
                 RecordingTopBar(videoControls)
             } else if (cleanRecording) {
-                Spacer(Modifier.fillMaxWidth().height(CaptureDimens.TopBarHeight).background(CaptureColors.Surface))
+                Spacer(
+                    Modifier.fillMaxWidth().height(CaptureDimens.TopBarHeight)
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
+                )
             } else {
                 Box(Modifier.graphicsLayer { alpha = cleanAlpha }) {
                     CaptureTopBar(state, dispatch, onOpenSettings, videoLocked = videoLocked,
@@ -224,23 +224,26 @@ internal fun PhysicalCaptureLayout(
                     showExposure = quick.showExposure && !cleanRecording,
                     lightMeterEnabled = quick.lightMeterEnabled && !cleanRecording
                 )
-                CaptureViewfinder(
-                    state = state,
-                    dispatch = dispatch,
-                    preview = preview,
-                    renderProfiles = renderProfiles.copy(locked = isVideo && videoLocked),
-                    onSelectRenderProfile = onSelectRenderProfile,
-                    modifier = Modifier.viewfinderFrame(bleedRatio, viewfinderWidth)
-                        .align(Alignment.TopCenter),
-                    slotFrame = photoFrame,
-                    forceCompact = isVideo,
-                    forceTonemapStrip = isVideo,
-                    filmQuick = filmQuick,
-                    onFilmEvent = onFilmEvent,
-                    quick = viewfinderQuick,
-                    onQuickEvent = onQuickEvent,
-                    bottomSlotInside = !valuesBelow
-                )
+                // Square full-corner optics frame (no squircle cropping at viewfinder edges).
+                androidx.compose.runtime.CompositionLocalProvider(LocalViewfinderCornerRadius provides 0.dp) {
+                    CaptureViewfinder(
+                        state = state,
+                        dispatch = dispatch,
+                        preview = preview,
+                        renderProfiles = renderProfiles.copy(locked = isVideo && videoLocked),
+                        onSelectRenderProfile = onSelectRenderProfile,
+                        modifier = Modifier.viewfinderFrame(bleedRatio, viewfinderWidth)
+                            .align(Alignment.TopCenter),
+                        slotFrame = photoFrame,
+                        forceCompact = isVideo,
+                        forceTonemapStrip = isVideo,
+                        filmQuick = filmQuick,
+                        onFilmEvent = onFilmEvent,
+                        quick = viewfinderQuick,
+                        onQuickEvent = onQuickEvent,
+                        bottomSlotInside = !valuesBelow
+                    )
+                }
                 if (isVideo && videoControls.recording && !valuesBelow) {
                     VideoRecordTimer(
                         status = videoControls.status,
@@ -313,13 +316,20 @@ internal fun PhysicalCaptureLayout(
                         }
                     }
                 }
+                val deckOverlay = bleedRatio != null
+                val deckColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow
                 if (landscapePanel) {
                     val upright = state.copy(orientation = com.rawr.camera.model.Orientation.Portrait)
+                    androidx.compose.runtime.CompositionLocalProvider(LocalDeckOverlay provides deckOverlay) {
                     Column(Modifier.fillMaxSize()) {
                         Spacer(Modifier.height(photoFrame.height))
                         Box(
                             Modifier.fillMaxWidth().weight(1f)
-                                .background(if (bleedRatio != null) Color.Transparent else CaptureColors.Surface)
+                                .background(
+                                    if (deckOverlay) Color.Transparent else deckColor,
+                                    if (deckOverlay) androidx.compose.ui.graphics.RectangleShape
+                                    else androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                                )
                         ) {
                             Column(
                                 Modifier.turnedPanel().padding(vertical = 6.dp),
@@ -380,32 +390,44 @@ internal fun PhysicalCaptureLayout(
                             }
                         }
                     }
+                    }
                 } else {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalDeckOverlay provides (deckOverlay || !valuesBelow)) {
                     Column(Modifier.fillMaxSize()) {
-                        Spacer(Modifier.height(photoFrame.height + valuesReserve))
-                        CaptureControls(
-                            state = state,
-                            dispatch = dispatch,
-                            latestImageUri = latestImageUri,
-                            onOpenLatestImage = onOpenLatestImage,
-                            onOpenRenderer = onOpenRenderer,
-                            onOpenFilmSimSettings = onOpenFilmSimSettings,
-                            onOpenMultiframeSettings = onOpenMultiframeSettings,
-                            onOpenLensSettings = onOpenLensSettings,
-                            dcp = quick.dcps.firstOrNull { it.lensId == state.selectedLensId },
-                            onSelectDcp = { file -> onQuickEvent(CaptureQuickEvent.SelectDcp(state.selectedLensId, file)) },
-                            videoControls = videoControls,
-                            onToggleVideoRecording = onToggleVideoRecording,
-                            overlay = bleedRatio != null,
-                            tight = valuesBelow,
-                            panelOpen = panelOpen,
-                            selectorsAlpha = cleanAlpha,
-                            modifier = if (compactControls) {
-                                Modifier.fillMaxWidth().weight(1f)
-                            } else {
-                                Modifier.fillMaxWidth().height(CaptureDimens.VideoControlsClassicHeight)
+                        Spacer(Modifier.height(photoFrame.height))
+                        androidx.compose.material3.Surface(
+                            color = if (deckOverlay) Color.Transparent else deckColor,
+                            shape = if (deckOverlay) androidx.compose.ui.graphics.RectangleShape
+                            else androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            Column(Modifier.fillMaxSize()) {
+                                if (valuesReserve > 0.dp) Spacer(Modifier.height(valuesReserve))
+                                CaptureControls(
+                                    state = state,
+                                    dispatch = dispatch,
+                                    latestImageUri = latestImageUri,
+                                    onOpenLatestImage = onOpenLatestImage,
+                                    onOpenRenderer = onOpenRenderer,
+                                    onOpenFilmSimSettings = onOpenFilmSimSettings,
+                                    onOpenMultiframeSettings = onOpenMultiframeSettings,
+                                    onOpenLensSettings = onOpenLensSettings,
+                                    dcp = quick.dcps.firstOrNull { it.lensId == state.selectedLensId },
+                                    onSelectDcp = { file -> onQuickEvent(CaptureQuickEvent.SelectDcp(state.selectedLensId, file)) },
+                                    videoControls = videoControls,
+                                    onToggleVideoRecording = onToggleVideoRecording,
+                                    overlay = true,
+                                    tight = valuesBelow,
+                                    panelOpen = panelOpen,
+                                    selectorsAlpha = cleanAlpha,
+                                    modifier = if (compactControls) {
+                                        Modifier.fillMaxWidth().weight(1f)
+                                    } else {
+                                        Modifier.fillMaxWidth().height(CaptureDimens.VideoControlsClassicHeight)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                     // U5: drawn after the controls, so a sheet that takes the lens row's room is not painted over.
                     if (valuesBelow && !sheetOverPicture) {
@@ -435,6 +457,7 @@ internal fun PhysicalCaptureLayout(
                             )
                         }
                     }
+                    }
                 }
             }
             if (landscapePanel) {
@@ -450,10 +473,15 @@ internal fun PhysicalCaptureLayout(
                 // above it shifts between modes.
                 Spacer(
                     Modifier.fillMaxWidth().height(CaptureDimens.MonitorHeight)
-                        .background(CaptureColors.Surface)
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow)
                 )
             }
-            if (!landscapePanel) Spacer(Modifier.height(CaptureDimens.VideoMonitorBottomInset))
+            if (!landscapePanel) {
+                Spacer(
+                    Modifier.fillMaxWidth().height(CaptureDimens.VideoMonitorBottomInset)
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow)
+                )
+            }
         }
     }
 }
@@ -518,11 +546,11 @@ private fun StabilizerEffect(isVideo: Boolean) {
  * Rawr 17U fork, U6: the content laid out in the region's turned size (its width is the region's height) and turned a
  * quarter towards the device's side, so it fills the region and reads upright with the phone held sideways.
  */
-internal fun Modifier.turnedPanel(): Modifier = this.then(
+internal fun Modifier.turnedPanel(angle: Float = DeviceLandscapeSide.turnDegrees): Modifier = this.then(
     Modifier.layout { measurable, constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(h, w))
         layout(w, h) { placeable.place((w - h) / 2, (h - w) / 2) }
-    }.graphicsLayer { rotationZ = DeviceLandscapeSide.turnDegrees }
+    }.graphicsLayer { rotationZ = angle }
 )

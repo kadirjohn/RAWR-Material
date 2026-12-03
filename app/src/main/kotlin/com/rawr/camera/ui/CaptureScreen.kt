@@ -53,7 +53,7 @@ fun CaptureScreen(
         )
     ) {
         CaptureStateHaptics(state)
-        Surface(modifier.fillMaxSize(), color = CaptureColors.Background) {
+        Surface(modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
             PhysicalCaptureLayout(
                 state = state,
                 dispatch = dispatch,

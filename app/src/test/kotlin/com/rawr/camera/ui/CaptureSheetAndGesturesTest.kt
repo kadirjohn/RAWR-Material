@@ -589,4 +589,258 @@ class CaptureSheetAndGesturesTest {
         compose.waitForIdle()
         assertTrue(actions.contains(com.rawr.camera.architecture.SetExposureMode(com.rawr.camera.model.ExposureMode.Manual)))
     }
+
+    @Test
+    fun leicaTonalThemeSetsDistinctPrimaryContainerAndWarmTintedSurfaces() {
+        val previousPreset = CapturePalette.preset
+        val previousDynamic = CapturePalette.dynamicColors
+        var scheme: androidx.compose.material3.ColorScheme? = null
+        try {
+            CapturePalette.selectPreset(ThemePreset.Leica)
+            CapturePalette.updateDynamicColors(false)
+            compose.setContent {
+                CaptureTheme {
+                    scheme = androidx.compose.material3.MaterialTheme.colorScheme
+                }
+            }
+            compose.waitForIdle()
+            val resolved = requireNotNull(scheme)
+            assertEquals(CaptureColors.ViewfinderGround, resolved.background)
+            assertTrue(resolved.primaryContainer != resolved.primary)
+            assertTrue(resolved.surfaceContainerLow.red > resolved.surfaceContainerLow.blue)
+            assertTrue(resolved.surfaceContainerHigh != resolved.surfaceContainerLow)
+        } finally {
+            CapturePalette.selectPreset(previousPreset)
+            CapturePalette.updateDynamicColors(previousDynamic)
+        }
+    }
+
+    @Test
+    fun dynamicUserConfiguredLensLabelsRenderCenteredInUnifiedCapsule() {
+        val lenses = listOf(
+            com.rawr.camera.model.LensCapability(id = "custom_28", displayName = "28mm", group = "g28"),
+            com.rawr.camera.model.LensCapability(id = "custom_85", displayName = "85mm 50MP", group = "g85"),
+            com.rawr.camera.model.LensCapability(id = "custom_macro", displayName = "Macro", group = "gmacro")
+        )
+        val caps = CaptureFixtures.baseline().copy(lenses = lenses)
+        compose.setContent {
+            CaptureTheme {
+                LensGroupSelector(
+                    state = CaptureUiState(
+                        capabilities = caps,
+                        selectedLensId = "custom_85",
+                        lensBarGrouping = com.rawr.camera.settings.model.LensBarGrouping.Grouped
+                    ),
+                    dispatch = {},
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        compose.waitForIdle()
+        listOf("custom_28" to "28mm", "custom_85" to "85mm", "custom_macro" to "Macro").forEach { (id, text) ->
+            val buttonBounds = compose.onNodeWithTag(CaptureTestTags.lens(id))
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val textBounds = compose.onNodeWithText(text)
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(
+                (buttonBounds.left + buttonBounds.right) / 2f,
+                (textBounds.left + textBounds.right) / 2f,
+                2.5f
+            )
+        }
+        compose.onNodeWithText("50MP").assertIsDisplayed()
+    }
+
+    @Test
+    fun topBarExposesAllPhotoAndVideoControlsAndDispatchesActions() {
+        val actions = mutableListOf<CaptureAction>()
+        var mode by mutableStateOf(CaptureMode.Photo)
+        var settingsOpened = 0
+        val caps = CaptureFixtures.baseline()
+        compose.setContent {
+            CaptureTheme {
+                CaptureTopBar(
+                    state = CaptureUiState(capabilities = caps, captureMode = mode),
+                    dispatch = { actions += it },
+                    onOpenSettings = { settingsOpened++ }
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_JPEG).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("topbar_photo_aspect").assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_SELF_TIMER).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_WHITE_BALANCE).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_MONITOR).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_SETTINGS).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertTrue(actions.contains(com.rawr.camera.architecture.CycleOutputFormat))
+        assertTrue(actions.contains(com.rawr.camera.architecture.CycleSelfTimer))
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleWhiteBalancePanel))
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleMonitorPanel))
+        assertEquals(1, settingsOpened)
+
+        mode = CaptureMode.Video
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_RESOLUTION).assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("topbar_video_aspect").assertExists()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_FPS).assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_LOG).assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("topbar_video_codec").assertExists()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_SELF_TIMER).assertExists()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_WHITE_BALANCE).assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_MONITOR).assertIsDisplayed()
+        compose.onNodeWithTag(CaptureTestTags.TOPBAR_SETTINGS).assertIsDisplayed()
+        compose.waitForIdle()
+        assertTrue(actions.contains(com.rawr.camera.architecture.CycleVideoResolution))
+        assertTrue(actions.contains(com.rawr.camera.architecture.CycleVideoFps))
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleVideoLog))
+    }
+
+    @Test
+    fun morphingShutterSideTogglesDispatchMultiframeFilmAndLookSheetState() {
+        val actions = mutableListOf<CaptureAction>()
+        val caps = CaptureFixtures.baseline()
+        LookSheetState.open = false
+        compose.setContent {
+            CaptureTheme {
+                CaptureControls(
+                    state = CaptureUiState(
+                        capabilities = caps,
+                        captureLayout = com.rawr.camera.model.CaptureControlLayout.Compact
+                    ),
+                    dispatch = { actions += it },
+                    latestImageUri = null,
+                    onOpenLatestImage = {},
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(CaptureTestTags.COMPACT_MULTIFRAME).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(CaptureTestTags.COMPACT_FILMSIM).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("capture_look_sheet_button").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleMultiframe))
+        assertTrue(actions.contains(com.rawr.camera.architecture.ToggleFilmSim))
+        assertTrue(LookSheetState.open)
+    }
+
+    @Test
+    fun keptLandscapeShutterTogglesAndTopBarPillsDoNotOverlapOrClip() {
+        val prevKept = PanelPlace.keptLandscape
+        val prevRot = DeviceLandscapeSide.rotationDegrees
+        PanelPlace.keptLandscape = true
+        val caps = CaptureFixtures.baseline()
+        try {
+            DeviceLandscapeSide.rotationDegrees = 90
+            compose.setContent {
+                CaptureTheme {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                        CaptureTopBar(
+                            state = CaptureUiState(
+                                capabilities = caps,
+                                orientation = Orientation.Landscape
+                            ),
+                            dispatch = {},
+                            onOpenSettings = {}
+                        )
+                        CaptureControls(
+                            state = CaptureUiState(
+                                capabilities = caps,
+                                orientation = Orientation.Landscape,
+                                captureLayout = com.rawr.camera.model.CaptureControlLayout.Compact,
+                                experimentalMultiframeEnabled = true,
+                                filmSimEnabled = true
+                            ),
+                            dispatch = {},
+                            latestImageUri = null,
+                            onOpenLatestImage = {},
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+            listOf(90, 270).forEach { rot ->
+                compose.runOnIdle { DeviceLandscapeSide.rotationDegrees = rot }
+                compose.mainClock.advanceTimeBy(600)
+                compose.waitForIdle()
+                val hdrBox = compose.onNodeWithTag(CaptureTestTags.COMPACT_MULTIFRAME).fetchSemanticsNode().boundsInRoot
+                val filmBox = compose.onNodeWithTag(CaptureTestTags.COMPACT_FILMSIM).fetchSemanticsNode().boundsInRoot
+                val filmCaption = compose.onNodeWithText("Film").fetchSemanticsNode().boundsInRoot
+                val shutter = compose.onNodeWithTag(CaptureTestTags.SHUTTER).fetchSemanticsNode().boundsInRoot
+                assertTrue(hdrBox.right <= filmBox.left + 1f, "HDR+ box overlapped Film box at rot=$rot: shutter=$shutter hdr=$hdrBox film=$filmBox")
+                assertTrue(
+                    filmCaption.right <= hdrBox.left + 1f || filmCaption.left >= hdrBox.right - 1f,
+                    "Film caption overlapped HDR+ icon at rot=$rot: shutter=$shutter hdr=$hdrBox film=$filmBox caption=$filmCaption"
+                )
+                val dngPill = compose.onNodeWithTag(CaptureTestTags.TOPBAR_JPEG).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val dngText = compose.onNodeWithText("RAW\n+JPG").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue(dngText.top >= dngPill.top - 1f && dngText.bottom <= dngPill.bottom + 1f)
+            }
+        } finally {
+            PanelPlace.keptLandscape = prevKept
+            DeviceLandscapeSide.rotationDegrees = prevRot
+        }
+    }
+
+    @Test
+    fun shutterFiresTouchHapticOnDownAndCapturesOnlyOnReleaseInside() {
+        val actions = mutableListOf<CaptureAction>()
+        var touchTicks = 0
+        var captureClicks = 0
+        val fakeHaptics = object : CaptureHaptics {
+            override fun detent() = Unit
+            override fun selection() = Unit
+            override fun longPress() = Unit
+            override fun shutterTouch() { touchTicks++ }
+            override fun capture() { captureClicks++ }
+            override fun success() = Unit
+            override fun failure() = Unit
+        }
+        val caps = CaptureFixtures.baseline()
+        compose.setContent {
+            CaptureTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalCaptureHaptics provides fakeHaptics) {
+                    CaptureControls(
+                        state = CaptureUiState(
+                            capabilities = caps,
+                            captureLayout = CaptureControlLayout.Compact
+                        ),
+                        dispatch = { actions += it },
+                        latestImageUri = null,
+                        onOpenLatestImage = {},
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val shutter = compose.onNodeWithTag(CaptureTestTags.SHUTTER).assertIsDisplayed()
+        shutter.performTouchInput { down(center) }
+        compose.waitForIdle()
+        assertEquals(1, touchTicks)
+        assertEquals(0, captureClicks)
+        assertTrue(actions.isEmpty())
+
+        shutter.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(1, touchTicks)
+        assertEquals(1, captureClicks)
+        assertEquals(listOf<CaptureAction>(com.rawr.camera.architecture.TriggerCapture), actions)
+
+        // Pressing down and dragging off cancels capture cleanly without firing the release click.
+        shutter.performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(500f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(2, touchTicks)
+        assertEquals(1, captureClicks)
+        assertEquals(1, actions.size)
+    }
 }

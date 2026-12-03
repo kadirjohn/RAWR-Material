@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 // Leica palette (matches Tele Zoom) by default: pure black, neutral greys, Leica red as the only accent.
 // Accent and the main neutrals come from the user theme (CapturePalette, Settings › Control Style).
 internal object CaptureColors {
+    /** Pure black frame around the camera optics so exposure and colour judgment stay neutral. */
+    val ViewfinderGround = Color(0xFF000000)
     // Rawr 17U fork, matte look (CaptureFlat): charcoal instead of black behind the controls, unless the user
     // picked a background colour of their own.
     val Background: Color
@@ -59,14 +61,14 @@ internal object CaptureFlat {
     private val glass: Boolean get() = style == SurfaceStyle.Glass
 
     val Ground: Color get() = when (style) {
-        SurfaceStyle.Matte -> Color(0xFF1C1C1C)
-        SurfaceStyle.MatteDark -> Color(0xFF141414)
-        SurfaceStyle.Glass -> Color(0xFF0E0F11)
+        SurfaceStyle.Matte -> Color(0xFF1D191A)
+        SurfaceStyle.MatteDark -> Color(0xFF151213)
+        SurfaceStyle.Glass -> Color(0xFF100E10)
     }
     val Fill: Color get() = when (style) {
-        SurfaceStyle.Matte -> Color(0xFF2A2A2A)
-        SurfaceStyle.MatteDark -> Color(0xFF222222)
-        SurfaceStyle.Glass -> Color(0xFF1A1B1F)
+        SurfaceStyle.Matte -> Color(0xFF2D2729)
+        SurfaceStyle.MatteDark -> Color(0xFF272224)
+        SurfaceStyle.Glass -> Color(0xFF1D191D)
     }
     private val FillTop = Color(0xFF1F2024)
     private val FillBottom = Color(0xFF16171A)
@@ -108,7 +110,7 @@ internal fun Modifier.flatSheet(shape: Shape = CaptureSheetShape): Modifier =
 
 
 internal object CaptureDimens {
-    val TopBarHeight = 48.dp
+    val TopBarHeight = 50.dp
     val MonitorHeight = 22.dp
     val VideoControlsClassicHeight = 174.dp
     // Lens 30 + compact shutter row 78 + video record row 62.
@@ -165,7 +167,7 @@ internal object CaptureDimens {
     // Two-line stacked height: value above, icon + label below.
     val CompactParamRowHeight = 30.dp
     val CompactExposureRowHeight = 44.dp
-    val KeptLandscapeExposureRowHeight = 64.dp
+    val KeptLandscapeExposureRowHeight = 56.dp
     val CompactParamTwoLineHeight = 46.dp
     val CompactParamRowEdgeInset = 8.dp
     val CompactParamColumnWeights = listOf(1f, 1f, 1f, 1.15f, 1f)

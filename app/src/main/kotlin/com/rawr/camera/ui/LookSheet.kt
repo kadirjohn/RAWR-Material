@@ -1,34 +1,11 @@
 package com.rawr.camera.ui
 
-import androidx.compose.animation.animateColorAsState
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rawr.camera.settings.SettingsActivity
 import com.rawr.camera.settings.model.SettingsSection
 import com.rawr.camera.ui.icons.Icons
@@ -56,9 +33,15 @@ internal object PanelPlace {
     var keptLandscape by mutableStateOf(false)
 }
 
-/** Rawr 17U fork: turns a control's content upright when the bottom layout is kept held sideways (PanelPlace). */
+/** Rawr 17U fork: smoothly turns a control's content upright when the bottom layout is kept held sideways (PanelPlace). */
+@Composable
 internal fun Modifier.uprightWhenKept(): Modifier =
-    if (PanelPlace.keptLandscape) graphicsLayer { rotationZ = DeviceLandscapeSide.turnDegrees } else this
+    uprightInLandscape(if (PanelPlace.keptLandscape) com.rawr.camera.model.Orientation.Landscape else com.rawr.camera.model.Orientation.Portrait)
+
+/** Same as [uprightWhenKept], while also swapping layout bounds so rotated icon+caption stacks never overlap neighbours. */
+@Composable
+internal fun Modifier.uprightPanelWhenKept(): Modifier =
+    uprightPanelInLandscape(if (PanelPlace.keptLandscape) com.rawr.camera.model.Orientation.Landscape else com.rawr.camera.model.Orientation.Portrait)
 
 internal object LookSheetState {
     var open by mutableStateOf(false)
@@ -88,73 +71,23 @@ internal fun lookButtonLines(name: String): Pair<String, String?> {
 internal fun LookSheetButton(modifier: Modifier = Modifier) {
     val open = LookSheetState.open
     val context = LocalContext.current
-    val haptics = LocalCaptureHaptics.current
-    val (top, bottom) = lookButtonLines(LookSheetState.label)
-    val contentColor by animateColorAsState(
-        if (open) CaptureColors.OnAccent else Color.White.copy(alpha = .7f),
-        captureColorSpec(), label = "pill label"
-    )
-    // Same box as the multiframe and FILM buttons (CompactSidePill), at a fixed size so a long name never widens it.
-    val shape = CapturePalette.shape()
-    Box(
-        modifier
-            .size(52.dp)
-            .animatedCapturePill(open, shape)
-            .testTag("capture_look_sheet_button")
-            .captureCombinedClickable(
-                shape = CapturePillRippleShape,
-                role = Role.Button,
-                onLongClickLabel = "Look settings",
-                onLongClick = {
-                    haptics.longPress()
-                    val section = if (LookSheetState.film) SettingsSection.FilmSim else SettingsSection.LookHub
-                    context.startActivity(SettingsActivity.openIntent(context, section))
-                }
-            ) {
-                haptics.selection()
-                LookSheetState.open = !open
-            }
-            .semantics {
-                contentDescription = "Look ${LookSheetState.label}" +
-                    (if (LookSheetState.modified) ", changed" else "") +
-                    (if (open) ". Tap to close the look sheet." else ". Tap to choose the look and its parameters.") +
-                    " Long press for settings."
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp).uprightWhenKept()
-        ) {
-            Icon(Icons.Outlined.Tune, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
-            LookButtonLine(top, contentColor)
-            if (bottom != null) LookButtonLine(bottom, contentColor)
-        }
-        if (LookSheetState.modified) {
-            // The look's parameters were changed (as the dot on Ed's LOOK chip).
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 5.dp, end = 5.dp)
-                    .size(5.dp)
-                    .background(if (open) CaptureColors.OnAccent else CaptureColors.Accent, CircleShape)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LookButtonLine(text: String, color: Color) {
-    Text(
-        text,
-        color = color,
-        fontFamily = CaptureMono,
-        fontWeight = FontWeight.Bold,
-        fontSize = 8.sp,
-        lineHeight = 9.sp,
-        letterSpacing = .3.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+    val caption = LookSheetState.label.trim().ifEmpty { "Look" }
+    ExpressiveCaptureToggleButton(
+        icon = Icons.Outlined.Tune,
+        caption = caption,
+        active = open,
+        modifiedDot = LookSheetState.modified,
+        testTag = "capture_look_sheet_button",
+        contentDescription = "Look ${LookSheetState.label}" +
+            (if (LookSheetState.modified) ", changed" else "") +
+            (if (open) ". Tap to close the look sheet." else ". Tap to choose the look and its parameters.") +
+            " Long press for settings.",
+        onClick = { LookSheetState.open = !open },
+        onLongClickLabel = "Look settings",
+        onLongClick = {
+            val section = if (LookSheetState.film) SettingsSection.FilmSim else SettingsSection.LookHub
+            context.startActivity(SettingsActivity.openIntent(context, section))
+        },
+        modifier = modifier
     )
 }

@@ -39,18 +39,18 @@ internal val CapturePillRippleShape: Shape = RoundedCornerShape(CaptureDimens.Co
 @Composable
 internal fun Modifier.capturePressDim(
     interactionSource: MutableInteractionSource,
-    pressedAlpha: Float = .82f,
+    pressedAlpha: Float = 1f,
     pressedScale: Float = .94f
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val alpha by animateFloatAsState(
         targetValue = if (pressed) pressedAlpha else 1f,
-        animationSpec = snappySpring(),
+        animationSpec = expressiveFastSpring(),
         label = "capturePressDim"
     )
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = snappySpring(),
+        animationSpec = expressiveFastSpring(),
         label = "capturePressScale"
     )
     return graphicsLayer {
@@ -91,7 +91,7 @@ internal fun Modifier.captureCombinedClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
-    pressedAlpha: Float = .82f,
+    pressedAlpha: Float = 1f,
     pressedScale: Float = .94f,
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,

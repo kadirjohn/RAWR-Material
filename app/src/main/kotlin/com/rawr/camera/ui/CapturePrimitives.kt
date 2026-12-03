@@ -280,30 +280,44 @@ internal object DeviceLandscapeSide {
     val turnDegrees: Float get() = if (rotationDegrees == 270) -90f else 90f
 }
 
-// The turn is read in the layer block: a change of side redraws the layer only.
-internal fun Modifier.uprightInLandscape(orientation: Orientation): Modifier =
-    if (orientation == Orientation.Landscape) graphicsLayer { rotationZ = DeviceLandscapeSide.turnDegrees } else this
+// Smoothly animates orientation rotation in the draw layer across portrait ↔ landscape transitions.
+@Composable
+internal fun Modifier.uprightInLandscape(orientation: Orientation): Modifier {
+    val target = if (orientation == Orientation.Landscape) DeviceLandscapeSide.turnDegrees else 0f
+    val angle by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = target,
+        animationSpec = panelSpring(),
+        label = "uprightInLandscape"
+    )
+    return graphicsLayer { rotationZ = angle }
+}
 
 /**
- * As uprightInLandscape, but the turned size is what the parent reserves. graphicsLayer alone only
- * rotates the pixels, so a parent stacking two panels keeps reserving their upright boxes and draws
- * them over one another. Panels are the only place that stacks, hence the separate modifier.
+ * As uprightInLandscape, but the turned size is what the parent reserves so stacked or side-by-side
+ * elements never overlap after rotation, while still animating rotation smoothly.
  */
-internal fun Modifier.uprightPanelInLandscape(orientation: Orientation): Modifier =
-    if (orientation != Orientation.Landscape) this
-    else layout { measurable, constraints ->
-        // Measured upright: the panel's width is set outside this modifier, so turning the
-        // constraints here would turn that width into a fixed height. Only the reported size turns.
-        val placeable = measurable.measure(constraints)
-        layout(placeable.height, placeable.width) {
-            // The rotation turns about the content's own centre: offset by half the difference so
-            // it lands inside the turned box.
-            placeable.place(
-                x = (placeable.height - placeable.width) / 2,
-                y = (placeable.width - placeable.height) / 2
-            )
-        }
-    }.graphicsLayer { rotationZ = DeviceLandscapeSide.turnDegrees }
+@Composable
+internal fun Modifier.uprightPanelInLandscape(orientation: Orientation): Modifier {
+    val target = if (orientation == Orientation.Landscape) DeviceLandscapeSide.turnDegrees else 0f
+    val angle by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = target,
+        animationSpec = panelSpring(),
+        label = "uprightPanelInLandscape"
+    )
+    return if (orientation != Orientation.Landscape) {
+        graphicsLayer { rotationZ = angle }
+    } else {
+        layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.height, placeable.width) {
+                placeable.place(
+                    x = (placeable.height - placeable.width) / 2,
+                    y = (placeable.width - placeable.height) / 2
+                )
+            }
+        }.graphicsLayer { rotationZ = angle }
+    }
+}
 
 @Composable
 internal fun CaptureTopPanel(
@@ -387,26 +401,34 @@ internal fun CaptureSegmentedCapsuleCell(
     role: Role = Role.RadioButton,
     content: @Composable BoxScope.(Color) -> Unit
 ) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        Color.Transparent
-    }
-    val contentColor = when {
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f)
-    }
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val container by androidx.compose.animation.animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        captureColorSpec(),
+        label = "segmentedCellBg"
+    )
+    val contentColor by androidx.compose.animation.animateColorAsState(
+        when {
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f)
+        },
+        captureColorSpec(),
+        label = "segmentedCellFg"
+    )
     Box(
         modifier = modifier
             .fillMaxHeight()
             .clip(CircleShape)
+            .capturePressDim(interactionSource, pressedScale = .94f)
             .background(container, CircleShape)
             .semantics {
                 contentDescription = contentDesc
                 if (role == Role.RadioButton) this.selected = selected
             }
             .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
                 enabled = enabled,
                 role = role,
                 onClick = onClick

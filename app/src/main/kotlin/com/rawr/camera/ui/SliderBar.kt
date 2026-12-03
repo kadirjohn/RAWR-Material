@@ -164,31 +164,32 @@ private fun SliderBarContent(
     }
     val index = SliderBar.index
     val currentLabel = spec.labels.getOrNull(index).orEmpty()
+    val colorScheme = MaterialTheme.colorScheme
     val pillColor by animateColorAsState(
-        if (rulerDragging) CaptureColors.Accent
-        else MaterialTheme.colorScheme.surfaceContainerHighest,
+        if (rulerDragging) colorScheme.primaryContainer
+        else colorScheme.surfaceContainerHighest,
         captureColorSpec(),
         label = "slider value pill"
     )
     val pillTextColor by animateColorAsState(
-        if (rulerDragging) CaptureColors.OnAccent else MaterialTheme.colorScheme.onSurface,
+        if (rulerDragging) colorScheme.onPrimaryContainer else colorScheme.onSurface,
         captureColorSpec(),
         label = "slider value text"
     )
 
     val pillScale by animateFloatAsState(
         if (rulerDragging) 1.06f else 1f,
-        tween(durationMillis = 80),
+        expressiveFastSpring(),
         label = "slider value pill scale"
     )
     val sheetColor by animateColorAsState(
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (rulerDragging) .94f else .84f),
+        colorScheme.surfaceContainerLow.copy(alpha = if (rulerDragging) .96f else .90f),
         tween(durationMillis = 90),
         label = "slider sheet fill"
     )
     val topDividerColor by animateColorAsState(
-        if (rulerDragging) CaptureColors.Accent.copy(alpha = .55f)
-        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f),
+        if (rulerDragging) colorScheme.primary.copy(alpha = .60f)
+        else colorScheme.outlineVariant,
         tween(durationMillis = 90),
         label = "slider top line"
     )
@@ -373,7 +374,8 @@ private fun SliderRuler(
 
     val labelEvery = if (spec.labels.size <= 16) 1 else if (spec.labels.size <= 40) 3 else 5
     fun majorTick(i: Int) = spec.majors?.contains(i) ?: (i % labelEvery == 0)
-    val accent = CaptureColors.Accent
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
     val inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val baseTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = .40f)
     val stopColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -545,7 +547,7 @@ private fun SliderRuler(
             if (distFromCenter >= handleGap + 3.dp.toPx()) {
                 val onActiveSide = x < cx
                 val dotRadius = if (major) 2.2.dp.toPx() else 1.1.dp.toPx()
-                val dotColor = if (onActiveSide) CaptureColors.OnAccent.copy(alpha = if (major) .90f else .44f)
+                val dotColor = if (onActiveSide) onAccent.copy(alpha = if (major) .90f else .44f)
                     else stopColor.copy(alpha = if (major) .82f else .40f)
                 drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
             }

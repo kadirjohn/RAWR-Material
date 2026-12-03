@@ -47,9 +47,9 @@ internal fun VideoRecordButton(
     countingDown: Boolean = false
 ) {
     val haptics = LocalCaptureHaptics.current
-    val ring = if (state.busy) CaptureColors.Muted else CaptureColors.Danger
+    val ring = if (state.busy) CaptureColors.Muted else CaptureColors.Accent
     val stopProgress by animateFloatAsState(
-        if (state.recording) 1f else 0f, snappySpring(), label = "record shutter shape"
+        if (state.recording) 1f else 0f, expressiveSpatialSpring(), label = "record shutter shape"
     )
     val innerColor by animateColorAsState(
         if (state.recording) Color.White else ring, captureColorSpec(), label = "record shutter fill"
@@ -73,7 +73,10 @@ internal fun VideoRecordButton(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.size(CaptureDimens.ShutterOuter).border(2.dp, ring, CircleShape),
+            Modifier
+                .size(CaptureDimens.ShutterOuter)
+                .background(Color.White.copy(alpha = 0.06f), CircleShape)
+                .border(3.dp, ring, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -82,7 +85,7 @@ internal fun VideoRecordButton(
                     val stopScale = CaptureDimens.VideoStopInner / CaptureDimens.ShutterInner
                     scaleX = 1f + (stopScale - 1f) * progress
                     scaleY = scaleX
-                    shape = RoundedCornerShape((CaptureDimens.ShutterInner / 2) * (1f - progress) + (8.dp / stopScale) * progress)
+                    shape = RoundedCornerShape((CaptureDimens.ShutterInner / 2) * (1f - progress) + (10.dp / stopScale) * progress)
                     clip = true
                 }.background(innerColor)
             )

@@ -169,7 +169,7 @@ internal fun CaptureControls(
                 if (!isVideo) {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PhotoLookToggles(state, dispatch, onOpenFilmSimSettings, onOpenMultiframeSettings)
@@ -185,7 +185,7 @@ internal fun CaptureControls(
                 ) {
                     if (!isVideo) {
                         Thumbnail(state = state, imageUri = latestImageUri, onClick = onOpenLatestImage,
-                            onLongClick = onOpenRenderer, modifier = Modifier, size = 52.dp)
+                            onLongClick = onOpenRenderer, modifier = Modifier, size = 48.dp, showCaption = false)
                     } else if (openGateVideo) {
                         Box(Modifier.width(52.dp).height(100.dp), contentAlignment = Alignment.Center) {
                             AudioMeter(videoControls.audio, recording = videoControls.recording,
@@ -200,7 +200,7 @@ internal fun CaptureControls(
                             longExposure = state.longExposure)
                     }
                     if (isVideo) LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
-                    else Spacer(Modifier.size(52.dp))
+                    else Spacer(Modifier.size(48.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 ModeSelectorStrip(
@@ -211,14 +211,25 @@ internal fun CaptureControls(
                 )
             } else {
             Row(
-                Modifier.fillMaxWidth().padding(top = if (tight) 6.dp else 12.dp, bottom = if (tight) 4.dp else 8.dp),
+                Modifier.fillMaxWidth().padding(
+                    top = when {
+                        PanelPlace.keptLandscape -> 3.dp
+                        tight -> 6.dp
+                        else -> 12.dp
+                    },
+                    bottom = when {
+                        PanelPlace.keptLandscape -> 2.dp
+                        tight -> 4.dp
+                        else -> 8.dp
+                    }
+                ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     // Rawr 17U fork: LOOK next to the shutter (LookSheet.kt), the gallery further out, mirroring
                     // multiframe and FILM on the other side; video has LOOK alone.
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (PanelPlace.keptLandscape) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!isVideo) {
@@ -228,7 +239,8 @@ internal fun CaptureControls(
                                 onClick = onOpenLatestImage,
                                 onLongClick = onOpenRenderer,
                                 modifier = Modifier,
-                                size = 52.dp
+                                size = 48.dp,
+                                showCaption = true
                             )
                         }
                         LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
@@ -322,7 +334,7 @@ private fun PhotoLookToggles(
     onOpenMultiframeSettings: () -> Unit
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (PanelPlace.sideways || PanelPlace.keptLandscape) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CompactSidePill(
@@ -330,7 +342,7 @@ private fun PhotoLookToggles(
             label = when (state.multiframeAlgorithm) {
                 com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusQuality -> "HDR+ Q"
                 com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusBracketed -> "HDR+ B"
-                com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture -> "REXTURE"
+                com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture -> "Rexture"
             },
             active = state.experimentalMultiframeEnabled,
             testTag = CaptureTestTags.COMPACT_MULTIFRAME,
@@ -346,7 +358,7 @@ private fun PhotoLookToggles(
         )
         CompactSidePill(
             icon = Icons.Outlined.MovieFilter,
-            label = "FILM",
+            label = "Film",
             active = state.filmSimEnabled,
             testTag = CaptureTestTags.COMPACT_FILMSIM,
             contentDescription = if (state.filmSimEnabled) {
@@ -494,10 +506,16 @@ internal fun ModeSelectorStrip(
     enabled: Boolean = true
 ) {
     val haptics = LocalCaptureHaptics.current
+    val colorScheme = MaterialTheme.colorScheme
     val indicator = remember { CaptureSelectionIndicator() }
     val pillShape = CircleShape
-    val activePillColor = CaptureColors.Accent.copy(alpha = if (enabled) 1f else .5f)
-    val activeIconColor = CaptureColors.OnAccent
+    val activePillColor = colorScheme.secondaryContainer.copy(alpha = if (enabled) 1f else .5f)
+    val activeIconColor = colorScheme.onSecondaryContainer
+    val trackColor = if (LocalDeckOverlay.current) {
+        colorScheme.surfaceContainer.copy(alpha = .84f)
+    } else {
+        colorScheme.surfaceContainer
+    }
     Surface(
         modifier = modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
@@ -533,10 +551,8 @@ internal fun ModeSelectorStrip(
                 } else Modifier
             ),
         shape = pillShape,
-        color = Color(0xFF1F1F21).copy(
-            alpha = if (CapturePalette.valueBackgrounds) .94f else .78f
-        ),
-        tonalElevation = 2.dp
+        color = trackColor,
+        tonalElevation = 0.dp
     ) {
         Row(
             Modifier
@@ -557,7 +573,7 @@ internal fun ModeSelectorStrip(
                 val label = tr(if (isPhoto) "Photo" else "Video")
                 val iconTint by animateColorAsState(
                     if (isSelected) activeIconColor.copy(alpha = if (enabled) 1f else .6f)
-                    else Color.White.copy(alpha = if (enabled) .88f else .35f),
+                    else colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .4f),
                     captureColorSpec(),
                     label = "mode icon"
                 )
@@ -640,13 +656,8 @@ internal fun Shutter(
     var pressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) .90f else 1f,
-        animationSpec = snappySpring(),
+        animationSpec = expressiveFastSpring(),
         label = "shutterPressScale"
-    )
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (pressed) .82f else 1f,
-        animationSpec = snappySpring(),
-        label = "shutterPressAlpha"
     )
     Box(
         modifier
@@ -655,9 +666,9 @@ internal fun Shutter(
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
-                alpha = pressAlpha.coerceIn(0f, 1f)
             }
-            .border(2.dp, Color.White.copy(alpha = .86f), CircleShape)
+            .background(Color.White.copy(alpha = .08f), CircleShape)
+            .border(3.dp, Color.White.copy(alpha = .92f), CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = if (countingDown) "Cancel self timer" else "Shutter"
@@ -669,12 +680,15 @@ internal fun Shutter(
             }.pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     pressed = true
-                    try {
-                        haptics.capture()
-                        dispatch(TriggerCapture)
+                    haptics.shutterTouch()
+                    val released = try {
                         tryAwaitRelease()
                     } finally {
                         pressed = false
+                    }
+                    if (released) {
+                        haptics.capture()
+                        dispatch(TriggerCapture)
                     }
                 })
             },
@@ -733,10 +747,12 @@ internal fun Thumbnail(
     onClick: () -> Unit,
     modifier: Modifier,
     onLongClick: () -> Unit = {},
-    /** Rawr 17U fork: 52 dp beside the LOOK, multiframe and FILM buttons in the compact row. */
-    size: Dp = CaptureDimens.Thumbnail
+    /** Rawr 17U fork: 48 dp circle beside the morphing Look, multiframe and Film toggles. */
+    size: Dp = CaptureDimens.Thumbnail,
+    showCaption: Boolean = false
 ) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
     var thumbnail by remember(imageUri) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(imageUri) {
         thumbnail =
@@ -751,14 +767,12 @@ internal fun Thumbnail(
                 }
             }
     }
-    // Follows Settings > Control Style > Button shape (PILL: a circle, the thumbnail is square).
-    val shape = CapturePalette.shape(12.dp)
-    // Layout-stable loader: the outer Box is always exactly Thumbnail size.
-    // Processing/failed states only change border drawing + semantics, never
-    // add/remove measured children, so the MERGED pill and shutter row can't shift.
-    // A press native has not accepted yet is processing too once its hold
-    // ends: a full-size burst copies its frames after the exposure, before the
-    // capture is registered. Until then the status pill shows the hold.
+    // Native circular gallery well by default; respects explicit Square override.
+    val shape = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
+        CapturePalette.shape(12.dp)
+    } else {
+        CircleShape
+    }
     val isProcessing =
         (state.bracketHoldPresses > 0 && !state.bracketHoldActive && !state.longExposure.active) ||
             state.pendingCaptures.any {
@@ -775,143 +789,211 @@ internal fun Thumbnail(
             state.pendingCaptures.any {
                 it.phase == CaptureSavePhase.DngSaved || it.phase == CaptureSavePhase.JpegSaved
             }
-    // Smooth state transitions: border color/width animate, glow overlays crossfade.
     val borderColor by animateColorAsState(
         targetValue =
             when {
                 hasFailed -> CaptureColors.Danger
                 isSaved -> CaptureColors.Success
-                isProcessing -> CaptureColors.Line.copy(alpha = .35f)
-                else -> CaptureColors.Line
+                isProcessing -> colorScheme.primary
+                else -> Color.White.copy(alpha = .22f)
             },
         animationSpec = tween<Color>(durationMillis = 250),
         label = "thumbnailBorderColor"
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (hasFailed || isProcessing || isSaved) 2.dp else 1.dp,
+        targetValue = if (hasFailed || isProcessing || isSaved) 2.5.dp else 2.dp,
         animationSpec = tween<Dp>(durationMillis = 250),
         label = "thumbnailBorderWidth"
     )
 
-    Box(
-        modifier.size(size),
-        contentAlignment = Alignment.Center
+    val compactThumb = PanelPlace.keptLandscape
+    val resolvedSize by animateDpAsState(
+        targetValue = if (compactThumb) minOf(size, 44.dp) else size,
+        animationSpec = panelSpring(),
+        label = "thumbnailSize"
+    )
+    val thumbContentScale by animateFloatAsState(
+        targetValue = if (isProcessing) 0.86f else 1f,
+        animationSpec = expressiveSpatialSpring(),
+        label = "thumbnailProcessingInset"
+    )
+    Column(
+        modifier = modifier.uprightPanelWhenKept(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compactThumb) 2.dp else 3.dp)
     ) {
         Box(
             Modifier
-                .fillMaxSize()
-                .testTag(CaptureTestTags.THUMBNAIL)
-                .clip(shape)
-                .background(Color(0xFF6E6E6E), shape)
-                .border(width = borderWidth, color = borderColor, shape = shape)
-                .captureCombinedClickable(shape = shape, onClick = { if (imageUri != null) onClick() }, onLongClickLabel = "Open Renderer", onLongClick = onLongClick)
-                .semantics {
-                    role = Role.Button
-                    contentDescription =
-                        when {
-                            isProcessing -> "Processing image"
-                            hasFailed -> "Last save failed"
-                            isSaved -> "Image saved"
-                            imageUri != null -> "Open last image"
-                            else -> "No captured image yet"
-                        }
-                }
+                .size(resolvedSize)
+                .animatePhotoBoothPop(if (isSaved || imageUri != null) Pair(imageUri, isSaved) else null),
+            contentAlignment = Alignment.Center
         ) {
-            thumbnail?.let { bitmap ->
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = thumbContentScale
+                        scaleY = thumbContentScale
+                    }
+                    .testTag(CaptureTestTags.THUMBNAIL)
+                    .clip(shape)
+                    .background(colorScheme.surfaceContainerHigh, shape)
+                    .border(
+                        width = if (isProcessing) 0.dp else borderWidth,
+                        color = if (isProcessing) Color.Transparent else borderColor,
+                        shape = shape
+                    )
+                    .captureCombinedClickable(
+                        shape = shape,
+                        onClick = { if (imageUri != null) onClick() },
+                        onLongClickLabel = "Open Renderer",
+                        onLongClick = onLongClick
+                    )
+                    .semantics {
+                        role = Role.Button
+                        contentDescription =
+                            when {
+                                isProcessing -> "Processing image"
+                                hasFailed -> "Last save failed"
+                                isSaved -> "Image saved"
+                                imageUri != null -> "Open last image"
+                                else -> "No captured image yet"
+                            }
+                    }
+            ) {
+                thumbnail?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isProcessing,
+                enter = fadeIn(tween(250)),
+                exit = fadeOut(tween(300)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                ThumbnailProcessingGlow()
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSaved,
+                enter = fadeIn(tween(250)),
+                exit = fadeOut(tween(300)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                ThumbnailSuccessGlow()
             }
         }
-        AnimatedVisibility(
-            visible = isProcessing,
-            enter = fadeIn(tween(250)),
-            exit = fadeOut(tween(300)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            ThumbnailProcessingGlow()
-        }
-        AnimatedVisibility(
-            visible = isSaved,
-            enter = fadeIn(tween(250)),
-            exit = fadeOut(tween(300)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            ThumbnailSuccessGlow()
+        if (showCaption) {
+            Text(
+                text = tr("Gallery"),
+                color = colorScheme.onSurfaceVariant,
+                fontSize = if (compactThumb) 10.sp else 10.5.sp,
+                lineHeight = if (compactThumb) 11.5.sp else 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = androidx.compose.ui.text.TextStyle(
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.height(if (compactThumb) 13.dp else 14.dp)
+            )
         }
     }
 }
 
 /**
- * Traveling-highlight outline drawn around the thumbnail while a capture is
- * processing. The rounded-rect geometry stays fixed; only a bright segment
- * loops around it (marching-ant dash phase). Draw-only overlay inside the
- * fixed-size thumbnail Box, so it never affects measurement or shifts
- * surrounding controls.
+ * Material 3 Expressive geometric wavy circular loading ring around the gallery thumbnail:
+ * an 8-lobe sinusoidal scalloped arc that continuously rotates, ripples, and breathes
+ * between compact and sweeping arcs without allocating per frame.
  */
 @Composable
 private fun ThumbnailProcessingGlow() {
+    val colorScheme = MaterialTheme.colorScheme
     val transition = rememberInfiniteTransition(label = "thumbnailProcessing")
-    // Phase target is set per-frame from the measured perimeter (see below),
-    // so seed the animation with a 0..1 progress and scale it in draw.
-    val progress by transition.animateFloat(
+    val baseRotationDeg by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 2400, easing = LinearEasing)),
+        label = "thumbnailBaseRotation"
+    )
+    val sweepCycle by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween<Float>(durationMillis = 1400, easing = LinearEasing)),
-        label = "thumbnailProgress"
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "thumbnailSweepCycle"
     )
+    val wavePhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1700, easing = LinearEasing)),
+        label = "thumbnailWavePhase"
+    )
+    val wavyPath = remember { Path() }
+    val haloColor = colorScheme.primary.copy(alpha = .26f)
+    val activeColor = colorScheme.primary
     Box(
         Modifier
             .fillMaxSize()
             .testTag(CaptureTestTags.THUMBNAIL_PROCESSING)
             .drawBehind {
-                // Must match the Thumbnail clip shape above.
-                val corner = CapturePalette.cornerPx(12.dp.toPx(), 16.dp.toPx(), size.minDimension)
-                val rect = Rect(Offset.Zero, size)
-                val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(corner, corner))) }
-                // Exact outline length so the traveling segment loops seamlessly.
-                val w = size.width
-                val h = size.height
-                val perimeter = 2f * (w + h) - 8f * corner + 2f * kotlin.math.PI.toFloat() * corner
-                val segment = perimeter * .28f
-                val phase = progress * perimeter
-                val march = PathEffect.dashPathEffect(floatArrayOf(segment, perimeter - segment), phase)
-                val glowMarch =
-                    PathEffect.dashPathEffect(floatArrayOf(segment, perimeter - segment), phase)
-                // Static dim base + soft halo keep the full outline visible.
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val baseRadius = size.minDimension / 2f - 1.5.dp.toPx()
+                val waveAmp = (1.35f + 0.55f * sweepCycle).dp.toPx()
+                val lobes = 8f
+                val sweepDeg = 95f + 175f * sweepCycle
+                val startDeg = baseRotationDeg + 110f * sweepCycle
+                val startRad = startDeg * (kotlin.math.PI.toFloat() / 180f)
+                val sweepRad = sweepDeg * (kotlin.math.PI.toFloat() / 180f)
+
+                // Pure floating M3 Expressive wavy geometric arc (no static background ring).
+                wavyPath.reset()
+                val steps = 64
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val theta = startRad + t * sweepRad
+                    // Taper wave slightly near the round caps so endpoints look crisp.
+                    val capEnvelope = kotlin.math.sin(t * kotlin.math.PI.toFloat()).coerceIn(0f, 1f)
+                    val envelope = 0.35f + 0.65f * capEnvelope
+                    val r = baseRadius + waveAmp * envelope * kotlin.math.sin(lobes * theta - wavePhase)
+                    val x = cx + r * kotlin.math.cos(theta)
+                    val y = cy + r * kotlin.math.sin(theta)
+                    if (i == 0) wavyPath.moveTo(x, y) else wavyPath.lineTo(x, y)
+                }
+
                 drawPath(
-                    path = path,
-                    color = CaptureColors.Line.copy(alpha = .35f),
-                    style = Stroke(width = 2.dp.toPx())
+                    path = wavyPath,
+                    color = haloColor,
+                    style = Stroke(
+                        width = 5.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
                 )
                 drawPath(
-                    path = path,
-                    color = CaptureColors.Accent.copy(alpha = .22f),
-                    style = Stroke(width = 5.dp.toPx())
-                )
-                // Traveling glow tail, then the bright core on top.
-                drawPath(
-                    path = path,
-                    color = CaptureColors.Accent.copy(alpha = .45f),
-                    style = Stroke(width = 5.dp.toPx(), pathEffect = glowMarch, cap = StrokeCap.Round)
-                )
-                drawPath(
-                    path = path,
-                    color = CaptureColors.AccentSoft,
-                    style = Stroke(width = 2.dp.toPx(), pathEffect = march, cap = StrokeCap.Round)
+                    path = wavyPath,
+                    color = activeColor,
+                    style = Stroke(
+                        width = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
                 )
             }
     )
 }
 
 /**
- * Static success glow with the same geometry as the processing glow: 2dp
- * bright core over a 5dp soft halo on the same fixed rounded-rect outline.
- * Appearance/disappearance is handled by the AnimatedVisibility crossfade at
- * the call site, so processing -> saved -> idle reads as one smooth transition.
+ * Static success glow with the same geometry as the thumbnail outline: 2dp
+ * bright core over a 5dp soft halo. Appearance/disappearance is handled by
+ * the AnimatedVisibility crossfade at the call site.
  */
 @Composable
 private fun ThumbnailSuccessGlow() {
@@ -920,8 +1002,11 @@ private fun ThumbnailSuccessGlow() {
             .fillMaxSize()
             .testTag(CaptureTestTags.THUMBNAIL_SUCCESS)
             .drawBehind {
-                // Must match the Thumbnail clip shape above.
-                val corner = CapturePalette.cornerPx(12.dp.toPx(), 16.dp.toPx(), size.minDimension)
+                val corner = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
+                    CapturePalette.cornerPx(12.dp.toPx(), 16.dp.toPx(), size.minDimension)
+                } else {
+                    size.minDimension / 2f
+                }
                 val cornerRadius = CornerRadius(corner, corner)
                 drawRoundRect(
                     color = CaptureColors.Success.copy(alpha = .22f),

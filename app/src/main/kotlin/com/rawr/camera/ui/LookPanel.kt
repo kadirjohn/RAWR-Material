@@ -186,7 +186,7 @@ internal fun LookSheetHeaderButton(
         shape = CircleShape,
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = CaptureColors.AccentSoft
+            contentColor = MaterialTheme.colorScheme.primary
         )
     ) {
         Text(
@@ -240,18 +240,13 @@ internal fun LookPanelChipTabs(
                 } else null,
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedContainerColor = CaptureColors.Accent.copy(alpha = .20f),
-                    selectedLabelColor = CaptureColors.AccentSoft,
-                    selectedLeadingIconColor = CaptureColors.AccentSoft
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f),
-                    selectedBorderColor = CaptureColors.Accent.copy(alpha = .55f)
-                ),
+                border = null,
                 modifier = Modifier.testTag(tagFor(option))
             )
         }
@@ -297,9 +292,12 @@ internal fun LookSheetSliderRow(
             )
             Text(
                 valueLabel,
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = CaptureMono),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = CaptureMono,
+                    fontFeatureSettings = "tnum"
+                ),
                 fontWeight = if (modified) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (modified) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (modified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Slider(
@@ -308,8 +306,8 @@ internal fun LookSheetSliderRow(
             valueRange = valueRange,
             steps = steps.coerceAtLeast(0),
             colors = SliderDefaults.colors(
-                thumbColor = CaptureColors.Accent,
-                activeTrackColor = CaptureColors.Accent,
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
                 inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent
@@ -368,22 +366,25 @@ internal fun LookPanelAction(
 
 @Composable
 internal fun LookPanelChoiceLabel(name: String, category: String, selected: Boolean) {
+    val colorScheme = MaterialTheme.colorScheme
     val containerColor by animateColorAsState(
-        if (selected) CaptureColors.Accent.copy(alpha = .16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
         captureColorSpec(),
         label = "look choice container"
     )
     val borderColor by animateColorAsState(
-        if (selected) CaptureColors.Accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f),
+        if (selected) Color.Transparent else colorScheme.outlineVariant,
         captureColorSpec(),
         label = "look choice border"
     )
+    val contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface
+    val subColor = if (selected) colorScheme.onPrimaryContainer.copy(alpha = .78f) else colorScheme.onSurfaceVariant
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = if (selected) 0.dp else 2.dp,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        contentColor = contentColor,
+        tonalElevation = 0.dp,
+        border = if (selected) null else BorderStroke(1.dp, borderColor),
         modifier = Modifier.widthIn(min = 118.dp, max = 166.dp).heightIn(min = 68.dp)
     ) {
         Column(
@@ -393,7 +394,7 @@ internal fun LookPanelChoiceLabel(name: String, category: String, selected: Bool
             if (category.isNotEmpty()) {
                 Text(
                     tr(category),
-                    color = if (selected) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = subColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
@@ -401,11 +402,11 @@ internal fun LookPanelChoiceLabel(name: String, category: String, selected: Bool
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (selected) {
-                    Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = CaptureColors.AccentSoft)
+                    Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = contentColor)
                 }
                 Text(
                     tr(name),
-                    color = if (selected) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurface,
+                    color = contentColor,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 2,

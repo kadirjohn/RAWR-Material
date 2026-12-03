@@ -84,7 +84,7 @@ internal fun splitLensName(displayName: String): Pair<String, String> {
     return if (split > 0) name.substring(0, split) to name.substring(split + 1).trim() else name to ""
 }
 
-/** Lens button content: Material 3 squircle with Material typography and animated active tint. */
+/** Lens button content: dynamic M3 Expressive capsule node with animated tonal fill and centered text. */
 @Composable
 internal fun LensButtonFace(
     displayName: String,
@@ -96,85 +96,90 @@ internal fun LensButtonFace(
     drawBacking: Boolean = true,
     onVariantSurface: Boolean = false
 ) {
-    val shape = CapturePalette.shape(11.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val shape = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
+        CapturePalette.shape(11.dp)
+    } else {
+        androidx.compose.foundation.shape.CircleShape
+    }
     val filled = selected && !outlined
     val boxed = drawBacking && (CapturePalette.valueBackgrounds || filled || selected)
     val (top, bottom) = splitLensName(displayName)
     val dim = if (enabled) 1f else .5f
-    val unselectedContainer = if (onVariantSurface) {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
     val containerColor by animateColorAsState(
         when {
             !boxed -> Color.Transparent
-            filled -> CaptureColors.Accent.copy(alpha = dim)
-            selected -> MaterialTheme.colorScheme.secondaryContainer
-            else -> unselectedContainer.copy(alpha = if (enabled) .88f else .45f)
+            filled -> colorScheme.primaryContainer.copy(alpha = dim)
+            selected -> colorScheme.secondaryContainer.copy(alpha = dim)
+            onVariantSurface -> Color.Transparent
+            else -> Color.Transparent
         },
         captureColorSpec(),
         label = "group lens container"
     )
     val topColor by animateColorAsState(
         when {
-            filled -> CaptureColors.OnAccent
-            selected -> CaptureColors.AccentSoft
-            else -> MaterialTheme.colorScheme.onSurface
+            filled -> colorScheme.onPrimaryContainer
+            selected -> colorScheme.onSecondaryContainer
+            else -> colorScheme.onSurfaceVariant
         }.copy(alpha = dim),
         captureColorSpec(),
         label = "group lens label"
     )
     val detailColor by animateColorAsState(
         when {
-            filled -> CaptureColors.OnAccentSoft
-            selected -> CaptureColors.AccentSoft
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
+            filled -> colorScheme.onPrimaryContainer.copy(alpha = .82f)
+            selected -> colorScheme.onSecondaryContainer.copy(alpha = .82f)
+            else -> colorScheme.onSurfaceVariant.copy(alpha = .78f)
         }.copy(alpha = dim),
         captureColorSpec(),
         label = "group lens detail"
     )
-    val elevation by animateDpAsState(
-        if (boxed && filled) 2.dp else 0.dp,
-        snappySpring(),
-        label = "group lens elevation"
-    )
     val scale = state.lensBarSize.scale
     val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
+    val hPad by animateDpAsState(
+        targetValue = when {
+            landscape -> 5.dp
+            selected -> 13.dp
+            else -> 9.dp
+        },
+        animationSpec = expressiveSpatialSpring(),
+        label = "group lens padding"
+    )
+    val pillMinWidth by animateDpAsState(
+        targetValue = (if (landscape) 42.dp else 44.dp) * scale,
+        animationSpec = panelSpring(),
+        label = "group lens width"
+    )
+    val pillHeight by animateDpAsState(
+        targetValue = (if (landscape) 44.dp else 36.dp) * scale,
+        animationSpec = panelSpring(),
+        label = "group lens height"
+    )
     Surface(
         shape = shape,
         color = containerColor,
         contentColor = topColor,
-        border = if (boxed && !filled) {
-            BorderStroke(
-                width = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(
-                    alpha = if (selected) .55f else .24f
-                )
-            )
-        } else null,
-        tonalElevation = if (boxed && !filled) 2.dp else 0.dp,
-        shadowElevation = elevation,
         modifier = Modifier
-            .widthIn(min = if (landscape) 44.dp * scale else 52.dp * scale)
-            .height(if (landscape) 56.dp * scale else 40.dp * scale)
+            .widthIn(min = pillMinWidth)
+            .height(pillHeight)
             .then(modifier)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(0.5.dp, Alignment.CenterVertically),
                 modifier = Modifier
                     .uprightPanelInLandscape(state.orientation)
-                    .padding(horizontal = if (landscape) 5.dp else 9.dp)
+                    .padding(horizontal = hPad)
             ) {
                 Text(
                     top,
                     color = topColor,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    lineHeight = 15.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 14.5.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
@@ -182,7 +187,8 @@ internal fun LensButtonFace(
                     Text(
                         bottom,
                         color = detailColor,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
                         fontSize = 9.sp,
                         lineHeight = 10.sp,
                         textAlign = TextAlign.Center,
@@ -251,10 +257,28 @@ internal fun LensGroupSelector(
         }
     }
 
-    val squircleShape = CapturePalette.shape(11.dp)
-    val buttonHeight = (if (state.orientation == com.rawr.camera.model.Orientation.Landscape) 56.dp else 40.dp) * state.lensBarSize.scale
+    val colorScheme = MaterialTheme.colorScheme
+    val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
+    val nodeShape = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
+        CapturePalette.shape(11.dp)
+    } else {
+        androidx.compose.foundation.shape.CircleShape
+    }
+    val trackShape = if (landscape) {
+        androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+    } else if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
+        androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    } else {
+        androidx.compose.foundation.shape.CircleShape
+    }
+    val trackColor = if (LocalDeckOverlay.current) {
+        colorScheme.surfaceContainer.copy(alpha = 0.84f)
+    } else {
+        colorScheme.surfaceContainer
+    }
+    val buttonHeight = (if (landscape) 44.dp else 36.dp) * state.lensBarSize.scale
     val variantRowOffsetPx = with(LocalDensity.current) {
-        (buttonHeight + 10.dp).roundToPx()
+        (buttonHeight + 14.dp).roundToPx()
     }
     var renderedGroup by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(expandedGroup) {
@@ -265,9 +289,14 @@ internal fun LensGroupSelector(
             renderedGroup = null
         }
     }
+    Surface(
+        shape = trackShape,
+        color = trackColor,
+        modifier = modifier
+    ) {
     Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         groups.forEach { (key, members) ->
@@ -287,7 +316,8 @@ internal fun LensGroupSelector(
                     drawBacking = true,
                     modifier = Modifier
                         .testTag(CaptureTestTags.lens(shown.id))
-                        .clip(squircleShape)
+                        .clip(nodeShape)
+                        .capturePressDim(interactionSource, pressedScale = 0.91f)
                         .then(
                             if (enabled) {
                                 Modifier.combinedClickable(
@@ -348,7 +378,11 @@ internal fun LensGroupSelector(
                         }
                 )
                 if (members.size > 1 && renderedGroup == key) {
-                    val variantTrayShape = CapturePalette.shape(14.dp)
+                    val variantTrayShape = if (landscape) {
+                        androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+                    } else {
+                        androidx.compose.foundation.shape.CircleShape
+                    }
                     Popup(
                         alignment = Alignment.BottomCenter,
                         offset = IntOffset(0, -variantRowOffsetPx),
@@ -363,11 +397,11 @@ internal fun LensGroupSelector(
                             visible = isTargetOpen,
                             enter = fadeIn(tween(150)) +
                                 scaleIn(
-                                    snappySpring(),
+                                    expressiveSpatialSpring(),
                                     initialScale = .88f,
                                     transformOrigin = TransformOrigin(0.5f, 1f)
                                 ) +
-                                expandHorizontally(snappySpring(), expandFrom = Alignment.CenterHorizontally),
+                                expandHorizontally(expressiveSpatialSpring(), expandFrom = Alignment.CenterHorizontally),
                             exit = fadeOut(tween(110)) +
                                 scaleOut(
                                     tween(110),
@@ -375,21 +409,19 @@ internal fun LensGroupSelector(
                                     transformOrigin = TransformOrigin(0.5f, 1f)
                                 )
                         ) {
+                            var tuneTick by remember { mutableIntStateOf(0) }
                             Surface(
                                 shape = variantTrayShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
+                                color = colorScheme.surfaceContainerHighest.copy(alpha = .97f),
                                 tonalElevation = 6.dp,
                                 shadowElevation = 8.dp,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)
-                                )
+                                border = BorderStroke(1.dp, colorScheme.outlineVariant)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .horizontalScroll(rememberScrollState())
-                                        .padding(6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        .padding(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     members.forEach { variant ->
@@ -408,7 +440,8 @@ internal fun LensGroupSelector(
                                             onVariantSurface = true,
                                             modifier = Modifier
                                                 .testTag(CaptureTestTags.lens(variant.id) + "_variant")
-                                                .clip(squircleShape)
+                                                .clip(nodeShape)
+                                                .capturePressDim(variantInteraction, pressedScale = 0.91f)
                                                 .combinedClickable(
                                                     interactionSource = variantInteraction,
                                                     indication = ripple(bounded = true),
@@ -430,18 +463,19 @@ internal fun LensGroupSelector(
                                     }
                                     IconButton(
                                         onClick = {
+                                            tuneTick++
                                             popupTouch++
                                             haptics.selection()
                                             expandedGroup = null
                                             onOpenLensSettings(shown.id)
                                         },
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Tune,
                                             contentDescription = "${shown.displayName} settings",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp).animateIconPopOnTap(tuneTick)
                                         )
                                     }
                                 }
@@ -451,6 +485,7 @@ internal fun LensGroupSelector(
                 }
             }
         }
+    }
     }
 }
 
@@ -487,28 +522,39 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
     LaunchedEffect(state.selectedLensId) {
         if (current != null) prefs.edit { putString(if (onFront) "side:front" else "side:back", current.id) }
     }
-    val shape = CapturePalette.shape(11.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    var flipTick by remember { mutableIntStateOf(0) }
+    val interaction = remember { MutableInteractionSource() }
+    val shape = androidx.compose.foundation.shape.CircleShape
     val containerColor by animateColorAsState(
-        if (onFront) CaptureColors.Accent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        if (onFront) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
         captureColorSpec(),
         label = "side switch container"
+    )
+    val iconColor by animateColorAsState(
+        when {
+            !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            onFront -> colorScheme.onPrimaryContainer
+            else -> colorScheme.onSurface
+        },
+        captureColorSpec(),
+        label = "side switch icon"
     )
     Surface(
         shape = shape,
         color = containerColor,
-        contentColor = if (onFront) CaptureColors.OnAccent else MaterialTheme.colorScheme.onSurface,
-        tonalElevation = if (onFront) 0.dp else 2.dp,
-        shadowElevation = if (onFront) 2.dp else 0.dp,
+        contentColor = iconColor,
         modifier = Modifier
             .size(40.dp)
             .clip(shape)
+            .capturePressDim(interaction, pressedScale = 0.90f)
             .then(
                 if (enabled) {
-                    val interaction = remember { MutableInteractionSource() }
                     Modifier.combinedClickable(
                         interactionSource = interaction,
                         indication = ripple(bounded = true),
                         onClick = {
+                            flipTick++
                             haptics.selection()
                             val other = all.filter { it.isFrontLens() != onFront }
                             val target = other.firstOrNull {
@@ -525,12 +571,8 @@ internal fun CameraSideSwitch(state: CaptureUiState, dispatch: CaptureDispatch, 
             Icon(
                 CameraSwitchIcon,
                 contentDescription = null,
-                tint = when {
-                    !enabled -> CaptureColors.Muted
-                    onFront -> CaptureColors.OnAccent
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.size(22.dp)
+                tint = iconColor,
+                modifier = Modifier.size(21.dp).animateFlip180OnTap(flipTick)
             )
         }
     }

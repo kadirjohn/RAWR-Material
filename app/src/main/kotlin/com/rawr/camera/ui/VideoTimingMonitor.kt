@@ -26,12 +26,13 @@ internal fun VideoTimingMonitor(
     compactLine: Boolean = false
 ) {
     val timing = state.timing
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
         modifier
             .testTag(CaptureTestTags.VIDEO_TIMING_MONITOR)
-            .background(CaptureColors.Surface, shape)
+            .background(colorScheme.surfaceContainerLow, shape)
             .androidxPadding(horizontal = if (shape == androidx.compose.ui.graphics.RectangleShape) 0.dp else 10.dp)
-            .height(if (LocalMonitorTwoRows.current && !compactLine) CaptureDimens.MonitorHeight * 2 - 6.dp else CaptureDimens.MonitorHeight),
+            .height(if (LocalMonitorTwoRows.current && !compactLine) CaptureDimens.MonitorHeight * 2 - 4.dp else CaptureDimens.MonitorHeight),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {

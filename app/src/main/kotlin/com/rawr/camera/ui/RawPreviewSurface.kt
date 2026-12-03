@@ -1,23 +1,36 @@
 package com.rawr.camera.ui
 
-import android.os.Build
+import android.graphics.Outline
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rawr.camera.integration.RawPreviewCoordinator
+
+/** Corner radius applied to the viewfinder's hardware SurfaceView when not full-bleed (API 33+). */
+internal val LocalViewfinderCornerRadius = staticCompositionLocalOf<Dp> { 0.dp }
+
+/** True when bottom controls float over the live viewfinder bleed rather than sitting on the opaque deck. */
+internal val LocalDeckOverlay = staticCompositionLocalOf { false }
 
 @Composable
 internal fun RawPreviewSurface(coordinator: RawPreviewCoordinator, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val cornerRadius = LocalViewfinderCornerRadius.current
+    val cornerRadiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
     val view = remember { SurfaceView(context).apply { setZOrderOnTop(false) } }
     fun votePreviewSurfacePeakHz() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val surface = view.holder.surface
         if (!surface.isValid) return
         val rate = TouchRefreshBoost.peakHz(view)
@@ -66,7 +79,23 @@ internal fun RawPreviewSurface(coordinator: RawPreviewCoordinator, modifier: Mod
             coordinator.onSurfaceDestroyed()
         }
     }
-    AndroidView(factory = { view }, modifier = modifier)
+    AndroidView(
+        factory = { view },
+        update = { surfaceView ->
+            if (cornerRadiusPx > 0.5f) {
+                surfaceView.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, v.width, v.height, cornerRadiusPx)
+                    }
+                }
+                surfaceView.clipToOutline = true
+            } else if (surfaceView.clipToOutline) {
+                surfaceView.clipToOutline = false
+                surfaceView.outlineProvider = ViewOutlineProvider.BACKGROUND
+            }
+        },
+        modifier = modifier
+    )
 }
 
 private fun Int.toDegrees(): Int = when (this) {

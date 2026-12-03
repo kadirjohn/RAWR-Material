@@ -83,10 +83,19 @@ private val LocalQuickSheet = staticCompositionLocalOf { false }
 @Composable
 private fun Modifier.quickCardSurface(active: Boolean = false): Modifier {
     if (!LocalQuickSheet.current) return this.viewfinderChip(active)
-    val shape = CircleShape
-    val fill = if (active) CaptureColors.Accent.copy(alpha = .20f) else MaterialTheme.colorScheme.surfaceContainerHigh
-    val stroke = if (active) CaptureColors.Accent.copy(alpha = .55f) else Color.Transparent
-    return this.background(fill, shape).then(if (active) Modifier.border(1.dp, stroke, shape) else Modifier)
+    val colorScheme = MaterialTheme.colorScheme
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (active) 14.dp else 18.dp,
+        animationSpec = expressiveSpatialSpring(),
+        label = "quickCardCorner"
+    )
+    val shape = RoundedCornerShape(corner)
+    val fill by androidx.compose.animation.animateColorAsState(
+        targetValue = if (active) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+        animationSpec = captureColorSpec(),
+        label = "quickCardFill"
+    )
+    return this.background(fill, shape)
 }
 
 /** Lower rank = kept first when the rail runs out of height. */
@@ -250,6 +259,8 @@ private fun RailChip(
     val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
     val sheet = LocalQuickSheet.current
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetShape = RoundedCornerShape(if (active) 14.dp else 18.dp)
     Box(
         modifier
             .then(
@@ -260,7 +271,7 @@ private fun RailChip(
             .testTag(tag)
             .quickCardSurface(active)
             .captureCombinedClickable(
-                shape = if (sheet) CircleShape else CaptureTextRippleShape,
+                shape = if (sheet) sheetShape else CaptureTextRippleShape,
                 enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = "Explain",
@@ -274,6 +285,9 @@ private fun RailChip(
         contentAlignment = if (sheet) Alignment.CenterStart else Alignment.Center
     ) {
         if (sheet) {
+            val titleColor = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface
+            val valueColor = if (active) colorScheme.onPrimaryContainer.copy(alpha = .85f) else colorScheme.onSurfaceVariant
+            val iconColor = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -281,7 +295,7 @@ private fun RailChip(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (active) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = iconColor,
                     modifier = Modifier.size(18.dp)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -289,21 +303,21 @@ private fun RailChip(
                         tr(label),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = titleColor,
                         maxLines = 1
                     )
-                    Text(
-                        tr(value),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (active) CaptureColors.AccentSoft else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                    AnimatedTopBarLabel(
+                        text = tr(value),
+                        color = valueColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
         } else {
             StripTwoLineItem(
                 valueText = value,
-                valueColor = if (active) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f),
+                valueColor = if (active) colorScheme.primary else Color.White.copy(alpha = .95f),
                 labelText = label
             )
         }
@@ -392,7 +406,7 @@ internal fun ViewfinderQuickPanel(
     Surface(
         modifier = modifier.swipeDownToDismiss(onDismiss = onClose),
         shape = shadeShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .90f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .95f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 2.dp
     ) {
@@ -416,7 +430,7 @@ internal fun ViewfinderQuickPanel(
                         Icon(
                             imageVector = shown.icon,
                             contentDescription = null,
-                            tint = CaptureColors.AccentSoft,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -471,12 +485,12 @@ internal fun ViewfinderQuickPanel(
                             },
                             shape = CircleShape,
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .75f),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = CaptureColors.Accent.copy(alpha = .20f),
-                                selectedLabelColor = CaptureColors.AccentSoft,
-                                selectedLeadingIconColor = CaptureColors.AccentSoft
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
                             ),
                             border = null,
                             modifier = Modifier
@@ -851,7 +865,7 @@ private fun ResetChip(
             .quickCardSurface()
             .testTag("quick_panel_reset")
             .captureCombinedClickable(
-                shape = if (sheet) CircleShape else CaptureTextRippleShape,
+                shape = if (sheet) RoundedCornerShape(18.dp) else CaptureTextRippleShape,
                 enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = "Reset all cameras",
@@ -880,7 +894,7 @@ private fun ResetChip(
                 Icon(
                     imageVector = Icons.Rounded.RestartAlt,
                     contentDescription = null,
-                    tint = CaptureColors.AccentSoft,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -888,7 +902,7 @@ private fun ResetChip(
                         tr("Reset"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = CaptureColors.AccentSoft,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1
                     )
                     Text(
@@ -900,7 +914,7 @@ private fun ResetChip(
                 }
             }
         } else {
-            StripTwoLineItem(valueText = "↺ RESET", valueColor = CaptureColors.AccentSoft, labelText = "$lens → AUTO")
+            StripTwoLineItem(valueText = "↺ RESET", valueColor = MaterialTheme.colorScheme.primary, labelText = "$lens → AUTO")
         }
     }
 }
@@ -918,25 +932,34 @@ private fun FrameStepper(
 ) {
     val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
+    val sheet = LocalQuickSheet.current
+    val colorScheme = MaterialTheme.colorScheme
     androidx.compose.foundation.layout.Row(
         Modifier
-            .width(width)
-            .height(StripDimens.ParamRowHeight)
+            .then(
+                if (sheet) Modifier.widthIn(min = 128.dp).height(48.dp)
+                else Modifier.width(width).height(StripDimens.ParamRowHeight)
+            )
             .alpha(if (enabled) 1f else .35f)
             .quickCardSurface()
+            .then(if (sheet) Modifier.padding(horizontal = 6.dp) else Modifier)
             .testTag("quick_panel_frames")
             .semantics { contentDescription = "Frames $frames. Use minus and plus to change." },
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (sheet) Arrangement.spacedBy(4.dp) else Arrangement.Start
     ) {
         @Composable
         fun StepButton(symbol: String, target: Int) {
+            val canStep = enabled && target in min..max && target != frames
             androidx.compose.foundation.layout.Box(
                 Modifier
-                    .width(22.dp)
-                    .fillMaxHeight()
+                    .then(
+                        if (sheet) Modifier.size(34.dp).background(colorScheme.surfaceContainerHighest, CircleShape)
+                        else Modifier.width(22.dp).fillMaxHeight()
+                    )
                     .captureCombinedClickable(
-                        shape = CaptureTextRippleShape,
-                        enabled = enabled && target in min..max && target != frames,
+                        shape = if (sheet) CircleShape else CaptureTextRippleShape,
+                        enabled = canStep,
                         role = Role.Button,
                         onLongClickLabel = "Explain",
                         onLongClick = { showHelp(HELP_FRAMES) }
@@ -946,14 +969,20 @@ private fun FrameStepper(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(symbol, color = Color.White.copy(alpha = .9f), fontSize = 16.sp, style = ViewfinderTextStyle)
+                Text(
+                    symbol,
+                    color = if (canStep) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = .4f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = if (sheet) MaterialTheme.typography.titleMedium else ViewfinderTextStyle
+                )
             }
         }
         StepButton("−", frames - 1)
         androidx.compose.foundation.layout.Box(
             Modifier.weight(1f).fillMaxHeight()
                 .captureCombinedClickable(
-                    shape = CaptureTextRippleShape,
+                    shape = if (sheet) RoundedCornerShape(12.dp) else CaptureTextRippleShape,
                     onLongClickLabel = "Explain",
                     onLongClick = { showHelp(HELP_FRAMES) },
                     onDoubleClick = {
@@ -965,7 +994,24 @@ private fun FrameStepper(
                 ) {},
             contentAlignment = Alignment.Center
         ) {
-            StripTwoLineItem(valueText = frames.toString(), valueColor = Color.White.copy(alpha = .95f), labelText = "FR")
+            if (sheet) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        tr("Frames"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    AnimatedTopBarLabel(
+                        text = frames.toString(),
+                        color = colorScheme.onSurface,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
+                StripTwoLineItem(valueText = frames.toString(), valueColor = Color.White.copy(alpha = .95f), labelText = "FR")
+            }
         }
         StepButton("+", frames + 1)
     }

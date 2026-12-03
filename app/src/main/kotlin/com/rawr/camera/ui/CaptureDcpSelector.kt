@@ -1,14 +1,36 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,8 +52,10 @@ internal fun LensAndDcpSelector(
     /** Tele-Zoom-style lens buttons grouped by physical lens (compact layout); taller than 32 dp. */
     grouped: Boolean = false
 ) {
-    Row(if (grouped) modifier.heightIn(min = 32.dp) else modifier.height(32.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        if (grouped) modifier.heightIn(min = 32.dp) else modifier.height(32.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(Modifier.weight(1f, fill = false)) {
             if (grouped) LensGroupSelector(state, dispatch, Modifier, enabled, onOpenLensSettings)
             else LensSelector(state, dispatch, Modifier, enabled, onOpenLensSettings)
@@ -42,39 +66,84 @@ internal fun LensAndDcpSelector(
             CameraSideSwitch(state, dispatch, enabled)
         }
         if (dcp != null && dcp.profiles.isNotEmpty()) {
+            Spacer(Modifier.width(6.dp))
             Box(Modifier.widthIn(max = 136.dp)) {
                 var expanded by remember(dcp.lensId, enabled) { mutableStateOf(false) }
                 val haptics = LocalCaptureHaptics.current
+                val colorScheme = MaterialTheme.colorScheme
                 val label = dcp.profiles.firstOrNull { it.file == dcp.selectedFile }?.name ?: "Default"
+                val hasCustom = dcp.selectedFile != null
+                val pillBg by animateColorAsState(
+                    targetValue = when {
+                        !enabled -> colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                        hasCustom -> colorScheme.secondaryContainer
+                        else -> colorScheme.surfaceContainer
+                    },
+                    animationSpec = captureColorSpec(),
+                    label = "dcpPillBg"
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = when {
+                        !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        hasCustom -> colorScheme.onSecondaryContainer
+                        else -> colorScheme.primary
+                    },
+                    animationSpec = captureColorSpec(),
+                    label = "dcpPillFg"
+                )
                 Box {
-                    TextButton(
-                        onClick = { haptics.selection(); expanded = true },
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().height(32.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .background(pillBg, CircleShape)
+                            .captureClickable(
+                                shape = CircleShape,
+                                enabled = enabled,
+                                role = Role.Button,
+                                pressedScale = 0.94f
+                            ) {
+                                haptics.selection()
+                                expanded = true
+                            }
                             .testTag(CaptureTestTags.DCP_PROFILE)
-                            .semantics { contentDescription = "DCP profile: $label. Tap to choose." },
-                        contentPadding = PaddingValues(horizontal = 8.dp)
+                            .semantics { contentDescription = "DCP profile: $label. Tap to choose." }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("DCP · $label", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontSize = 10.sp, fontFamily = CaptureMono, color = if (enabled) CaptureColors.Accent else CaptureColors.Muted)
+                        Text(
+                            "DCP · $label",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = pillFg
+                        )
                     }
-                    DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+                    DropdownMenu(
+                        expanded = expanded && enabled,
+                        onDismissRequest = { expanded = false },
+                        containerColor = colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
                         val options = listOf(null to "Camera default") + dcp.profiles.map { it.file to it.name }
                         options.forEach { (file, name) ->
+                            val isSelected = file == dcp.selectedFile
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         name,
-                                        color = if (file == dcp.selectedFile) CaptureColors.Accent
-                                            else MaterialTheme.colorScheme.onSurface,
-                                        fontFamily = CaptureMono,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        letterSpacing = .4.sp
+                                        color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = 12.sp
                                     )
                                 },
-                                modifier = Modifier.testTag(CaptureTestTags.dcpOption(file))
-                                    .semantics { selected = file == dcp.selectedFile },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelected) colorScheme.primaryContainer else Color.Transparent)
+                                    .testTag(CaptureTestTags.dcpOption(file))
+                                    .semantics { selected = isSelected },
                                 onClick = { expanded = false; haptics.selection(); onSelectDcp(file) }
                             )
                         }

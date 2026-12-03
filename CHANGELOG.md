@@ -4,6 +4,24 @@ Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
 Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
 first and moves to `xiaomi-17u` once verified.
 
+## 0.5.1-redesigned.3
+
+Native Material 3 Expressive & GCam-inspired Capture UI overhaul for **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), synced with upstream `v0.5.1-17u.25` (16-bit LOFIC DNG, per-mode Photo/Video lens memory, APV LOG fix).
+
+### Upstream Sync (`v0.5.1-17u.25`)
+
+- Merged all upstream `utalpt/rawr` (`xiaomi-17u`) commits through `v0.5.1-17u.25`, bringing 16-bit integer LOFIC DNG (`BlackLevel 1024`, `WhiteLevel 65535`, lens shading & shadow noise fixes), per-mode Photo/Video lens retention, full-size multiframe sharpest-base selection, video shutter speed readout, and vivo X300 Ultra APV LOG fix.
+
+### Native Material 3 Expressive & GCam Capture UI
+
+- **Leica Tonal Surface System (`CaptureTheme.kt`, `SettingsTheme.kt`)**: Replaced flat `#1A1A1A` + `1.dp` hairline boxes with a 5-step tonal Material 3 dark surface ramp (`surfaceContainerLowest` -> `surfaceContainerHighest`), borderless tonal capsules, elevated `28.dp` `surfaceContainerLow` bottom deck over a pure-black square viewfinder, and synced Settings & Capture palettes across `Leica`, `Monet`, `Hasselblad`, `Neutral`, and `Classic`.
+- **Two-Zone Top Bar & Format Color Coding (`CaptureTopBar.kt`)**: Grouped scrolling tonal pills (`RAW+JPG` / `RAW` / `JPG`, aspect ratio, self-timer, video format pills) with smooth offscreen edge fading and 3 pinned `36.dp` morphing circle-to-squircle toggles (`WB`, `View`, `Settings`). Highlighted `RAW+JPG` in deep emerald, `RAW` in warm amber-gold, and `JPG` in crimson.
+- **Unified GCam Lens Capsule & Connected Exposure Rail (`LensGroups.kt`, `CaptureCompactControls.kt`)**: Built a 100% dynamic single-capsule lens bar with animated accent pill, floating pill variant tray, 180° flipping camera toggle, and connected tonal exposure bar (`ISO`, `Shutter`, `EV`, `WB`, `AF`) preserving full-width focus-peaking/reticle passthrough.
+- **Gallery M3 Expressive Wavy Loading Ring (`CaptureControls.kt`)**: Upgraded the Gallery thumbnail to a circular tactile button with an animated pure-red 8-lobe Material 3 Expressive wavy geometric processing ring (no dark backing ring) and pop settle motion.
+- **Color-Spectrum White Balance Sliders (`WhiteBalanceSheet.kt`)**: Added Cool Blue -> Daylight Neutral (5500K) -> Warm Amber Temperature and Green -> Neutral -> Magenta Tint gradient spectrum sliders inside the White Balance sheet.
+- **Two-Stage Release-Triggered Mechanical Shutter (`CaptureControls.kt`, `CaptureHaptics.kt`)**: Pressing down on the shutter now fires a subtle half-press micro-tick (`PRIMITIVE_LOW_TICK`), and releasing inside the button triggers capture with a crisp full click (`PRIMITIVE_CLICK`); sliding the finger off cancels cleanly without taking a photo.
+- **Landscape (`Keep the bottom layout`) & Orientation Animations (`CaptureLayout.kt`, `CapturePrimitives.kt`, `StripComponents.kt`)**: Added smooth spring orientation transitions across TopBar pills, exposure tiles, lens pills, and shutter-side toggles; enlarged landscape exposure typography; fixed `RAW+JPG` / `Full` / `OFF` pill fit, `Film` / `HDR+ B` caption overlap at `90°` & `270°`, and vertical clearance for the lens bar and `Photo | Video` capsule.
+
 ## 0.5.1-redesigned.2
 
 Follow-up release for **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), locking 120 Hz UI responsiveness on active Adreno camera streams and polishing nested Settings transitions.

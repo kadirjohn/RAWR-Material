@@ -32,14 +32,14 @@ internal enum class SurfaceStyle(val label: String, val description: String) {
     Glass("Glass", "Lighter at the top, with a lit edge")
 }
 
-/** Editable theme colours; neutrals default to the Leica greys. */
+/** Editable theme colours; neutrals default to the Leica Tonal dark ramp. */
 internal enum class ThemeColor(val label: String, val description: String, val leica: Long) {
     Accent("Accent", "Selected buttons, outlines, sliders", 0xFFE2001A),
-    AccentSoft("Accent soft", "Changed values, the • dot", 0xFFFF4D5E),
+    AccentSoft("Accent soft", "Changed values, the • dot", 0xFFFF545B),
     Background("Background", "Behind the controls", 0xFF000000),
-    Panel("Panel", "Strip cards, quick panel", 0xFF111111),
-    Chip("Chip", "Buttons and tiles", 0xFF1E1E1E),
-    TextSecondary("Text secondary", "Section titles, hints", 0xFFA6A6A6)
+    Panel("Panel", "Strip cards, quick panel", 0xFF151213),
+    Chip("Chip", "Buttons and tiles", 0xFF272224),
+    TextSecondary("Text secondary", "Section titles, hints", 0xFFB5A9AC)
 }
 
 /**
@@ -56,7 +56,7 @@ internal object CapturePalette {
     var dynamicColors by mutableStateOf(false)
         private set
     val isMonetActive: Boolean get() = dynamicColors || preset == ThemePreset.Monet
-    var buttonShape by mutableStateOf(ButtonShapeStyle.Square)
+    var buttonShape by mutableStateOf(ButtonShapeStyle.Pill)
         private set
     /** Boxes behind viewfinder values and buttons ("ornaments"); off = text with shadow only. */
     var valueBackgrounds by mutableStateOf(true)
@@ -107,6 +107,8 @@ internal object CapturePalette {
     fun updateTapSliderBar(v: Boolean) { tapSliderBar = v; save() }
     fun updateSurface(v: SurfaceStyle) { surface = v; save() }
 
+    fun overrideColor(c: ThemeColor): Color? = overrides[c]
+
     fun color(c: ThemeColor): Color {
         if (isMonetActive) monetColors[c]?.let { return it }
         return overrides[c] ?: Color(defaultFor(preset, c))
@@ -128,7 +130,7 @@ internal object CapturePalette {
         preset = p.getString(KEY_PRESET, null)?.let { name -> ThemePreset.entries.firstOrNull { it.name == name } }
             ?: ThemePreset.Leica
         buttonShape = p.getString(KEY_SHAPE, null)?.let { n -> ButtonShapeStyle.entries.firstOrNull { it.name == n } }
-            ?: ButtonShapeStyle.Square
+            ?: ButtonShapeStyle.Pill
         valueBackgrounds = p.getBoolean(KEY_BACKGROUNDS, true)
         dragScale = p.getBoolean(KEY_DRAG_SCALE, true)
         tapSliderBar = p.getBoolean(KEY_TAP_BAR, true)

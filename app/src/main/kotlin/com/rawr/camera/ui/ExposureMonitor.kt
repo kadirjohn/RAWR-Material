@@ -56,12 +56,13 @@ internal fun ExposureMonitor(state: CaptureMonitorState) {
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = 1f)
     ) {
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
         Modifier
             .fillMaxWidth()
             .testTag(CaptureTestTags.EXPOSURE_MONITOR)
-            .background(CaptureColors.Surface)
-            .height(if (LocalMonitorTwoRows.current) CaptureDimens.MonitorHeight * 2 - 6.dp else CaptureDimens.MonitorHeight),
+            .background(colorScheme.surfaceContainerLow)
+            .height(if (LocalMonitorTwoRows.current) CaptureDimens.MonitorHeight * 2 - 4.dp else CaptureDimens.MonitorHeight),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -107,20 +108,32 @@ internal fun ExposureMonitor(state: CaptureMonitorState) {
 }
 
 @Composable
-internal fun MonitorMetric(label: String, value: String, valueColor: Color = Color.White, modifier: Modifier = Modifier) {
-    // Tight boxes (no font padding) so CenterVertically is also optically
-    // centered: caps-only mono glyphs otherwise sit above geometric center.
-    val tight = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+internal fun MonitorMetric(
+    label: String,
+    value: String,
+    valueColor: Color = Color.Unspecified,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
+    val resolvedValueColor = if (valueColor == Color.Unspecified) {
+        colorScheme.onSurface.copy(alpha = .86f)
+    } else {
+        valueColor
+    }
+    val compact = LocalMonitorTwoRows.current
+    val tight = TextStyle(
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        fontFeatureSettings = "tnum"
+    )
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         MonitorLabel(label)
         Text(
             " $value",
             maxLines = 1,
             softWrap = false,
-            color = valueColor,
-            fontFamily = CaptureMono,
-            fontSize = 8.sp,
-            lineHeight = 8.sp,
+            color = resolvedValueColor,
+            fontSize = if (compact) 9.sp else 10.sp,
+            lineHeight = if (compact) 10.sp else 11.sp,
             fontWeight = FontWeight.Medium,
             style = tight
         )
@@ -129,14 +142,15 @@ internal fun MonitorMetric(label: String, value: String, valueColor: Color = Col
 
 @Composable
 internal fun MonitorLabel(label: String) {
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
+    val compact = LocalMonitorTwoRows.current
     Text(
         label,
-        color = CaptureColors.Muted.copy(alpha = .72f),
-        fontFamily = CaptureMono,
-        fontSize = 6.sp,
-        lineHeight = 6.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = .4.sp,
+        color = colorScheme.onSurfaceVariant.copy(alpha = .78f),
+        fontSize = if (compact) 7.5.sp else 8.5.sp,
+        lineHeight = if (compact) 8.5.sp else 9.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = .3.sp,
         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     )
 }

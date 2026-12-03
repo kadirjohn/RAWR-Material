@@ -25,6 +25,9 @@ internal interface CaptureHaptics {
 
     fun longPress()
 
+    /** Subtle half-press tactile tick when the finger touches down on the shutter. */
+    fun shutterTouch() = sliderTick()
+
     fun capture()
 
     fun success()
@@ -45,6 +48,8 @@ private object NoOpCaptureHaptics : CaptureHaptics {
     override fun selection() = Unit
 
     override fun longPress() = Unit
+
+    override fun shutterTouch() = Unit
 
     override fun capture() = Unit
 
@@ -67,10 +72,15 @@ internal class AndroidCaptureHaptics(private val view: View) : CaptureHaptics {
 
     override fun longPress() = perform(HapticFeedbackConstants.LONG_PRESS)
 
-    // Shutter and record press: one clear click, but lighter than CONFIRM, which felt too hard.
+    // Two-stage mechanical shutter feel: subtle tick on finger-down, crisp click on release capture.
+    private val shutterTouchTick = SoftTick(
+        view, VibrationEffect.Composition.PRIMITIVE_LOW_TICK, SHUTTER_TOUCH_SCALE, HapticFeedbackConstants.CLOCK_TICK
+    )
     private val shutterClick = SoftTick(
         view, VibrationEffect.Composition.PRIMITIVE_CLICK, SHUTTER_CLICK_SCALE, HapticFeedbackConstants.CONTEXT_CLICK
     )
+
+    override fun shutterTouch() = shutterTouchTick.perform()
 
     override fun capture() = shutterClick.perform()
 
@@ -101,8 +111,10 @@ internal class AndroidCaptureHaptics(private val view: View) : CaptureHaptics {
     }
 }
 
-/** Strength of the shutter click, 0..1 of the motor's CLICK primitive. Lower = softer. */
-private const val SHUTTER_CLICK_SCALE = 0.7f
+/** Subtle half-press tick strength on shutter touch-down. */
+private const val SHUTTER_TOUCH_SCALE = 0.38f
+/** Strength of the shutter click on release, 0..1 of the motor's CLICK primitive. Lower = softer. */
+private const val SHUTTER_CLICK_SCALE = 0.78f
 private val TouchVibration = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
 
 internal data class HapticPulse(val primitive: Int, val scale: Float, val delayMs: Int)

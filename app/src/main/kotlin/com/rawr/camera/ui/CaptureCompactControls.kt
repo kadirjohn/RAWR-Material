@@ -246,6 +246,9 @@ internal fun CompactParamRow(
     onToggleLook: (() -> Unit)? = null
 ) {
     val weights = CaptureDimens.CompactParamColumnWeights
+    val overPicture = LocalDeckOverlay.current || !ValuesBelowPicture.enabled
+    val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
+    val railColor = if (overPicture) colorScheme.surfaceContainer.copy(alpha = 0.80f) else colorScheme.surfaceContainer
     // Rawr 17U fork, U6: in the narrow panel beside the picture the five values take two rows (ISO, shutter, EV /
     // WB, focus, tele).
     if (PanelPlace.sideways && oneLine) {
@@ -255,57 +258,109 @@ internal fun CompactParamRow(
                     .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
                 verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
             ) {
-                Row(Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = railColor,
+                    modifier = Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight)
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
+                            PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
+                            PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
+                        }
+                        CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(1f).fillMaxHeight())
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-                    }
-                    CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(1f).fillMaxHeight())
                 }
-                Row(Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
-                    CompactWbButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                    CompactFocusButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                    if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = railColor,
+                    modifier = Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight)
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        CompactWbButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
+                        CompactFocusButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
+                        if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
             }
         }
         return
     }
-    // 17U: one thin line (values only) with the LOOK toggle as the last cell.
+    // 17U: connected Material 3 tonal exposure rail on the bottom deck (or translucent over live bleed).
     androidx.compose.runtime.CompositionLocalProvider(LocalCompactParamOneLine provides oneLine) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(
-                when {
-                    !oneLine -> CaptureDimens.CompactParamTwoLineHeight
-                    PanelPlace.keptLandscape -> CaptureDimens.KeptLandscapeExposureRowHeight
-                    else -> CaptureDimens.CompactExposureRowHeight
+        val targetRowHeight = when {
+            !oneLine -> CaptureDimens.CompactParamTwoLineHeight
+            PanelPlace.keptLandscape -> CaptureDimens.KeptLandscapeExposureRowHeight
+            else -> CaptureDimens.CompactExposureRowHeight
+        }
+        val rowHeight by androidx.compose.animation.core.animateDpAsState(
+            targetValue = targetRowHeight,
+            animationSpec = panelSpring(),
+            label = "exposureRowHeight"
+        )
+        val useConnectedRail = oneLine
+        if (useConnectedRail) {
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                color = railColor,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(rowHeight)
+                    .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
+                    .testTag(CaptureTestTags.COMPACT_PARAM_ROW)
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(Modifier.weight(weights[0]).fillMaxHeight()) {
+                        CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
+                        PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                    }
+                    Box(Modifier.weight(weights[1]).fillMaxHeight()) {
+                        CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
+                        PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
+                    }
+                    CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
+                    CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
+                    CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
+                    if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
+                    if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
                 }
-            )
-            .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-            .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
-        horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
-    ) {
-        // Rawr 17U fork: the S/I priority switch's tab sits on the fixed cell (Settings > Photo > Capture > S/I Toggle).
-        Box(Modifier.weight(weights[0]).fillMaxHeight()) {
-            CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-            PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+            }
+        } else {
+            Row(
+                modifier
+                    .fillMaxWidth()
+                    .height(rowHeight)
+                    .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
+                    .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
+                horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
+            ) {
+                Box(Modifier.weight(weights[0]).fillMaxHeight()) {
+                    CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
+                    PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                }
+                Box(Modifier.weight(weights[1]).fillMaxHeight()) {
+                    CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
+                    PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
+                }
+                CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
+                CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
+                CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
+                if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
+                if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
+            }
         }
-        Box(Modifier.weight(weights[1]).fillMaxHeight()) {
-            CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-            PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-        }
-        CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
-        CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
-        CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
-        // Rawr 17U fork: the tele's optical zoom (75 to 100 mm), only on the lenses that move the optics.
-        if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
-        if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
-    }
     }
 }
