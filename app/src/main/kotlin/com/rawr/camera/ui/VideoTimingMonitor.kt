@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding as androidxPadding
@@ -43,6 +44,7 @@ internal fun VideoTimingMonitor(
             MonitorMetric("FPS", timing?.let { "%.2f".format(java.util.Locale.ROOT, it.actualFps) } ?: "${state.fps}")
             MonitorMetric("DROP", timing?.dropped?.toString() ?: "0",
                 valueColor = if (timing != null && timing.dropped > 0) CaptureColors.Danger else Color.White)
+            StabMetric()
             MonitorMetric("TEMP", figures.batteryC?.let { "%.0f °C".format(java.util.Locale.ROOT, it) } ?: "—")
             return@Row
         }
@@ -57,6 +59,7 @@ internal fun VideoTimingMonitor(
                     MonitorMetric("FPS", timing?.let { "%.2f".format(java.util.Locale.ROOT, it.actualFps) } ?: "${state.fps}")
                     MonitorMetric("DROP", timing?.dropped?.toString() ?: "0",
                         valueColor = if (timing != null && timing.dropped > 0) CaptureColors.Danger else Color.White)
+                    StabMetric()
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     MonitorMetric("FREE", figures.freeGb?.let { "%.0f GB".format(java.util.Locale.ROOT, it) } ?: "—")
@@ -70,6 +73,7 @@ internal fun VideoTimingMonitor(
             MonitorMetric("FPS", (timing?.let { "%.2f".format(java.util.Locale.ROOT, it.actualFps) } ?: "${state.fps}").padEnd(5))
             MonitorMetric("DROP", (timing?.dropped?.toString() ?: "0").padEnd(3),
                 valueColor = if (timing != null && timing.dropped > 0) CaptureColors.Danger else Color.White)
+            StabMetric()
             MonitorMetric("FREE", figures.freeGb?.let { "%.0f GB".format(java.util.Locale.ROOT, it) } ?: "—")
             MonitorMetric("TEMP", figures.batteryC?.let { "%.0f °C".format(java.util.Locale.ROOT, it) } ?: "—",
                 valueColor = if ((figures.batteryC ?: 0f) >= 42f) CaptureColors.Danger else Color.White)
@@ -174,4 +178,15 @@ internal fun RecordingTimeChip(state: VideoControlState, modifier: Modifier = Mo
             maxLines = 1
         )
     }
+}
+
+/**
+ * Rawr 17U fork: what steadies the picture right now - GYRO (the gyro stabilisation is applied to the recording),
+ * OIS (the lens OIS) or OFF (neither). Asked for by Internet Explorer on Telegram.
+ */
+@Composable
+private fun StabMetric() {
+    val applied by com.rawr.camera.video.StabilizerState.applied.collectAsState()
+    val ois by com.rawr.camera.video.StabilizerState.ois.collectAsState()
+    MonitorMetric("STAB", if (applied) "GYRO" else if (ois) "OIS" else "OFF")
 }

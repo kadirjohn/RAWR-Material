@@ -8,6 +8,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <ctime>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -30,9 +32,11 @@ std::optional<VideoFastPath::Warp> stabilizerWarp(const VideoDemosaic& demosaic,
                                                   bool turnAvailable) {
     using namespace rawrcam::geometry;
     const float focal = stabilizerFocalPx().load(std::memory_order_relaxed);
-    // The fractional reduction records the whole area: no margin to move the frame in.
+    // The fractional reduction records the whole area: no margin to move the frame in. A recording that follows the
+    // zoom (Rawr 17U fork) is built resampled but at 1x records its base area 1:1, so it is stabilised there; zoomed
+    // in it is not, and the OIS takes over again (StabilizerState.applied).
     if (!stabilizerEnabled().load(std::memory_order_relaxed) || !(focal > 0.0f) || demosaic.sensorScale() != 1u ||
-        demosaic.resampled()) {
+        (demosaic.resampled() && !demosaic.liveAtBase())) {
         stabilizerRoomX().store(0.0f, std::memory_order_relaxed);
         stabilizerRoomY().store(0.0f, std::memory_order_relaxed);
         stabilizerRoomRoll().store(0.0f, std::memory_order_relaxed);
@@ -274,10 +278,21 @@ void VideoRecorder::record(VkCommandBuffer command, uint32_t frameSlot, uint32_t
         fastReason = "dcp";
     else if (lensDistortion || lensMirror != 0u)
         fastReason = "geometry";
+    else if (resources_.demosaic_->liveZoom() && !resources_.demosaic_->liveAtBase())
+        fastReason = "zoom";  // Rawr 17U fork: zoomed in a recording that follows the zoom; back at 1x it returns.
     if (!resources_.fastLogged_) {
         resources_.fastLogged_ = true;
-        __android_log_print(ANDROID_LOG_INFO, "RawrNativeVideo", "VIDEO_FAST_PATH active=%d reason=%s",
-                            fastReason ? 0 : 1, fastReason ? fastReason : "none");
+        __android_log_print(ANDROID_LOG_INFO, "RawrNativeVideo", "VIDEO_FAST_PATH active=%d reason=%s live=%d",
+                            fastReason ? 0 : 1, fastReason ? fastReason : "none",
+                            resources_.demosaic_->liveZoom() ? 1 : 0);
+        resources_.fastZoomed_ = fastReason && std::strcmp(fastReason, "zoom") == 0;
+    } else if (resources_.fast_ && resources_.demosaic_->liveZoom()) {
+        const bool zoomed = fastReason && std::strcmp(fastReason, "zoom") == 0;
+        if (zoomed != resources_.fastZoomed_) {
+            resources_.fastZoomed_ = zoomed;
+            __android_log_print(ANDROID_LOG_INFO, "RawrNativeVideo", "VIDEO_FAST_PATH switch active=%d reason=%s",
+                                fastReason ? 0 : 1, fastReason ? fastReason : "none");
+        }
     }
     if (!fastReason) {
         tonemap::TonemapRecordInfo bakeTone{};
@@ -286,6 +301,12 @@ void VideoRecorder::record(VkCommandBuffer command, uint32_t frameSlot, uint32_t
         const auto& buffer = *output_.yuvFrames_[imageIndex].buffer;
         const auto warp = stabilizerWarp(*resources_.demosaic_, resources_.processingKey_.kept,
                                          resources_.fast_->turnAvailable());
+        if (warp) {
+            timespec now{};
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            rawrcam::geometry::stabilizerAppliedNs().store(int64_t(now.tv_sec) * 1'000'000'000 + now.tv_nsec,
+                                                           std::memory_order_relaxed);
+        }
         const VideoFastPath::EncoderTarget target{buffer.buffer,       buffer.yOffsetWords, buffer.yStrideWords,
                                                   buffer.cOffsetWords, buffer.cStrideWords, buffer.swapUV};
         resources_.fast_->record(command, frameSlot, developedFrame, *resources_.demosaic_, *resources_.fastBake_,
