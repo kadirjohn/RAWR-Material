@@ -465,7 +465,7 @@ val debugApplicationId = "x17u.rawr.camera.redesigned.debug"
 // v<version>-17u.<N> tag. Release versionName <version>-17u.<N>, versionCode <Ed's code> * 100 + N, so every
 // fork release installs over the previous one and the code keeps rising when Ed's does. 0: local build.
 val forkRelease = providers.gradleProperty("rawr17uRelease").orNull?.toIntOrNull() ?: 0
-fun forkVersionName(base: String) = if (forkRelease > 0) "$base-17u.$forkRelease" else "$base-17u"
+fun forkVersionName(base: String) = if (forkRelease > 0) "$base.$forkRelease" else base
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
@@ -504,8 +504,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.5.1"
+        versionCode = 29
+        versionName = "0.5.2"
         // Rawr 17U fork: HDR+ Bracketed (Steve's v26 patch) in or out of the build. -Prawr.hdrb=false leaves out its native
         // code (bracket recorder, merge and shaders) and hides the merge in Settings, e.g. when a sync with Ed's main breaks it.
         val hdrBracketed = providers.gradleProperty("rawr.hdrb").orNull != "false"
@@ -613,7 +613,6 @@ android {
         release {
             resValue("string", "app_name", "Rawr 17U Redesigned")
             resValue("string", "renderer_launcher_label", "Rawr 17U Redesigned Renderer")
-            versionNameSuffix = "-17u"
             // Native EXIF Software tag; must match BuildConfig.VERSION_NAME (set in androidComponents above).
             externalNativeBuild { cmake { arguments += "-DRAWR_VERSION_NAME=${forkVersionName(requireNotNull(defaultConfig.versionName))}" } }
             isDebuggable = false

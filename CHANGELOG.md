@@ -4,6 +4,29 @@ Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
 Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
 first and moves to `xiaomi-17u` once verified.
 
+## 0.5.2
+
+Shorter SemVer release scheme starting at **Rawr 17U Redesigned `v0.5.2`** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), introducing 3-mode exposure gestures, `Redesign toggles` with interactive gesture previews, high-visibility outdoor lens buttons, and a centered needle-anchored slider readout.
+
+### 3-Mode Camera Controls & Clean Slot-Wheel HUD
+
+- **Squircle Slot-Wheel HUD Fix (`ScrubReadout.kt`)**: Switched the floating scrub HUD to an opaque tonal surface and replaced the `CompositingStrategy.Offscreen` + `BlendMode.DstIn` rectangle mask with pure per-item alpha falloff, eliminating the faint translucent rectangle seam inside the squircle.
+- **Separate Vertical vs. Horizontal Swipe Controls (`SliderBar.kt`, `CompactExposureControl.kt`, `CompactFocusControl.kt`, `CompactWhiteBalanceControl.kt`, `TeleZoomControl.kt`)**:
+  - **Vertical swipe (up/down)**: Opens the floating slot-wheel HUD for rapid scrubbing.
+  - **Single tap**: Opens the persistent manual horizontal `SliderBar` until dismissed.
+  - **Horizontal swipe (left/right)**: Opens the horizontal `SliderBar` immediately in one continuous gesture, scrubs live with detents, and **closes automatically on finger release**.
+- **Centered Needle-Pointing Slider Readout (`SliderBar.kt`)**: Moved the active slider value from the top-right corner to dead-center directly above the vertical red needle (`16.sp` Bold tabular monospace, `14.sp` in landscape). Displays as crisp white text at rest and morphs into a Material 3 Expressive bubble with a downward caret pointing at the needle while scrubbing.
+
+### Redesign Toggles & Animated Gesture Previews
+
+- **Settings > Redesign toggles > Camera controls (`RedesignTogglesSettings.kt`, `RedesignControlSettings.kt`)**: Added a new **Redesign toggles** entry at the bottom of Settings containing switches for **Vertical swipe quick scrub** and **Horizontal swipe quick slider**.
+- **Interactive Mockup Info Sheets**: Tapping the `ⓘ` button on either control toggle opens a Material 3 `ModalBottomSheet` with a live animated camera-deck mockup demonstrating finger touch, swipe axis, and overlay behavior.
+
+### Daylight-Legible Lens Bar
+
+- **High-Contrast Squarer Squircle Lens Buttons (`LensGroups.kt`)**: Styled lens buttons exclusively with squarer squircle corners (`10.dp` buttons / `14.dp` capsule), vivid saturated red (`#E61924`) active fills, and crisp pure white (`#FFFFFF`) typography for effortless readability outdoors.
+- **Default Large Lens Buttons (`SettingsModels.kt`, `CaptureState.kt`, `ViewfinderQuickState.kt`)**: Set `LensBarSize.Large` as the default lens button size with increased landscape clearance (`CaptureLayout.kt`).
+
 ## 0.5.1-redesigned.3
 
 Native Material 3 Expressive & GCam-inspired Capture UI overhaul for **Rawr 17U Redesigned** (`x17u.rawr.camera.redesigned` / `x17u.rawr.camera.redesigned.debug`), synced with upstream `v0.5.1-17u.25` (16-bit LOFIC DNG, per-mode Photo/Video lens memory, APV LOG fix).
