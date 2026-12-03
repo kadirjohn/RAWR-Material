@@ -1,6 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -11,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.SetFocusMode
 import com.rawr.camera.architecture.SetManualFocus
@@ -72,24 +73,33 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
     val barIndex = (state.focus.mfNormalized * (barSteps - 1)).let { kotlin.math.round(it).toInt() }.coerceIn(0, barSteps - 1)
     val readoutPosition = if (dragging && ladder != null) ladder.normalizedOf(position.diopters) * (barSteps - 1) else barIndex.toFloat()
     val readoutIndex = kotlin.math.round(readoutPosition).toInt()
+    val density = LocalDensity.current
+    val sliderSpacingPx = with(density) { 14.dp.toPx() }
+    val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+    val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
     androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_FOCUS, barIndex) }
-    fun openBar() {
-        val l = ladder ?: return
-        SliderBar.toggle(
-            SliderBarSpec(
-                tag = CaptureTestTags.COMPACT_FOCUS,
-                title = "FOCUS",
-                labels = barLabels,
-                autoLabel = "AF",
-                onAuto = {
-                    dispatch(SetFocusMode(FocusMode.Af))
-                    SliderBar.close()
-                },
-                onSelect = { i -> dispatch(SetManualFocus(l.normalizedOf(l.dioptersOf(i / (barSteps - 1f))))) }
-            ),
-            if (latestMode == FocusMode.Mf) barIndex
-            else (l.normalizedOf(latestSeedDiopters) * (barSteps - 1)).let { kotlin.math.round(it).toInt() }.coerceIn(0, barSteps - 1)
+    fun buildBarSpec(): SliderBarSpec? {
+        val l = ladder ?: return null
+        return SliderBarSpec(
+            tag = CaptureTestTags.COMPACT_FOCUS,
+            title = "FOCUS",
+            labels = barLabels,
+            autoLabel = "AF",
+            onAuto = {
+                dispatch(SetFocusMode(FocusMode.Af))
+                SliderBar.close()
+            },
+            onSelect = { i -> dispatch(SetManualFocus(l.normalizedOf(l.dioptersOf(i / (barSteps - 1f))))) }
         )
+    }
+    fun currentBarSeedIndex(): Int {
+        val l = ladder ?: return 0
+        return if (latestMode == FocusMode.Mf) barIndex
+        else (l.normalizedOf(latestSeedDiopters) * (barSteps - 1)).let { kotlin.math.round(it).toInt() }.coerceIn(0, barSteps - 1)
+    }
+    fun openBar() {
+        val spec = buildBarSpec() ?: return
+        SliderBar.toggle(spec, currentBarSeedIndex())
     }
 
     CompactParamShell(
@@ -146,37 +156,55 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
             }
             .then(
                 if (ladder != null) {
-                    Modifier.pointerInput(state.orientation, ladder) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragging = true
-                                // Exact current lens position: entering MF never moves focus.
-                                position = ladder.start(latestSeedDiopters)
-                                if (latestMode != FocusMode.Mf) {
-                                    haptics.selection()
-                                    dispatch(SetManualFocus(ladder.normalizedOf(position.diopters)))
-                                }
-                            },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                // Slow drags move 1:1 on the even scale; fast ones cross it quicker.
-                                val dragDp = (drag.x - drag.y).toDp().value
-                                val dtMs = (change.uptimeMillis - change.previousUptimeMillis).coerceAtLeast(1L)
-                                val speedup = FocusLadder.speedup(kotlin.math.abs(dragDp) / dtMs)
-                                val (next, landed) = ladder.scrub(position, dragDp * speedup)
-                                if (next.diopters != position.diopters) {
-                                    dispatch(SetManualFocus(ladder.normalizedOf(next.diopters)))
-                                }
-                                // A tick every TICK_DP of the even scale; anchors get the firmer detent.
-                                val tickFrom = kotlin.math.floor(ladder.travelDpOf(position.diopters) / FocusLadder.TICK_DP)
-                                val tickTo = kotlin.math.floor(ladder.travelDpOf(next.diopters) / FocusLadder.TICK_DP)
-                                if (landed) haptics.detent() else if (tickFrom != tickTo) haptics.sliderTick()
-                                position = next
-                            },
-                            onDragEnd = { dragging = false },
-                            onDragCancel = { dragging = false }
-                        )
-                    }
+                    Modifier.controlDirectionalScrub(
+                        state.orientation,
+                        ladder,
+                        sliderSpacingPx,
+                        verticalEnabled = verticalScrubEnabled,
+                        horizontalEnabled = horizontalSliderEnabled,
+                        onVerticalStart = {
+                            dragging = true
+                            position = ladder.start(latestSeedDiopters)
+                            if (latestMode != FocusMode.Mf) {
+                                haptics.selection()
+                                dispatch(SetManualFocus(ladder.normalizedOf(position.diopters)))
+                            }
+                            ScrubReadout.activeTag = CaptureTestTags.COMPACT_FOCUS
+                        },
+                        onVerticalDrag = { change, dy ->
+                            val dragDp = with(density) { (-dy).toDp().value }
+                            val dtMs = (change.uptimeMillis - change.previousUptimeMillis).coerceAtLeast(1L)
+                            val speedup = FocusLadder.speedup(kotlin.math.abs(dragDp) / dtMs)
+                            val (next, landed) = ladder.scrub(position, dragDp * speedup)
+                            if (next.diopters != position.diopters) {
+                                dispatch(SetManualFocus(ladder.normalizedOf(next.diopters)))
+                            }
+                            val tickFrom = kotlin.math.floor(ladder.travelDpOf(position.diopters) / FocusLadder.TICK_DP)
+                            val tickTo = kotlin.math.floor(ladder.travelDpOf(next.diopters) / FocusLadder.TICK_DP)
+                            if (landed) haptics.detent() else if (tickFrom != tickTo) haptics.sliderTick()
+                            position = next
+                        },
+                        onVerticalEnd = {
+                            dragging = false
+                            if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_FOCUS) ScrubReadout.activeTag = null
+                        },
+                        onHorizontalStart = {
+                            val spec = buildBarSpec() ?: return@controlDirectionalScrub
+                            dragging = true
+                            if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_FOCUS) ScrubReadout.activeTag = null
+                            haptics.selection()
+                            SliderBar.openForQuickSwipe(spec, currentBarSeedIndex())
+                        },
+                        onHorizontalDrag = { _, dx ->
+                            SliderBar.scrubQuickSwipe(dx, sliderSpacingPx) { major ->
+                                if (major) haptics.detent() else haptics.sliderTick()
+                            }
+                        },
+                        onHorizontalEnd = {
+                            dragging = false
+                            SliderBar.endQuickSwipe()
+                        }
+                    )
                 } else {
                     Modifier
                 }

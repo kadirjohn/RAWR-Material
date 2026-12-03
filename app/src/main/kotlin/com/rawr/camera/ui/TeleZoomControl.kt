@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,9 +83,29 @@ internal fun CompactTeleZoomButton(state: CaptureUiState, dispatch: CaptureDispa
     var fractionalOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val labels = steps.map { it.toString() }
     val majors = steps.indices.filter { steps[it] in TeleOpticalZoom.presets }.toSet()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val stepPx = with(density) { 5.dp.toPx() }
+    val sliderSpacingPx = with(density) { 12.dp.toPx() }
+    val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+    val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
+    var verticalCurrent by remember { androidx.compose.runtime.mutableIntStateOf(index) }
+    var verticalResidual by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     fun select(i: Int) {
         steps.getOrNull(i)?.let { dispatch(SetTeleZoomMm(it)) }
     }
+    fun buildBarSpec(): SliderBarSpec = SliderBarSpec(
+        tag = COMPACT_TELE_ZOOM,
+        title = "TELE",
+        labels = labels.map { "${it}mm" },
+        autoLabel = "${TeleOpticalZoom.MIN_MM}mm",
+        onAuto = {
+            dispatch(SetTeleZoomMm(TeleOpticalZoom.MIN_MM))
+            SliderBar.index = 0
+        },
+        onSelect = { i -> select(i) },
+        majors = majors,
+        spacingDp = 12f
+    )
     fun openBar() {
         // Rawr 17U fork: the TELE sheet (WB strip style) instead of the slider bar.
         TeleZoomSheetState.open = !TeleZoomSheetState.open
@@ -127,44 +146,61 @@ internal fun CompactTeleZoomButton(state: CaptureUiState, dispatch: CaptureDispa
                     }
                 )
             }
-            .pointerInput(state.orientation) {
-                // The cell: 1 mm per 5 dp, so 75 to 100 mm fits in one stroke.
-                val stepPx = 5.dp.toPx()
-                var current = 0
-                var residual = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        dragging = true
-                        current = latestIndex
-                        gestureIndex = current
-                        residual = 0f
+            .controlDirectionalScrub(
+                state.orientation,
+                stepPx,
+                sliderSpacingPx,
+                verticalEnabled = verticalScrubEnabled,
+                horizontalEnabled = horizontalSliderEnabled,
+                onVerticalStart = {
+                    dragging = true
+                    verticalCurrent = latestIndex
+                    gestureIndex = verticalCurrent
+                    verticalResidual = 0f
+                    fractionalOffset = 0f
+                    ScrubReadout.activeTag = COMPACT_TELE_ZOOM
+                },
+                onVerticalDrag = { _, dy ->
+                    verticalResidual += -dy
+                    val moved = (verticalResidual / stepPx).toInt()
+                    fractionalOffset = verticalResidual / stepPx
+                    if (moved == 0) return@controlDirectionalScrub
+                    verticalResidual -= moved * stepPx
+                    fractionalOffset = verticalResidual / stepPx
+                    val next = (verticalCurrent + moved).coerceIn(0, steps.lastIndex)
+                    if (next == verticalCurrent) {
+                        verticalResidual = 0f
                         fractionalOffset = 0f
-                    },
-                    onDrag = { change, drag ->
-                        change.consume()
-                        // Same axes as EV: right/up = more zoom.
-                        residual += drag.x - drag.y
-                        val moved = (residual / stepPx).toInt()
-                        fractionalOffset = residual / stepPx
-                        if (moved == 0) return@detectDragGestures
-                        residual -= moved * stepPx
-                        fractionalOffset = residual / stepPx
-                        val next = (current + moved).coerceIn(0, steps.lastIndex)
-                        if (next == current) {
-                            residual = 0f
-                            fractionalOffset = 0f
-                            return@detectDragGestures
-                        }
-                        val crossedPreset = (minOf(current, next) + 1..maxOf(current, next)).any { it in majors }
-                        current = next
-                        gestureIndex = next
-                        select(next)
-                        if (crossedPreset) haptics.detent()
-                    },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false }
-                )
-            }
+                        return@controlDirectionalScrub
+                    }
+                    val crossedPreset = (minOf(verticalCurrent, next) + 1..maxOf(verticalCurrent, next)).any { it in majors }
+                    verticalCurrent = next
+                    gestureIndex = next
+                    select(next)
+                    if (crossedPreset) haptics.detent()
+                },
+                onVerticalEnd = {
+                    dragging = false
+                    verticalResidual = 0f
+                    fractionalOffset = 0f
+                    if (ScrubReadout.activeTag == COMPACT_TELE_ZOOM) ScrubReadout.activeTag = null
+                },
+                onHorizontalStart = {
+                    dragging = true
+                    if (ScrubReadout.activeTag == COMPACT_TELE_ZOOM) ScrubReadout.activeTag = null
+                    haptics.selection()
+                    SliderBar.openForQuickSwipe(buildBarSpec(), latestIndex)
+                },
+                onHorizontalDrag = { _, dx ->
+                    SliderBar.scrubQuickSwipe(dx, sliderSpacingPx) { major ->
+                        if (major) haptics.detent() else haptics.sliderTick()
+                    }
+                },
+                onHorizontalEnd = {
+                    dragging = false
+                    SliderBar.endQuickSwipe()
+                }
+            )
     )
 }
 

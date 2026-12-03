@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,14 +99,67 @@ internal object SliderBar {
     var touchSeq by mutableIntStateOf(0)
         private set
     var dragging by mutableStateOf(false)
+    /** True while the bar is temporarily opened by swiping horizontally on a compact control tile. */
+    var quickSwipeActive by mutableStateOf(false)
+        private set
+    /** Sub-step pixel offset driven externally during a horizontal quick-swipe (positive = toward higher index). */
+    var externalDragPx by mutableFloatStateOf(0f)
+        private set
 
     fun toggle(next: SliderBarSpec, currentIndex: Int) {
-        if (spec?.tag == next.tag) {
+        if (spec?.tag == next.tag && !quickSwipeActive) {
             close()
         } else {
             spec = next
             index = currentIndex.coerceIn(0, (next.labels.size - 1).coerceAtLeast(0))
+            quickSwipeActive = false
+            externalDragPx = 0f
+            dragging = false
             touch()
+        }
+    }
+
+    /** Opens the horizontal slider temporarily for a single-gesture left/right swipe from a control tile. */
+    fun openForQuickSwipe(next: SliderBarSpec, currentIndex: Int) {
+        TeleZoomSheetState.open = false
+        LookSheetState.open = false
+        spec = next
+        index = currentIndex.coerceIn(0, (next.labels.size - 1).coerceAtLeast(0))
+        quickSwipeActive = true
+        dragging = true
+        externalDragPx = 0f
+        touch()
+    }
+
+    /** Advances [SliderBar] continuously while swiping horizontally on a control tile (right = higher index). */
+    fun scrubQuickSwipe(deltaPx: Float, spacingPx: Float, onDetent: (major: Boolean) -> Unit) {
+        val current = spec ?: return
+        if (current.labels.isEmpty() || spacingPx <= 0f) return
+        val oldIndex = index
+        val beyondEdge = (oldIndex == 0 && deltaPx < 0f) ||
+            (oldIndex == current.labels.lastIndex && deltaPx > 0f)
+        externalDragPx += if (beyondEdge) deltaPx * .22f else deltaPx
+        val labelEvery = if (current.labels.size <= 16) 1 else if (current.labels.size <= 40) 3 else 5
+        while (abs(externalDragPx) >= spacingPx) {
+            val step = if (externalDragPx > 0f) 1 else -1
+            val next = (index + step).coerceIn(0, current.labels.lastIndex)
+            if (next == index) {
+                externalDragPx = externalDragPx.coerceIn(-spacingPx, spacingPx)
+                break
+            }
+            externalDragPx -= step * spacingPx
+            index = next
+            current.onSelect(next)
+            val major = current.majors?.contains(next) ?: (next % labelEvery == 0)
+            onDetent(major)
+        }
+        touch()
+    }
+
+    /** Closes the temporary horizontal slider immediately when the finger lifts from a quick-swipe. */
+    fun endQuickSwipe() {
+        if (quickSwipeActive) {
+            close()
         }
     }
 
@@ -123,6 +178,8 @@ internal object SliderBar {
     fun close() {
         spec = null
         dragging = false
+        quickSwipeActive = false
+        externalDragPx = 0f
     }
 }
 
@@ -155,6 +212,7 @@ private fun SliderBarContent(
 ) {
     val haptics = LocalCaptureHaptics.current
     var rulerDragging by remember { mutableStateOf(false) }
+    val isDragging = rulerDragging || SliderBar.quickSwipeActive
     val keptLandscape = orientation == com.rawr.camera.model.Orientation.Landscape && !PanelPlace.sideways
     val labelOrientation = if (keptLandscape) orientation else com.rawr.camera.model.Orientation.Portrait
     LaunchedEffect(active, SliderBar.touchSeq, spec.tag) {
@@ -166,29 +224,39 @@ private fun SliderBarContent(
     val currentLabel = spec.labels.getOrNull(index).orEmpty()
     val colorScheme = MaterialTheme.colorScheme
     val pillColor by animateColorAsState(
-        if (rulerDragging) colorScheme.primaryContainer
-        else colorScheme.surfaceContainerHighest,
+        if (isDragging) colorScheme.primaryContainer
+        else Color.Transparent,
         captureColorSpec(),
         label = "slider value pill"
     )
     val pillTextColor by animateColorAsState(
-        if (rulerDragging) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        if (isDragging) colorScheme.onPrimaryContainer else Color.White,
         captureColorSpec(),
         label = "slider value text"
     )
 
     val pillScale by animateFloatAsState(
-        if (rulerDragging) 1.06f else 1f,
+        if (isDragging) 1.06f else 1f,
         expressiveFastSpring(),
         label = "slider value pill scale"
     )
+    val pillLiftDp by animateFloatAsState(
+        if (isDragging) -1.5f else 0f,
+        expressiveFastSpring(),
+        label = "slider value pill lift"
+    )
+    val caretAlpha by animateFloatAsState(
+        if (isDragging) 1f else 0f,
+        tween(durationMillis = 110),
+        label = "slider value caret alpha"
+    )
     val sheetColor by animateColorAsState(
-        colorScheme.surfaceContainerLow.copy(alpha = if (rulerDragging) .96f else .90f),
+        colorScheme.surfaceContainerLow.copy(alpha = if (isDragging) .96f else .90f),
         tween(durationMillis = 90),
         label = "slider sheet fill"
     )
     val topDividerColor by animateColorAsState(
-        if (rulerDragging) colorScheme.primary.copy(alpha = .60f)
+        if (isDragging) colorScheme.primary.copy(alpha = .60f)
         else colorScheme.outlineVariant,
         tween(durationMillis = 90),
         label = "slider top line"
@@ -203,7 +271,7 @@ private fun SliderBarContent(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (keptLandscape) 114.dp else 94.dp)
+            .height(if (keptLandscape) 128.dp else 104.dp)
             .swipeDownToDismiss(enabled = active) { SliderBar.close() }
             .testTag("slider_bar_${spec.tag}"),
         shape = sheetShape,
@@ -266,10 +334,15 @@ private fun SliderBarContent(
             }
             Column(
                 Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (!keptLandscape) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .padding(top = 2.dp)
+                ) {
+                    if (!keptLandscape) {
                         Text(
                             com.rawr.camera.i18n.tr(spec.title),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -277,66 +350,65 @@ private fun SliderBarContent(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.align(Alignment.CenterStart)
                         )
-                        if (currentLabel.isNotEmpty()) {
+                    }
+                    if (currentLabel.isNotEmpty()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .testTag("slider_bar_${spec.tag}_value")
+                                .graphicsLayer {
+                                    scaleX = pillScale
+                                    scaleY = pillScale
+                                    translationY = pillLiftDp.dp.toPx()
+                                }
+                        ) {
                             Surface(
                                 shape = CircleShape,
-                                color = pillColor,
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .graphicsLayer {
-                                        scaleX = pillScale
-                                        scaleY = pillScale
-                                    }
+                                color = pillColor
                             ) {
                                 Text(
                                     currentLabel,
                                     color = pillTextColor,
                                     fontFamily = CaptureMono,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (keptLandscape) 14.sp else 16.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                    modifier = Modifier
+                                        .padding(
+                                            horizontal = if (keptLandscape) 8.dp else 14.dp,
+                                            vertical = if (keptLandscape) 4.dp else 3.dp
+                                        )
+                                        .uprightPanelInLandscape(labelOrientation)
                                 )
                             }
-                        }
-                    }
-                }
-                Row(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SliderRuler(
-                        spec = spec,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        active = active,
-                        keptLandscape = keptLandscape,
-                        onDraggingChange = { rulerDragging = it },
-                        onDetent = { major -> if (major) haptics.detent() else haptics.sliderTick() }
-                    )
-                    if (keptLandscape && currentLabel.isNotEmpty()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = pillColor,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = pillScale
-                                scaleY = pillScale
+                            if (!keptLandscape) {
+                                Canvas(
+                                    Modifier
+                                        .size(width = 10.dp, height = 5.dp)
+                                        .graphicsLayer { alpha = caretAlpha }
+                                ) {
+                                    val triangle = Path().apply {
+                                        moveTo(0f, 0f)
+                                        lineTo(size.width, 0f)
+                                        lineTo(size.width / 2f, size.height)
+                                        close()
+                                    }
+                                    drawPath(triangle, color = pillColor)
+                                }
                             }
-                        ) {
-                            Text(
-                                currentLabel,
-                                color = pillTextColor,
-                                fontFamily = CaptureMono,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 8.dp)
-                                    .uprightPanelInLandscape(labelOrientation)
-                            )
                         }
                     }
                 }
+                SliderRuler(
+                    spec = spec,
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("slider_bar_${spec.tag}_ruler"),
+                    active = active,
+                    keptLandscape = keptLandscape,
+                    onDraggingChange = { rulerDragging = it },
+                    onDetent = { major -> if (major) haptics.detent() else haptics.sliderTick() }
+                )
             }
             }
         }
@@ -361,10 +433,12 @@ private fun SliderRuler(
     var flingJob by remember { mutableStateOf<Job?>(null) }
     val animatedCenter = remember(spacingPx) { Animatable(SliderBar.index * spacingPx) }
     val index = SliderBar.index
-    val needleExpansion by animateFloatAsState(if (dragging) 1f else 0f, snappySpring(), label = "needle")
+    val externalActive = SliderBar.quickSwipeActive && !dragging
+    val effectiveDragging = dragging || externalActive
+    val needleExpansion by animateFloatAsState(if (effectiveDragging) 1f else 0f, snappySpring(), label = "needle")
 
-    LaunchedEffect(dragging, index, spacingPx) {
-        if (dragging || flingJob?.isActive == true) return@LaunchedEffect
+    LaunchedEffect(dragging, externalActive, index, spacingPx) {
+        if (dragging || externalActive || flingJob?.isActive == true) return@LaunchedEffect
         if (dragPx != 0f) {
             animatedCenter.snapTo(index * spacingPx - dragPx)
             dragPx = 0f
@@ -493,13 +567,24 @@ private fun SliderRuler(
         val trackRight = (size.width - 4.dp.toPx()).coerceAtLeast(trackLeft)
         val trackRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
         val innerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-        val rawDragCenter = SliderBar.index * spacingPx - dragPx
-        val center = if (dragging || dragPx != 0f) {
-            val phase = dragPx / spacingPx
-            val detentedDrag = dragPx - spacingPx * 0.18f * sin(phase * 2f * PI.toFloat())
-            SliderBar.index * spacingPx - detentedDrag
+        val extPx = if (externalActive) SliderBar.externalDragPx else 0f
+        val rawDragCenter = if (externalActive) {
+            SliderBar.index * spacingPx + extPx
         } else {
-            animatedCenter.value
+            SliderBar.index * spacingPx - dragPx
+        }
+        val center = when {
+            externalActive -> {
+                val phase = extPx / spacingPx
+                val detentedExt = extPx - spacingPx * 0.18f * sin(phase * 2f * PI.toFloat())
+                SliderBar.index * spacingPx + detentedExt
+            }
+            dragging || dragPx != 0f -> {
+                val phase = dragPx / spacingPx
+                val detentedDrag = dragPx - spacingPx * 0.18f * sin(phase * 2f * PI.toFloat())
+                SliderBar.index * spacingPx - detentedDrag
+            }
+            else -> animatedCenter.value
         }
         val maxCenter = (spec.labels.lastIndex.coerceAtLeast(0)) * spacingPx
         val rangeLeft = maxOf(trackLeft, cx - center)
@@ -516,7 +601,7 @@ private fun SliderRuler(
         val activeEnd = minOf(rangeRight, cx - handleGap)
         if (activeEnd > rangeLeft) {
             drawRoundRect(
-                color = accent.copy(alpha = if (dragging) .96f else .84f),
+                color = accent.copy(alpha = if (effectiveDragging) .96f else .84f),
                 topLeft = Offset(rangeLeft, grooveTop),
                 size = Size(activeEnd - rangeLeft, grooveHeight),
                 cornerRadius = if (activeEnd >= cx - handleGap - 1f) innerRadius else trackRadius

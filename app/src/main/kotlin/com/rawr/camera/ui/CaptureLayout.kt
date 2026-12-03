@@ -120,6 +120,7 @@ internal fun PhysicalCaptureLayout(
         androidx.compose.runtime.remember(layoutContext) {
             com.rawr.camera.settings.model.LandscapeLayoutSettings.load(layoutContext)
             com.rawr.camera.settings.model.VideoShutterDisplaySettings.load(layoutContext)
+            com.rawr.camera.settings.model.RedesignControlSettings.load(layoutContext)
             true
         }
         val keepBottom = com.rawr.camera.settings.model.LandscapeLayoutSettings.keepBottomLayout
@@ -129,7 +130,7 @@ internal fun PhysicalCaptureLayout(
         // 3:4 viewfinder. In keptLandscape the rotated lens/shutter rows need a little more vertical room so
         // Photo/Video mode strip and lens pills never clip.
         val controlsHeight = when {
-            keptLandscapeNow -> CaptureDimens.CompactVideoControlsMinimumHeight + 18.dp
+            keptLandscapeNow -> CaptureDimens.CompactVideoControlsMinimumHeight + 26.dp
             state.captureLayout == CaptureControlLayout.Compact -> CaptureDimens.CompactVideoControlsMinimumHeight
             else -> CaptureDimens.VideoControlsClassicHeight
         }

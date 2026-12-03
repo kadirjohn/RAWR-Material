@@ -843,4 +843,102 @@ class CaptureSheetAndGesturesTest {
         assertEquals(1, captureClicks)
         assertEquals(1, actions.size)
     }
+
+    @Test
+    fun compactControlVerticalSwipeOpensWheelAndHorizontalSwipeOpensTemporarySliderUntilRelease() {
+        val prevVert = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+        val prevHoriz = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
+        com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(true)
+        com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(true)
+        val actions = mutableListOf<CaptureAction>()
+        val caps = CaptureFixtures.baseline()
+        try {
+            compose.setContent {
+                CaptureTheme {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                        ScrubReadoutOverlay()
+                        SliderBarView(visible = true)
+                        CompactExposureButton(
+                            parameter = com.rawr.camera.model.ExposureParameter.Ev,
+                            state = CaptureUiState(capabilities = caps),
+                            dispatch = { actions += it },
+                            modifier = Modifier.width(84.dp).height(48.dp)
+                        )
+                    }
+                }
+            }
+            compose.waitForIdle()
+            val ev = compose.onNodeWithTag(CaptureTestTags.COMPACT_EV).assertIsDisplayed()
+
+            // 1. Vertical swipe opens the floating slot wheel (ScrubReadout), NOT SliderBar.
+            ev.performTouchInput {
+                down(center)
+                moveBy(androidx.compose.ui.geometry.Offset(0f, -140f))
+            }
+            compose.waitForIdle()
+            assertEquals(CaptureTestTags.COMPACT_EV, ScrubReadout.activeTag)
+            assertNull(SliderBar.spec)
+            assertTrue(actions.isNotEmpty(), "Vertical swipe should scrub EV")
+            ev.performTouchInput { up() }
+            compose.waitForIdle()
+            assertNull(ScrubReadout.activeTag)
+
+            // 2. Horizontal swipe opens SliderBar temporarily (NOT ScrubReadout) and closes it on release.
+            actions.clear()
+            ev.performTouchInput {
+                down(center)
+                moveBy(androidx.compose.ui.geometry.Offset(140f, 0f))
+            }
+            compose.waitForIdle()
+            assertEquals(CaptureTestTags.COMPACT_EV, SliderBar.spec?.tag)
+            assertTrue(SliderBar.quickSwipeActive)
+            assertNull(ScrubReadout.activeTag)
+            assertTrue(actions.isNotEmpty(), "Horizontal swipe should scrub EV via SliderBar")
+            val valueBounds = compose.onNodeWithTag("slider_bar_${CaptureTestTags.COMPACT_EV}_value")
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val rulerBounds = compose.onNodeWithTag("slider_bar_${CaptureTestTags.COMPACT_EV}_ruler")
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(
+                (rulerBounds.left + rulerBounds.right) / 2f,
+                (valueBounds.left + valueBounds.right) / 2f,
+                3f
+            )
+            ev.performTouchInput { up() }
+            compose.waitForIdle()
+            assertNull(SliderBar.spec)
+            assertFalse(SliderBar.quickSwipeActive)
+
+            // 3. Disabling both toggles cleanly disables both swipe gestures.
+            compose.runOnIdle {
+                com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(false)
+                com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(false)
+            }
+            compose.waitForIdle()
+            actions.clear()
+            ev.performTouchInput {
+                down(center)
+                moveBy(androidx.compose.ui.geometry.Offset(0f, -140f))
+                up()
+            }
+            compose.waitForIdle()
+            assertNull(ScrubReadout.activeTag)
+            assertTrue(actions.isEmpty())
+
+            ev.performTouchInput {
+                down(center)
+                moveBy(androidx.compose.ui.geometry.Offset(140f, 0f))
+                up()
+            }
+            compose.waitForIdle()
+            assertNull(SliderBar.spec)
+            assertTrue(actions.isEmpty())
+        } finally {
+            SliderBar.close()
+            ScrubReadout.activeTag = null
+            com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(prevVert)
+            com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(prevHoriz)
+        }
+    }
 }

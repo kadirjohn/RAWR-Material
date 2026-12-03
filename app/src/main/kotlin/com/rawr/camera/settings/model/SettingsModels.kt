@@ -53,6 +53,8 @@ enum class SettingsSection(val title: String) {
     LookHub("Look"),
     RawHub("RAW development"),
     SystemHub("System"),
+    RedesignToggles("Redesign toggles"),
+    RedesignCameraControls("Camera controls"),
 
     // Kept only for compatibility with older persisted/navigation tests; no longer exposed.
     CameraDevice("Camera / Device")
@@ -810,7 +812,7 @@ data class SettingsValues(
     // with the viewfinder; photos keep High.
     val videoViewfinderDivisor: Int = 4,
     val lensBarGrouping: LensBarGrouping = LensBarGrouping.Auto,
-    val lensBarSize: LensBarSize = LensBarSize.Normal,
+    val lensBarSize: LensBarSize = LensBarSize.Large,
     val armedOverlays: Set<OverlayMode> =
         setOf(OverlayMode.Peaking, OverlayMode.TonemapShadows, OverlayMode.RawHighlights),
     val falseColorManual: Boolean = false,

@@ -206,7 +206,7 @@ data class CaptureUiState(
     val lensBarGrouping: com.rawr.camera.settings.model.LensBarGrouping =
         com.rawr.camera.settings.model.LensBarGrouping.Auto,
     val lensBarSize: com.rawr.camera.settings.model.LensBarSize =
-        com.rawr.camera.settings.model.LensBarSize.Normal,
+        com.rawr.camera.settings.model.LensBarSize.Large,
     /** V1 rails vs V2 compact buttons. Presentation-only; persisted via settings. */
     val captureLayout: CaptureControlLayout = CaptureControlLayout.Compact,
     /** Self-timer delay; Off means immediate shutter. Persisted via settings. */

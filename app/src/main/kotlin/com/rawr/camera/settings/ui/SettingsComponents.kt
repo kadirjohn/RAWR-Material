@@ -260,6 +260,7 @@ internal fun SettingsRow(
     enabled: Boolean = true,
     testTag: String? = null,
     onClick: (() -> Unit)? = null,
+    onInfoClick: (() -> Unit)? = null,
     leadingIcon: ImageVector? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
@@ -306,7 +307,18 @@ internal fun SettingsRow(
                         },
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (supportingText != null) SettingsInfoButton(title, supportingText)
+                if (onInfoClick != null) {
+                    IconButton(onClick = onInfoClick, modifier = Modifier.testTag("${tag}_info").size(44.dp)) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            contentDescription = "${tr("About")} ${tr(title)}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                } else if (supportingText != null) {
+                    SettingsInfoButton(title, supportingText)
+                }
             }
             if (value != null) {
                 Text(
@@ -379,6 +391,7 @@ internal fun SettingsSwitchRow(
     supportingText: String? = null,
     enabled: Boolean = true,
     testTag: String? = null,
+    onInfoClick: (() -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     SettingsRow(
@@ -388,6 +401,7 @@ internal fun SettingsSwitchRow(
         enabled = enabled,
         testTag = testTag,
         onClick = { onCheckedChange(!checked) },
+        onInfoClick = onInfoClick,
         trailing = {
             CompactSwitch(checked, onCheckedChange, enabled)
         }

@@ -63,7 +63,7 @@ data class ViewfinderQuickState(
     val lensBarGrouping: com.rawr.camera.settings.model.LensBarGrouping =
         com.rawr.camera.settings.model.LensBarGrouping.Auto,
     val lensBarSize: com.rawr.camera.settings.model.LensBarSize =
-        com.rawr.camera.settings.model.LensBarSize.Normal
+        com.rawr.camera.settings.model.LensBarSize.Large
 ) {
     // Rawr 17U fork: LOOK is no longer a viewfinder control (LookSheet.kt), so a saved hidden LOOK does not count.
     val anyVfControlHidden: Boolean get() = !showExposure || !showInfoBar

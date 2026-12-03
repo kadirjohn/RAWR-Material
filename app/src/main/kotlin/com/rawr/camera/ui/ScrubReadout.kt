@@ -127,27 +127,96 @@ internal fun Modifier.viewfinderChip(active: Boolean = false): Modifier {
 }
 
 /**
- * Marks this control as scrubbed once the finger moves past touch slop, until it lifts. Observes the
- * Initial pass only, so the control's own drag handling is untouched.
+ * Tracks finger press state on a control cell (for tactile scale animation) without interfering
+ * with its tap or directional drag handlers.
  */
 internal fun Modifier.observeScrub(tag: String, onPressed: (Boolean) -> Unit): Modifier = pointerInput(tag) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         try {
             onPressed(true)
-            var moved = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) break
-                if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                    moved = true
-                    ScrubReadout.activeTag = tag
-                }
             }
         } finally {
             onPressed(false)
-            if (ScrubReadout.activeTag == tag) ScrubReadout.activeTag = null
+        }
+    }
+}
+
+/**
+ * Separates vertical quick-scrub (floating slot wheel) from horizontal quick-slider (temporary
+ * [SliderBar] that closes on finger release), honoring [com.rawr.camera.settings.model.RedesignControlSettings].
+ */
+internal fun Modifier.controlDirectionalScrub(
+    vararg keys: Any?,
+    verticalEnabled: Boolean,
+    horizontalEnabled: Boolean,
+    onVerticalStart: () -> Unit,
+    onVerticalDrag: (change: androidx.compose.ui.input.pointer.PointerInputChange, deltaY: Float) -> Unit,
+    onVerticalEnd: () -> Unit,
+    onHorizontalStart: () -> Unit,
+    onHorizontalDrag: (change: androidx.compose.ui.input.pointer.PointerInputChange, deltaX: Float) -> Unit,
+    onHorizontalEnd: () -> Unit
+): Modifier = pointerInput(keys = arrayOf(*keys, verticalEnabled, horizontalEnabled)) {
+    val touchSlop = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var lockedAxis = 0 // 0 = undecided, 1 = vertical, 2 = horizontal, -1 = ignored
+        var accumX = 0f
+        var accumY = 0f
+        var prevPos = down.position
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val dx = change.position.x - prevPos.x
+                val dy = change.position.y - prevPos.y
+                prevPos = change.position
+                if (dx == 0f && dy == 0f) continue
+                if (lockedAxis == 0) {
+                    accumX += dx
+                    accumY += dy
+                    val absX = abs(accumX)
+                    val absY = abs(accumY)
+                    if (absX >= touchSlop || absY >= touchSlop) {
+                        change.consume()
+                        if (absX > absY) {
+                            if (horizontalEnabled) {
+                                lockedAxis = 2
+                                onHorizontalStart()
+                                onHorizontalDrag(change, accumX)
+                            } else {
+                                lockedAxis = -1
+                            }
+                        } else {
+                            if (verticalEnabled) {
+                                lockedAxis = 1
+                                onVerticalStart()
+                                onVerticalDrag(change, accumY)
+                            } else {
+                                lockedAxis = -1
+                            }
+                        }
+                    }
+                } else if (lockedAxis == 1) {
+                    change.consume()
+                    onVerticalDrag(change, dy)
+                } else if (lockedAxis == 2) {
+                    change.consume()
+                    onHorizontalDrag(change, dx)
+                } else {
+                    change.consume()
+                }
+            }
+        } finally {
+            when (lockedAxis) {
+                1 -> onVerticalEnd()
+                2 -> onHorizontalEnd()
+            }
         }
     }
 }
@@ -191,12 +260,12 @@ internal fun ScrubReadoutOverlay(
         }
         Surface(
             shape = RoundedCornerShape(36.dp),
-            color = if (boxed) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .92f)
-            else Color.Black.copy(alpha = .68f),
+            color = if (boxed) MaterialTheme.colorScheme.surfaceContainerHigh
+            else Color(0xFF141315),
             contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = if (boxed) 6.dp else 0.dp,
-            shadowElevation = if (boxed) 10.dp else 0.dp,
-            border = if (boxed) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .32f)) else null,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = if (boxed) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .24f)) else null,
             modifier = Modifier
                 .widthIn(min = 152.dp, max = 216.dp)
                 .uprightPanelInLandscape(orientation)
@@ -303,7 +372,6 @@ private fun VerticalRollingScale(
         Modifier
             .width(176.dp)
             .height(92.dp)
-            .verticalEdgeFade()
     ) {
         // Read live scrub position directly in the draw phase while dragging so fast finger swipes
         // stay locked to the actual parameter with 0-frame spring lag.
@@ -336,12 +404,14 @@ private fun VerticalRollingScale(
         for (i in from..to) {
             val dist = i - pos
             val absDist = abs(dist)
-            if (absDist > 1.85f) continue
-            // Smooth continuous interpolation from center (1.0x, bright white) to flanking items (0.54x, muted).
+            if (absDist > 1.42f) continue
+            // Smooth continuous interpolation from center (1.0x, bright white) to flanking items (0.54x, muted),
+            // fading cleanly to 0 before reaching the canvas edge without an offscreen DstIn rectangle.
             val focus = smoothstep(1f - (absDist / 1.05f).coerceIn(0f, 1f))
             val scale = 0.54f + 0.46f * focus
             val color = lerp(inactiveColor, activeColor, focus)
-            val alpha = (0.42f + 0.58f * focus) * (1f - ((absDist - 1.15f) / 0.70f).coerceIn(0f, 1f))
+            val edgeFade = 1f - smoothstep(((absDist - 1.02f) / 0.40f).coerceIn(0f, 1f))
+            val alpha = (0.42f + 0.58f * focus) * edgeFade
             if (alpha <= 0.01f) continue
 
             val layout = layoutCache.getOrPut(i) {
@@ -364,16 +434,6 @@ private fun VerticalRollingScale(
 }
 
 private fun smoothstep(t: Float): Float = t * t * (3f - 2f * t)
-
-private fun Modifier.verticalEdgeFade(): Modifier = graphicsLayer {
-    compositingStrategy = CompositingStrategy.Offscreen
-}.drawWithContent {
-    drawContent()
-    drawRect(
-        Brush.verticalGradient(0f to Color.Transparent, .20f to Color.White, .80f to Color.White, 1f to Color.Transparent),
-        blendMode = BlendMode.DstIn
-    )
-}
 
 internal fun Modifier.rulerEdgeFade(): Modifier = graphicsLayer {
     compositingStrategy = CompositingStrategy.Offscreen

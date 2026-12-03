@@ -163,6 +163,14 @@ internal fun SettingsSectionContent(
             BackupSettings(onExportBackup, onImportBackup)
         }
 
+        SettingsSection.RedesignToggles -> {
+            RedesignTogglesSettings(dispatch)
+        }
+
+        SettingsSection.RedesignCameraControls -> {
+            RedesignCameraControlsSettings()
+        }
+
         SettingsSection.CameraDevice -> {
             CaptureSettings(state, dispatch)
         }

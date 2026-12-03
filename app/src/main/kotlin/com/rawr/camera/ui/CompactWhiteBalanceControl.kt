@@ -1,6 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.outlined.Thermostat
@@ -44,19 +43,14 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
     val tempText = "${effectiveTemp}K"
     val tintText = if (effectiveTint >= 0) "+$effectiveTint" else "$effectiveTint"
     val valueText = "$tempText $tintText"
-    val stepPxTemp = with(LocalDensity.current) { 5.dp.toPx() }
     val stepPxTint = with(LocalDensity.current) { 8.dp.toPx() }
-    val touchSlopPx = LocalViewConfiguration.current.touchSlop
+    val sliderSpacingPx = with(LocalDensity.current) { 14.dp.toPx() }
+    val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+    val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
     var dragging by remember { mutableStateOf(false) }
     var gestureTemp by remember { mutableIntStateOf(effectiveTemp) }
     var gestureTint by remember { mutableIntStateOf(effectiveTint) }
-    var accumulatedTempPx by remember { mutableFloatStateOf(0f) }
     var accumulatedTintPx by remember { mutableFloatStateOf(0f) }
-    // Axis lock: -1 = undecided, 0 = temperature, 1 = tint. The first axis to
-    // clearly win owns the rest of the gesture, so diagonal finger wobble can
-    // never bleed temperature into tint or vice versa.
-    var lockedAxis by remember { mutableIntStateOf(-1) }
-    var lastTempBucket by remember { mutableIntStateOf(latestTemp / 500) }
     var lastTintBucket by remember { mutableIntStateOf(latestTint / 5) }
     var lastTapMs by remember { mutableStateOf(0L) }
     val doubleTapMs = LocalViewConfiguration.current.doubleTapTimeoutMillis
@@ -67,34 +61,32 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
         dispatch(LockWhiteBalance(latestTemp, latestTint))
     }
 
-    // Single tap: horizontal slider bar of temperatures (100 K steps); AUTO returns to auto WB.
+    // Single tap / horizontal swipe: horizontal slider bar of temperatures (100 K steps); AUTO returns to auto WB.
     val barTemps = remember {
         (WhiteBalanceMode.TEMP_MIN_K..WhiteBalanceMode.TEMP_MAX_K step 100).toList()
     }
     val barLabels = remember(barTemps) { barTemps.map { "${it}K" } }
-    val fineTempLabels = remember { (WhiteBalanceMode.TEMP_MIN_K..WhiteBalanceMode.TEMP_MAX_K step 25).map { "${it}K" } }
     val tintLabels = remember { (WhiteBalanceMode.TINT_MIN..WhiteBalanceMode.TINT_MAX).map { formatTint(it) } }
     val barIndex = barTemps.indexOfFirst { it >= effectiveTemp }.let { if (it < 0) barTemps.lastIndex else it }
+    val latestBarIndex by rememberUpdatedState(barIndex)
     androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_WB, barIndex) }
+    fun buildBarSpec(): SliderBarSpec = SliderBarSpec(
+        tag = CaptureTestTags.COMPACT_WB,
+        title = "WB",
+        labels = barLabels,
+        autoLabel = "AUTO",
+        onAuto = {
+            dispatch(SetWhiteBalanceMode(WhiteBalanceMode.Auto))
+            SliderBar.close()
+        },
+        onSelect = { i ->
+            val temp = barTemps[i]
+            if (!latestLocked) dispatch(LockWhiteBalance(temp, latestTint))
+            else dispatch(SetWhiteBalanceTempTint(temp, latestTint))
+        }
+    )
     fun openBar() {
-        SliderBar.toggle(
-            SliderBarSpec(
-                tag = CaptureTestTags.COMPACT_WB,
-                title = "WB",
-                labels = barLabels,
-                autoLabel = "AUTO",
-                onAuto = {
-                    dispatch(SetWhiteBalanceMode(WhiteBalanceMode.Auto))
-                    SliderBar.close()
-                },
-                onSelect = { i ->
-                    val temp = barTemps[i]
-                    if (!latestLocked) dispatch(LockWhiteBalance(temp, latestTint))
-                    else dispatch(SetWhiteBalanceTempTint(temp, latestTint))
-                }
-            ),
-            barIndex
-        )
+        SliderBar.toggle(buildBarSpec(), latestBarIndex)
     }
 
     CompactParamShell(
@@ -102,14 +94,13 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
         title = "WB",
         valueText = valueText,
         locked = locked,
-        scaleLabels = if (lockedAxis == 1) tintLabels else fineTempLabels,
-        scaleIndex = if (lockedAxis == 1) gestureTint - WhiteBalanceMode.TINT_MIN
-            else ((if (dragging) gestureTemp else effectiveTemp) - WhiteBalanceMode.TEMP_MIN_K) / 25,
-        fractionalOffset = if (lockedAxis == 1) accumulatedTintPx / stepPxTint else accumulatedTempPx / stepPxTemp,
+        scaleLabels = tintLabels,
+        scaleIndex = (if (dragging) gestureTint else effectiveTint) - WhiteBalanceMode.TINT_MIN,
+        fractionalOffset = accumulatedTintPx / stepPxTint,
         testTag = CaptureTestTags.COMPACT_WB,
         semanticsDescription =
             "White balance, $tempText tint $tintText, ${if (locked) "locked" else "auto"}. " +
-                "Scrub horizontally for temperature, vertically for tint; the first direction wins. " +
+                "Scrub horizontally for temperature slider, vertically for tint wheel. " +
                 "Long press to lock, double tap for auto.",
         modifier = modifier
             .pointerInput(manualSupported, CapturePalette.tapSliderBar, doubleTapMs) {
@@ -150,90 +141,60 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
             }
             .then(
                 if (manualSupported) {
-                    Modifier.pointerInput(stepPxTemp, stepPxTint, touchSlopPx) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragging = true
-                                gestureTemp = latestTemp
-                                gestureTint = latestTint
-                                accumulatedTempPx = 0f
-                                accumulatedTintPx = 0f
-                                lockedAxis = -1
-                                lastTempBucket = Math.floorDiv(gestureTemp, 500)
-                                lastTintBucket = Math.floorDiv(gestureTint, 5)
-                                enterManualIfNeeded()
-                            },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                accumulatedTempPx += drag.x
-                                accumulatedTintPx += -drag.y
-                                if (lockedAxis == -1 &&
-                                    maxOf(
-                                        kotlin.math.abs(accumulatedTempPx),
-                                        kotlin.math.abs(accumulatedTintPx)
-                                    ) >= touchSlopPx
-                                ) {
-                                    // Dominant axis wins; drop the loser's
-                                    // pending travel so it can't leak in later.
-                                    if (kotlin.math.abs(accumulatedTempPx) >= kotlin.math.abs(accumulatedTintPx)) {
-                                        lockedAxis = 0
-                                        accumulatedTintPx = 0f
-                                    } else {
-                                        lockedAxis = 1
-                                        accumulatedTempPx = 0f
-                                    }
+                    Modifier.controlDirectionalScrub(
+                        stepPxTint,
+                        sliderSpacingPx,
+                        verticalEnabled = verticalScrubEnabled,
+                        horizontalEnabled = horizontalSliderEnabled,
+                        onVerticalStart = {
+                            dragging = true
+                            gestureTemp = latestTemp
+                            gestureTint = latestTint
+                            accumulatedTintPx = 0f
+                            lastTintBucket = Math.floorDiv(gestureTint, 5)
+                            enterManualIfNeeded()
+                            ScrubReadout.activeTag = CaptureTestTags.COMPACT_WB
+                        },
+                        onVerticalDrag = { _, dy ->
+                            accumulatedTintPx += -dy
+                            var tintSteps = (accumulatedTintPx / stepPxTint).toInt()
+                            while (tintSteps != 0) {
+                                val direction = if (tintSteps > 0) 1 else -1
+                                val next = (gestureTint + direction)
+                                    .coerceIn(WhiteBalanceMode.TINT_MIN, WhiteBalanceMode.TINT_MAX)
+                                if (next == gestureTint) break
+                                gestureTint = next
+                                dispatch(SetWhiteBalanceTempTint(gestureTemp, next))
+                                val bucket = Math.floorDiv(next, 5)
+                                if (bucket != lastTintBucket) {
+                                    lastTintBucket = bucket
+                                    haptics.detent()
                                 }
-                                if (lockedAxis == 0) {
-                                    var tempSteps = (accumulatedTempPx / stepPxTemp).toInt()
-                                    while (tempSteps != 0) {
-                                        val direction = if (tempSteps > 0) 1 else -1
-                                        val next = (gestureTemp + direction * 25)
-                                            .coerceIn(WhiteBalanceMode.TEMP_MIN_K, WhiteBalanceMode.TEMP_MAX_K)
-                                        if (next == gestureTemp) break
-                                        gestureTemp = next
-                                        dispatch(SetWhiteBalanceTempTint(next, gestureTint))
-                                        val bucket = Math.floorDiv(next, 500)
-                                        if (bucket != lastTempBucket) {
-                                            lastTempBucket = bucket
-                                            haptics.detent()
-                                        }
-                                        accumulatedTempPx -= direction * stepPxTemp
-                                        tempSteps -= direction
-                                    }
-                                }
-                                if (lockedAxis == 1) {
-                                    var tintSteps = (accumulatedTintPx / stepPxTint).toInt()
-                                    while (tintSteps != 0) {
-                                        val direction = if (tintSteps > 0) 1 else -1
-                                        val next = (gestureTint + direction)
-                                            .coerceIn(WhiteBalanceMode.TINT_MIN, WhiteBalanceMode.TINT_MAX)
-                                        if (next == gestureTint) break
-                                        gestureTint = next
-                                        dispatch(SetWhiteBalanceTempTint(gestureTemp, next))
-                                        val bucket = Math.floorDiv(next, 5)
-                                        if (bucket != lastTintBucket) {
-                                            lastTintBucket = bucket
-                                            haptics.detent()
-                                        }
-                                        accumulatedTintPx -= direction * stepPxTint
-                                        tintSteps -= direction
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                lockedAxis = -1
-                                accumulatedTempPx = 0f
-                                accumulatedTintPx = 0f
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                lockedAxis = -1
-                                accumulatedTempPx = 0f
-                                accumulatedTintPx = 0f
+                                accumulatedTintPx -= direction * stepPxTint
+                                tintSteps -= direction
                             }
-                        )
-                    }
+                        },
+                        onVerticalEnd = {
+                            dragging = false
+                            accumulatedTintPx = 0f
+                            if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_WB) ScrubReadout.activeTag = null
+                        },
+                        onHorizontalStart = {
+                            dragging = true
+                            if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_WB) ScrubReadout.activeTag = null
+                            haptics.selection()
+                            SliderBar.openForQuickSwipe(buildBarSpec(), latestBarIndex)
+                        },
+                        onHorizontalDrag = { _, dx ->
+                            SliderBar.scrubQuickSwipe(dx, sliderSpacingPx) { major ->
+                                if (major) haptics.detent() else haptics.sliderTick()
+                            }
+                        },
+                        onHorizontalEnd = {
+                            dragging = false
+                            SliderBar.endQuickSwipe()
+                        }
+                    )
                 } else {
                     Modifier
                 }

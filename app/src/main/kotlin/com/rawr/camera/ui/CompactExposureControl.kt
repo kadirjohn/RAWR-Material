@@ -1,6 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.size
 import com.rawr.camera.ui.icons.Icons
@@ -18,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.CaptureTransitions
 import com.rawr.camera.architecture.ScrubRenderExposure
@@ -181,43 +181,48 @@ internal fun CompactExposureButton(
         CaptureDimens.ExposureDetentSpacing.toPx() / if (magnetic) 8f else 1f
     }
     val magneticReleasePx = if (magnetic) fineStepPx * 2.25f else fineStepPx
-    fun openBar() {
+    val sliderSpacingDp = if (isVideoShutter) 40f else if (magnetic) 22f else 14f
+    val sliderSpacingPx = with(androidx.compose.ui.platform.LocalDensity.current) { sliderSpacingDp.dp.toPx() }
+    val latestSliderSeedIndex by rememberUpdatedState(sliderSeedIndex)
+    val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+    val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
+    fun buildBarSpec(): SliderBarSpec {
         var lockedForBar = false
-        SliderBar.toggle(
-            SliderBarSpec(
-                tag = testTag,
-                title = title,
-                labels = latestSliderLabels,
-                autoLabel = if (isEv) "0.0" else "AUTO",
-                onAuto = if (isEv) {
-                    zeroEvId?.let { id ->
-                        fun() {
-                            dispatch(SetExposureCandidate(parameter, id))
-                            if (zeroEvIndex != null) SliderBar.index = zeroEvIndex
-                        }
-                    }
-                } else {
+        return SliderBarSpec(
+            tag = testTag,
+            title = title,
+            labels = latestSliderLabels,
+            autoLabel = if (isEv) "0.0" else "AUTO",
+            onAuto = if (isEv) {
+                zeroEvId?.let { id ->
                     fun() {
-                        CaptureTransitions.unlockModeFor(parameter, latestMode, latestSupportedModes)?.let {
-                            dispatch(SetExposureMode(it))
-                        }
-                        SliderBar.close()
+                        dispatch(SetExposureCandidate(parameter, id))
+                        if (zeroEvIndex != null) SliderBar.index = zeroEvIndex
                     }
-                },
-                onSelect = { i ->
-                    // Lock on the first pick, and again whenever the axis was returned to auto meanwhile:
-                    // a pick must never be applied to an axis the camera still owns.
-                    if (!lockedForBar || !latestLocked) {
-                        ensureLocked()
-                        lockedForBar = true
+                }
+            } else {
+                fun() {
+                    CaptureTransitions.unlockModeFor(parameter, latestMode, latestSupportedModes)?.let {
+                        dispatch(SetExposureMode(it))
                     }
-                    sliderCandidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
-                },
-                majors = sliderMajors,
-                spacingDp = if (isVideoShutter) 40f else if (magnetic) 22f else 14f
-            ),
-            sliderSeedIndex
+                    SliderBar.close()
+                }
+            },
+            onSelect = { i ->
+                // Lock on the first pick, and again whenever the axis was returned to auto meanwhile:
+                // a pick must never be applied to an axis the camera still owns.
+                if (!lockedForBar || !latestLocked) {
+                    ensureLocked()
+                    lockedForBar = true
+                }
+                sliderCandidates.getOrNull(i)?.let { dispatch(SetExposureCandidate(parameter, it.id)) }
+            },
+            majors = sliderMajors,
+            spacingDp = sliderSpacingDp
         )
+    }
+    fun openBar() {
+        SliderBar.toggle(buildBarSpec(), latestSliderSeedIndex)
     }
     androidx.compose.runtime.SideEffect {
         val open = SliderBar.spec
@@ -317,46 +322,59 @@ internal fun CompactExposureButton(
             )
             .then(
                 if (interactive) {
-                    Modifier.pointerInput(state.orientation, parameter, capability, fineStepPx) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragging = true
-                                gestureIndex = latestSeedIndex
-                                rawTrackOffsetPx = 0f
-                                ensureLocked()
-                            },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                // Vertical is an alternate axis for the same
-                                // value (up = increase): edge columns run out
-                                // of horizontal room, vertical never does.
-                                // Pure-horizontal feel is unchanged.
-                                val result = detentScrub(
-                                    index = gestureIndex,
-                                    trackOffsetPx = rawTrackOffsetPx,
-                                    deltaPx = drag.x - drag.y,
-                                    lastIndex = capability.candidates.lastIndex,
-                                    fineStepPx = fineStepPx,
-                                    magneticReleasePx = magneticReleasePx,
-                                    magnetic = magnetic,
-                                    isAnchor = { capability.candidates[it].id in capability.magneticSnapAnchorIds }
-                                ) { next, detent ->
-                                    dispatch(SetExposureCandidate(parameter, capability.candidates[next].id))
-                                    if (detent) haptics.detent()
-                                }
-                                gestureIndex = result.index
-                                rawTrackOffsetPx = result.trackOffsetPx
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                rawTrackOffsetPx = 0f
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                rawTrackOffsetPx = 0f
+                    Modifier.controlDirectionalScrub(
+                        state.orientation,
+                        parameter,
+                        capability,
+                        fineStepPx,
+                        sliderSpacingPx,
+                        verticalEnabled = verticalScrubEnabled,
+                        horizontalEnabled = horizontalSliderEnabled,
+                        onVerticalStart = {
+                            dragging = true
+                            gestureIndex = latestSeedIndex
+                            rawTrackOffsetPx = 0f
+                            ensureLocked()
+                            ScrubReadout.activeTag = testTag
+                        },
+                        onVerticalDrag = { _, dy ->
+                            val result = detentScrub(
+                                index = gestureIndex,
+                                trackOffsetPx = rawTrackOffsetPx,
+                                deltaPx = -dy,
+                                lastIndex = capability.candidates.lastIndex,
+                                fineStepPx = fineStepPx,
+                                magneticReleasePx = magneticReleasePx,
+                                magnetic = magnetic,
+                                isAnchor = { capability.candidates[it].id in capability.magneticSnapAnchorIds }
+                            ) { next, detent ->
+                                dispatch(SetExposureCandidate(parameter, capability.candidates[next].id))
+                                if (detent) haptics.detent()
                             }
-                        )
-                    }
+                            gestureIndex = result.index
+                            rawTrackOffsetPx = result.trackOffsetPx
+                        },
+                        onVerticalEnd = {
+                            dragging = false
+                            rawTrackOffsetPx = 0f
+                            if (ScrubReadout.activeTag == testTag) ScrubReadout.activeTag = null
+                        },
+                        onHorizontalStart = {
+                            dragging = true
+                            if (ScrubReadout.activeTag == testTag) ScrubReadout.activeTag = null
+                            haptics.selection()
+                            SliderBar.openForQuickSwipe(buildBarSpec(), latestSliderSeedIndex)
+                        },
+                        onHorizontalDrag = { _, dx ->
+                            SliderBar.scrubQuickSwipe(dx, sliderSpacingPx) { major ->
+                                if (major) haptics.detent() else haptics.sliderTick()
+                            }
+                        },
+                        onHorizontalEnd = {
+                            dragging = false
+                            SliderBar.endQuickSwipe()
+                        }
+                    )
                 } else {
                     Modifier
                 }
@@ -381,12 +399,46 @@ private fun CompactRenderExposureButton(
     val latestTenths by rememberUpdatedState(tenths)
     var dragging by remember { mutableStateOf(false) }
     val valueText = renderExposureLabel(tenths)
+    val minTenths = TonemapControlContract.EXPOSURE_MIN_TENTHS
+    val maxTenths = TonemapControlContract.EXPOSURE_MAX_TENTHS
+    val renderLabels = remember { (minTenths..maxTenths).map { renderExposureLabel(it) } }
+    val renderMajors = remember(renderLabels) { renderLabels.indices.filter { (minTenths + it) % 5 == 0 }.toSet() }
+    val renderIndex = (tenths - minTenths).coerceIn(0, renderLabels.lastIndex)
+    val latestRenderIndex by rememberUpdatedState(renderIndex)
+    val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        CaptureDimens.ExposureDetentSpacing.toPx() / 3f
+    }
+    val sliderSpacingPx = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
+    val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+    val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
+    var verticalGestureTenths by remember { mutableIntStateOf(tenths) }
+    var verticalResidual by remember { mutableFloatStateOf(0f) }
+    fun buildRenderSpec(): SliderBarSpec = SliderBarSpec(
+        tag = CaptureTestTags.COMPACT_EV,
+        title = "EV",
+        labels = renderLabels,
+        autoLabel = "0.0",
+        onAuto = {
+            if (latestTenths != 0) dispatch(ScrubRenderExposure(-latestTenths))
+            SliderBar.index = (0 - minTenths).coerceIn(0, renderLabels.lastIndex)
+        },
+        onSelect = { idx ->
+            val target = (minTenths + idx).coerceIn(minTenths, maxTenths)
+            val delta = target - latestTenths
+            if (delta != 0) dispatch(ScrubRenderExposure(delta))
+        },
+        majors = renderMajors,
+        spacingDp = 14f
+    )
     CompactParamShell(
         icon = Icons.Outlined.Exposure,
         title = "EV",
         valueText = valueText,
         locked = tenths != 0,
         testTag = CaptureTestTags.COMPACT_EV,
+        scaleLabels = renderLabels,
+        scaleIndex = if (dragging) (verticalGestureTenths - minTenths).coerceIn(0, renderLabels.lastIndex) else renderIndex,
+        fractionalOffset = if (stepPx > 0f) verticalResidual / stepPx else 0f,
         semanticsDescription = "EV render exposure $valueText. Scrub horizontally or vertically to adjust. " +
             "Double tap to reset to zero.",
         modifier = modifier
@@ -401,41 +453,54 @@ private fun CompactRenderExposureButton(
                     onLongPress = { if (!dragging) haptics.longPress() }
                 )
             }
-            .pointerInput(state.orientation) {
-                val stepPx = CaptureDimens.ExposureDetentSpacing.toPx() / 3f
-                var gesture = 0
-                var residual = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        dragging = true
-                        gesture = latestTenths
-                        residual = 0f
-                    },
-                    onDrag = { change, drag ->
-                        change.consume()
-                        // Same axes as the camera EV button: right/up = brighter.
-                        residual += drag.x - drag.y
-                        val steps = (residual / stepPx).toInt()
-                        if (steps == 0) return@detectDragGestures
-                        residual -= steps * stepPx
-                        val next = (gesture + steps).coerceIn(
-                            TonemapControlContract.EXPOSURE_MIN_TENTHS,
-                            TonemapControlContract.EXPOSURE_MAX_TENTHS
-                        )
-                        if (next == gesture) {
-                            residual = 0f
-                            return@detectDragGestures
-                        }
-                        // Detents on every half stop keep the 0.1 EV scrub from buzzing.
-                        val crossedHalfStop = (minOf(gesture, next) + 1..maxOf(gesture, next)).any { it % 5 == 0 }
-                        dispatch(ScrubRenderExposure(next - gesture))
-                        gesture = next
-                        if (crossedHalfStop) haptics.detent()
-                    },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false }
-                )
-            }
+            .controlDirectionalScrub(
+                state.orientation,
+                stepPx,
+                sliderSpacingPx,
+                verticalEnabled = verticalScrubEnabled,
+                horizontalEnabled = horizontalSliderEnabled,
+                onVerticalStart = {
+                    dragging = true
+                    verticalGestureTenths = latestTenths
+                    verticalResidual = 0f
+                    ScrubReadout.activeTag = CaptureTestTags.COMPACT_EV
+                },
+                onVerticalDrag = { _, dy ->
+                    verticalResidual += -dy
+                    val steps = (verticalResidual / stepPx).toInt()
+                    if (steps == 0) return@controlDirectionalScrub
+                    verticalResidual -= steps * stepPx
+                    val next = (verticalGestureTenths + steps).coerceIn(minTenths, maxTenths)
+                    if (next == verticalGestureTenths) {
+                        verticalResidual = 0f
+                        return@controlDirectionalScrub
+                    }
+                    val crossedHalfStop = (minOf(verticalGestureTenths, next) + 1..maxOf(verticalGestureTenths, next)).any { it % 5 == 0 }
+                    dispatch(ScrubRenderExposure(next - verticalGestureTenths))
+                    verticalGestureTenths = next
+                    if (crossedHalfStop) haptics.detent()
+                },
+                onVerticalEnd = {
+                    dragging = false
+                    verticalResidual = 0f
+                    if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_EV) ScrubReadout.activeTag = null
+                },
+                onHorizontalStart = {
+                    dragging = true
+                    if (ScrubReadout.activeTag == CaptureTestTags.COMPACT_EV) ScrubReadout.activeTag = null
+                    haptics.selection()
+                    SliderBar.openForQuickSwipe(buildRenderSpec(), latestRenderIndex)
+                },
+                onHorizontalDrag = { _, dx ->
+                    SliderBar.scrubQuickSwipe(dx, sliderSpacingPx) { major ->
+                        if (major) haptics.detent() else haptics.sliderTick()
+                    }
+                },
+                onHorizontalEnd = {
+                    dragging = false
+                    SliderBar.endQuickSwipe()
+                }
+            )
     )
 }
 

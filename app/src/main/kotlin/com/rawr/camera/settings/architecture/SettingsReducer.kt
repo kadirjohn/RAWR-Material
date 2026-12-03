@@ -107,6 +107,10 @@ object SettingsReducer {
             SettingsDestination.Section(SettingsSection.About)
         }
 
+        SettingsSection.RedesignCameraControls -> {
+            SettingsDestination.Section(SettingsSection.RedesignToggles)
+        }
+
         SettingsSection.Monitoring, SettingsSection.ControlStyle, SettingsSection.PhotographyKit -> {
             SettingsDestination.Section(
                 SettingsSection.DisplayControls

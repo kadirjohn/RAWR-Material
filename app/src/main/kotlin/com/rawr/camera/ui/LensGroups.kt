@@ -85,6 +85,12 @@ internal fun splitLensName(displayName: String): Pair<String, String> {
 }
 
 /** Lens button content: dynamic M3 Expressive capsule node with animated tonal fill and centered text. */
+private val LensVividRed = Color(0xFFE61924)
+private val LensTrackDark = Color(0xFF141416)
+private val LensVariantDark = Color(0xFF1C1C20)
+private val LensSquircleShape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+private val LensTrackSquircleShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+
 @Composable
 internal fun LensButtonFace(
     displayName: String,
@@ -96,12 +102,7 @@ internal fun LensButtonFace(
     drawBacking: Boolean = true,
     onVariantSurface: Boolean = false
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val shape = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
-        CapturePalette.shape(11.dp)
-    } else {
-        androidx.compose.foundation.shape.CircleShape
-    }
+    val shape = LensSquircleShape
     val filled = selected && !outlined
     val boxed = drawBacking && (CapturePalette.valueBackgrounds || filled || selected)
     val (top, bottom) = splitLensName(displayName)
@@ -109,8 +110,8 @@ internal fun LensButtonFace(
     val containerColor by animateColorAsState(
         when {
             !boxed -> Color.Transparent
-            filled -> colorScheme.primaryContainer.copy(alpha = dim)
-            selected -> colorScheme.secondaryContainer.copy(alpha = dim)
+            filled -> LensVividRed.copy(alpha = dim)
+            selected -> LensVividRed.copy(alpha = .28f * dim)
             onVariantSurface -> Color.Transparent
             else -> Color.Transparent
         },
@@ -119,18 +120,18 @@ internal fun LensButtonFace(
     )
     val topColor by animateColorAsState(
         when {
-            filled -> colorScheme.onPrimaryContainer
-            selected -> colorScheme.onSecondaryContainer
-            else -> colorScheme.onSurfaceVariant
+            filled -> Color.White
+            selected -> Color.White
+            else -> Color.White.copy(alpha = .92f)
         }.copy(alpha = dim),
         captureColorSpec(),
         label = "group lens label"
     )
     val detailColor by animateColorAsState(
         when {
-            filled -> colorScheme.onPrimaryContainer.copy(alpha = .82f)
-            selected -> colorScheme.onSecondaryContainer.copy(alpha = .82f)
-            else -> colorScheme.onSurfaceVariant.copy(alpha = .78f)
+            filled -> Color.White.copy(alpha = .94f)
+            selected -> Color.White.copy(alpha = .90f)
+            else -> Color.White.copy(alpha = .78f)
         }.copy(alpha = dim),
         captureColorSpec(),
         label = "group lens detail"
@@ -156,10 +157,13 @@ internal fun LensButtonFace(
         animationSpec = panelSpring(),
         label = "group lens height"
     )
+    val topFontSp = if (scale > 1.05f) 14.sp else 13.sp
+    val bottomFontSp = if (scale > 1.05f) 9.5.sp else 9.sp
     Surface(
         shape = shape,
         color = containerColor,
         contentColor = topColor,
+        border = if (selected && outlined) BorderStroke(1.5.dp, LensVividRed.copy(alpha = dim)) else null,
         modifier = Modifier
             .widthIn(min = pillMinWidth)
             .height(pillHeight)
@@ -178,8 +182,8 @@ internal fun LensButtonFace(
                     color = topColor,
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    lineHeight = 14.5.sp,
+                    fontSize = topFontSp,
+                    lineHeight = (topFontSp.value + 1.5f).sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
@@ -188,9 +192,9 @@ internal fun LensButtonFace(
                         bottom,
                         color = detailColor,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 9.sp,
-                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = bottomFontSp,
+                        lineHeight = (bottomFontSp.value + 1f).sp,
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )
@@ -259,22 +263,12 @@ internal fun LensGroupSelector(
 
     val colorScheme = MaterialTheme.colorScheme
     val landscape = state.orientation == com.rawr.camera.model.Orientation.Landscape
-    val nodeShape = if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
-        CapturePalette.shape(11.dp)
-    } else {
-        androidx.compose.foundation.shape.CircleShape
-    }
-    val trackShape = if (landscape) {
-        androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
-    } else if (CapturePalette.buttonShape == ButtonShapeStyle.Square) {
-        androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    } else {
-        androidx.compose.foundation.shape.CircleShape
-    }
+    val nodeShape = LensSquircleShape
+    val trackShape = LensTrackSquircleShape
     val trackColor = if (LocalDeckOverlay.current) {
-        colorScheme.surfaceContainer.copy(alpha = 0.84f)
+        LensTrackDark.copy(alpha = 0.88f)
     } else {
-        colorScheme.surfaceContainer
+        LensTrackDark
     }
     val buttonHeight = (if (landscape) 44.dp else 36.dp) * state.lensBarSize.scale
     val variantRowOffsetPx = with(LocalDensity.current) {
@@ -292,6 +286,7 @@ internal fun LensGroupSelector(
     Surface(
         shape = trackShape,
         color = trackColor,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
         modifier = modifier
     ) {
     Row(
@@ -378,11 +373,7 @@ internal fun LensGroupSelector(
                         }
                 )
                 if (members.size > 1 && renderedGroup == key) {
-                    val variantTrayShape = if (landscape) {
-                        androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
-                    } else {
-                        androidx.compose.foundation.shape.CircleShape
-                    }
+                    val variantTrayShape = LensTrackSquircleShape
                     Popup(
                         alignment = Alignment.BottomCenter,
                         offset = IntOffset(0, -variantRowOffsetPx),
@@ -412,10 +403,10 @@ internal fun LensGroupSelector(
                             var tuneTick by remember { mutableIntStateOf(0) }
                             Surface(
                                 shape = variantTrayShape,
-                                color = colorScheme.surfaceContainerHighest.copy(alpha = .97f),
-                                tonalElevation = 6.dp,
+                                color = LensVariantDark.copy(alpha = .98f),
+                                tonalElevation = 0.dp,
                                 shadowElevation = 8.dp,
-                                border = BorderStroke(1.dp, colorScheme.outlineVariant)
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = .16f))
                             ) {
                                 Row(
                                     modifier = Modifier

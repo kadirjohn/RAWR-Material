@@ -225,4 +225,70 @@ class SettingsPredictiveBackAndPaletteTest {
         compose.waitForIdle()
         assertEquals("rawr-backup-2026.json", chosenFile)
     }
+
+    @Test
+    fun redesignTogglesAtBottomOfSettingsOpensCameraControlsAndGestureMockupSheets() {
+        val prevVert = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
+        val prevHoriz = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
+        com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(true)
+        com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(true)
+        val controller = PersistentSettingsController(SettingsFixtures.initialState(fullySupported = true))
+        try {
+            compose.setContent {
+                SettingsTheme {
+                    SettingsRoute(controller = controller, onExitSettings = {})
+                }
+            }
+            compose.waitForIdle()
+
+            // Redesign toggles appears at the bottom of Settings Home, below About.
+            val redesignNode = compose.onNodeWithTag(SettingsTestTags.homeEntry(SettingsSection.RedesignToggles.name))
+                .performScrollTo()
+            val aboutBounds = compose.onNodeWithTag(SettingsTestTags.homeEntry(SettingsSection.About.name))
+                .fetchSemanticsNode().boundsInRoot
+            val redesignBounds = redesignNode.fetchSemanticsNode().boundsInRoot
+            assertTrue(redesignBounds.top >= aboutBounds.bottom - 2f)
+
+            redesignNode.performClick()
+            compose.mainClock.advanceTimeBy(350)
+            compose.waitForIdle()
+            assertEquals(SettingsDestination.Section(SettingsSection.RedesignToggles), controller.state.value.presentation.destination)
+
+            // Open Camera controls subpage
+            compose.onNodeWithTag(SettingsTestTags.row("RedesignToggles", "camera_controls")).performClick()
+            compose.mainClock.advanceTimeBy(350)
+            compose.waitForIdle()
+            assertEquals(SettingsDestination.Section(SettingsSection.RedesignCameraControls), controller.state.value.presentation.destination)
+
+            val vertRowTag = SettingsTestTags.row("RedesignCameraControls", "vertical_swipe")
+            val horizRowTag = SettingsTestTags.row("RedesignCameraControls", "horizontal_swipe")
+
+            // Toggle switches on/off
+            compose.onNodeWithTag(vertRowTag).performClick()
+            compose.waitForIdle()
+            assertFalse(com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub)
+
+            compose.onNodeWithTag(horizRowTag).performClick()
+            compose.waitForIdle()
+            assertFalse(com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider)
+
+            // Info buttons open animated gesture mockup ModalBottomSheets
+            compose.onNodeWithTag("${vertRowTag}_info").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("redesign_gesture_sheet_VerticalScrub").assertIsDisplayed()
+            compose.onNodeWithTag("redesign_gesture_mockup_VerticalScrub").assertIsDisplayed()
+            compose.onNodeWithTag("redesign_gesture_sheet_dismiss").performClick()
+            compose.waitForIdle()
+
+            compose.onNodeWithTag("${horizRowTag}_info").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("redesign_gesture_sheet_HorizontalSlider").assertIsDisplayed()
+            compose.onNodeWithTag("redesign_gesture_mockup_HorizontalSlider").assertIsDisplayed()
+            compose.onNodeWithTag("redesign_gesture_sheet_dismiss").performClick()
+            compose.waitForIdle()
+        } finally {
+            com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(prevVert)
+            com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(prevHoriz)
+        }
+    }
 }
