@@ -436,8 +436,9 @@ internal fun TopBarTonalPill(
     ) {
         if (landscape) {
             val landscapeLabel = when {
-                label == "RAW+JPG" -> "RAW\n+JPG"
-                label == "DNG+JPG" -> "DNG\n+JPG"
+                // Redesign: stacked, the two lines already say "both"; a leading "+" only crowds the narrow pill.
+                label == "RAW+JPG" -> "RAW\nJPG"
+                label == "DNG+JPG" -> "DNG\nJPG"
                 label.contains(' ') -> label.replace(' ', '\n')
                 else -> label
             }

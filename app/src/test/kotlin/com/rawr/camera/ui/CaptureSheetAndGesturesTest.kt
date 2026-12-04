@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -777,13 +778,33 @@ class CaptureSheetAndGesturesTest {
                     "Film caption overlapped HDR+ icon at rot=$rot: shutter=$shutter hdr=$hdrBox film=$filmBox caption=$filmCaption"
                 )
                 val dngPill = compose.onNodeWithTag(CaptureTestTags.TOPBAR_JPEG).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                val dngText = compose.onNodeWithText("RAW\n+JPG").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val dngText = compose.onNodeWithText("RAW\nJPG").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(dngText.top >= dngPill.top - 1f && dngText.bottom <= dngPill.bottom + 1f)
             }
         } finally {
             PanelPlace.keptLandscape = prevKept
             DeviceLandscapeSide.rotationDegrees = prevRot
         }
+    }
+
+    @Test
+    fun monitorMetricReserveKeepsWordValuesTheSameWidth() {
+        var value by mutableStateOf("GYRO")
+        compose.setContent {
+            CaptureTheme {
+                MonitorMetric("STAB", value, reserve = "GYRO", modifier = Modifier.testTag("stab_metric"))
+            }
+        }
+        val gyroWidth = compose.onNodeWithTag("stab_metric").fetchSemanticsNode().boundsInRoot.width
+        compose.runOnIdle { value = "OIS" }
+        val oisWidth = compose.onNodeWithTag("stab_metric").fetchSemanticsNode().boundsInRoot.width
+        compose.runOnIdle { value = "OFF" }
+        val offWidth = compose.onNodeWithTag("stab_metric").fetchSemanticsNode().boundsInRoot.width
+        assertEquals(gyroWidth, oisWidth, "STAB shifted the line going GYRO -> OIS")
+        assertEquals(gyroWidth, offWidth, "STAB shifted the line going GYRO -> OFF")
+        // The reserved width is invisible and silent: only the shown value is in the semantics tree.
+        compose.onNodeWithText(" OFF").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText(" GYRO").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -112,7 +113,13 @@ internal fun MonitorMetric(
     label: String,
     value: String,
     valueColor: Color = Color.Unspecified,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * Redesign: the widest value this metric can show. Its width is kept even when a narrower value is shown, so a
+     * word value switching mid-recording (GYRO / OIS) doesn't shift the centred line. `tnum` only steadies digits;
+     * `padEnd` can't do it for letters in a proportional font.
+     */
+    reserve: String? = null
 ) {
     val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
     val resolvedValueColor = if (valueColor == Color.Unspecified) {
@@ -125,18 +132,29 @@ internal fun MonitorMetric(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         fontFeatureSettings = "tnum"
     )
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        MonitorLabel(label)
+    val valueText: @Composable (String, Color, Modifier) -> Unit = { text, color, textModifier ->
         Text(
-            " $value",
+            " $text",
+            modifier = textModifier,
             maxLines = 1,
             softWrap = false,
-            color = resolvedValueColor,
+            color = color,
             fontSize = if (compact) 9.sp else 10.sp,
             lineHeight = if (compact) 10.sp else 11.sp,
             fontWeight = FontWeight.Medium,
             style = tight
         )
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        MonitorLabel(label)
+        if (reserve == null) {
+            valueText(value, resolvedValueColor, Modifier)
+        } else {
+            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.CenterStart) {
+                valueText(reserve, Color.Transparent, Modifier.clearAndSetSemantics {})
+                valueText(value, resolvedValueColor, Modifier)
+            }
+        }
     }
 }
 

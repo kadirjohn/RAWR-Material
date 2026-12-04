@@ -188,5 +188,17 @@ internal fun RecordingTimeChip(state: VideoControlState, modifier: Modifier = Mo
 private fun StabMetric() {
     val applied by com.rawr.camera.video.StabilizerState.applied.collectAsState()
     val ois by com.rawr.camera.video.StabilizerState.ois.collectAsState()
-    MonitorMetric("STAB", if (applied) "GYRO" else if (ois) "OIS" else "OFF")
+    // Redesign: the value keeps GYRO's width, so crossing 1x while zooming (GYRO <-> OIS) doesn't shift the line,
+    // and it speaks the top bar's format colours: GYRO takes the emerald of the RAW+JPG pill (the best case), OIS
+    // stays neutral and OFF steps back to the dimmed label tone instead of reading as a warning.
+    val value = if (applied) "GYRO" else if (ois) "OIS" else "OFF"
+    val color = when {
+        applied -> StabGyroColor
+        ois -> Color.Unspecified
+        else -> androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .78f)
+    }
+    MonitorMetric("STAB", value, valueColor = color, reserve = "GYRO")
 }
+
+/** The RAW+JPG format pill's emerald text (CaptureTopBar), reused for the gyro stabilisation being applied. */
+private val StabGyroColor = Color(0xFF9BF0BE)
