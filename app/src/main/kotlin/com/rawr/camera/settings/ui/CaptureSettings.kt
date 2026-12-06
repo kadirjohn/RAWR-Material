@@ -111,6 +111,16 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
                     }
                 )
                 SettingDivider()
+                // Rawr 17U fork: the multi-lens camera (test): 0.6x, 1x and 3.2x at once, one DNG from each per press.
+                SettingsRow(
+                    title = "Multi-lens Camera (test)",
+                    value = "0.6x, 1x and 3.2x at once, one DNG each",
+                    testTag = SettingsTestTags.row("Capture", "multi_camera"),
+                    onClick = {
+                        context.startActivity(android.content.Intent(context, com.rawr.camera.multi.MultiLensActivity::class.java))
+                    }
+                )
+                SettingDivider()
                 // The "1x LOFIC" lens in the lens bar (viewfinder and photos from the LOFIC Long/Short pair).
                 SettingsSwitchRow(
                     title = "LOFIC Lens (1x LOFIC)",
@@ -123,6 +133,16 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
+                SettingDivider()
+                // Rawr 17U fork (Anton, Dec 6): float LOFIC DNGs (the default) or Ed's 16-bit integers.
+                androidx.compose.runtime.LaunchedEffect(Unit) { com.rawr.camera.lofic.LoficDngFormat.load(context) }
+                SettingsSwitchRow(
+                    title = "LOFIC DNG as 16-bit float",
+                    checked = com.rawr.camera.lofic.LoficDngFormat.float,
+                    supportingText = "On: 16-bit float with a whole-number black level, the merge's full range (Anton's request: " +
+                        "no banding in the darkest parts). Off: 16-bit integers, black 1024 (Ed's layout).",
+                    testTag = SettingsTestTags.row("Capture", "lofic_dng_float")
+                ) { com.rawr.camera.lofic.LoficDngFormat.set(context, it) }
                 SettingDivider()
                 // Anton's own LOFIC RAW app (comes with the module); the module's post when it is not installed.
                 SettingsRow(

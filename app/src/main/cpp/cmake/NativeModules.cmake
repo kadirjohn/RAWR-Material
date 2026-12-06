@@ -182,6 +182,7 @@ rawrcam_module(video
   DEPENDS color develop diagnostics_logging diagnostics_timing imaging vulkan
   SOURCES
     video/VideoOutput.cpp
+    video/VideoPip.cpp
     video/VideoFastPath.cpp
     video/VideoProcessingResources.cpp
     video/VideoRecorder.cpp
@@ -226,6 +227,8 @@ rawrcam_module(capture
     capture/multiframe/mfsr/MfsrCaptureService.cpp
     capture/multiframe/mfsr/MfsrCaptureJob.cpp
     capture/multiframe/mfsr/MergeProcessor.cpp
+    capture/multiframe/CpuFlowAligner.cpp
+    capture/multiframe/CpuAlignPolicy.cpp
     capture/multiframe/RzslCaptureWriter.cpp
     capture/multiframe/MultiframeFrameRing.cpp
     capture/multiframe/MultiframeCaptureCoordinator.cpp

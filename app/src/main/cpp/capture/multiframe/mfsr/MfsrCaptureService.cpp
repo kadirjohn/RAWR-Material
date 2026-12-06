@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <rawr/raw_merge_rexture_gpu/BaseSelection.h>
 #include <stdexcept>
 
@@ -13,6 +15,8 @@
 #include "capture/multiframe/BracketCollector.h"
 #include "capture/multiframe/BracketExposure.h"
 #include "capture/multiframe/MergeArenaEstimate.h"
+#include "capture/multiframe/CpuAlignPolicy.h"
+#include "capture/multiframe/CpuFlowAligner.h"
 #include "capture/multiframe/mfsr/MfsrCaptureJob.h"
 #include "capture/persistence/AcquiredRawJournal.h"
 #include "capture/persistence/CaptureJob.h"
@@ -28,6 +32,39 @@ constexpr auto kBracketWait = std::chrono::milliseconds(2500);
 constexpr std::size_t kMaxBurstFrames = 30u;  // capture journal limit
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kTag, __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__)
+
+// CPU alignment for a live Rexture burst, when CpuAlignPolicy says so: frames with the reference's levels and exposure are
+// aligned on the CPU from the journal's copies while the GPU merges the others.
+std::shared_ptr<CpuFlowAligner> makeCpuFlowAligner(const FrozenBurst& burst, std::uint32_t mergeAlgorithm, std::uint32_t cpuAlignSetting) {
+    if (mergeAlgorithm != kMergeAlgorithmRexture || burst.frames.size() < 4u || burst.metadata.size() != burst.frames.size() ||
+        burst.referenceIndex >= burst.frames.size())
+        return nullptr;
+    auto& policy = CpuAlignPolicy::instance();
+    const auto decision = policy.decideNow(cpuAlignSetting);
+    LOGI("MULTIFRAME_CPU_ALIGN_GATE enabled=%d threads=%d gpuMsPerMP=%.2f fastCores=%d reason=\"%s\"", decision.enabled ? 1 : 0,
+         decision.threads, policy.gpuMsPerMegapixel(), CpuAlignPolicy::fastCoreCount(), decision.reason);
+    if (!decision.enabled) return nullptr;
+    const auto& reference = burst.frames[burst.referenceIndex];
+    CpuFlowAligner::Setup setup{};
+    setup.width = reference.raw.ref.width;
+    setup.height = reference.raw.ref.height;
+    setup.black = reference.parameters.normalization.blackByPhase;
+    setup.white = reference.parameters.normalization.whiteLevel;
+    setup.reference = burst.referenceIndex;
+    setup.threads = decision.threads;
+    const double referenceExposure = linearExposure(burst.metadata[burst.referenceIndex]);
+    for (std::size_t i = 0; i < burst.frames.size(); ++i) {
+        const auto& frame = burst.frames[i];
+        const double exposure = linearExposure(burst.metadata[i]);
+        const bool sameExposure =
+            referenceExposure > 0.0 && exposure > 0.0 && std::fabs(referenceExposure / exposure - 1.0) <= 1.0e-3;
+        setup.eligible.push_back(i != burst.referenceIndex && sameExposure && frame.raw.ref.width == setup.width &&
+                                 frame.raw.ref.height == setup.height &&
+                                 frame.parameters.normalization.whiteLevel == setup.white &&
+                                 frame.parameters.normalization.blackByPhase == setup.black);
+    }
+    return std::make_shared<CpuFlowAligner>(std::move(setup));
+}
 }  // namespace
 
 MfsrCaptureService::MfsrCaptureService(rawrcam::vulkan::VulkanContext& vulkan, std::mutex& queue0Mutex,
@@ -40,6 +77,7 @@ MfsrCaptureService::MfsrCaptureService(rawrcam::vulkan::VulkanContext& vulkan, s
     // Multiframe+film captures take ~1min end-to-end; the 30s default would
     // evict between every two shots and reuse could never trigger.
     renderedStill_.setFilmIdleEvictSeconds(300);
+    CpuAlignPolicy::instance().setStoragePath(filesDir_ + "/mf_gpu_align_ms_per_mp.txt");
 }
 
 MfsrCaptureService::~MfsrCaptureService() {
@@ -418,10 +456,16 @@ void MfsrCaptureService::spoolLoop() {
                 try {
                     const auto begin = std::chrono::steady_clock::now();
                     std::vector<rawr::raw_gpu_pipeline::RextureFrameScorer::Score> scores;
-                    // The burst is frozen at the press: the newest frame is the press time.
+                    // Only the frozen normal burst defines the reference window.
+                    // Rawr 17U fork: and never the HDR+ Bracketed frames appended after the ZSL burst (zslCount).
+                    const auto normalCount = std::min<std::size_t>(zslCount, burst.frames.size() - burst.rextureLongFrameCount);
+                    // Only the Rexture long frames (#180), never the bracket ones: those sit after the ZSL burst too.
+                    const auto longFrames = burst.metadata.end() - std::ptrdiff_t(burst.rextureLongFrameCount);
                     std::vector<double> times;
-                    for (const auto& m : burst.metadata) times.push_back(double(m.timestampNs) * 1.0e-9);
-                    const double press = *std::max_element(times.begin(), times.begin() + std::ptrdiff_t(zslCount));
+                    times.reserve(normalCount);
+                    for (std::size_t i = 0; i < normalCount; ++i)
+                        times.push_back(double(burst.metadata[i].timestampNs) * 1.0e-9);
+                    const double press = *std::max_element(times.begin(), times.end());
                     std::vector<std::size_t> windowIndex;
                     {
                         std::lock_guard<std::mutex> scoreLock(sharpnessMutex_);
@@ -451,21 +495,30 @@ void MfsrCaptureService::spoolLoop() {
                         // are scored; the rest keep a zero score and are never candidates.
                         std::vector<rawr::raw_gpu_pipeline::BurstFrame> windowFrames;
                         windowIndex.clear();
-                        for (std::size_t i = 0; i < burst.frames.size(); ++i)
-                            if (i < zslCount && press - times[i] <= rawr::raw_merge_rexture_gpu::kBaseWindowSeconds) {
+                        for (std::size_t i = 0; i < normalCount; ++i) {
+                            if (!std::all_of(longFrames, burst.metadata.end(), [&](const auto& longer) {
+                                    return usableRextureLongFrame(burst.metadata[i], longer);
+                                })) {
+                                times[i] = -std::numeric_limits<double>::infinity();
+                                continue;
+                            }
+                            if (press - times[i] <= rawr::raw_merge_rexture_gpu::kBaseWindowSeconds) {
                                 windowIndex.push_back(i);
                                 windowFrames.push_back(burst.frames[i]);
                             }
-                        const auto windowScores =
-                            rextureScorer_.score(windowFrames, burst.frames.front().raw.ref.width,
-                                                 burst.frames.front().raw.ref.height, cfa <= 3u ? cfa : 0u, alpha, beta);
-                        scores.assign(burst.frames.size(), {});
+                        }
+                        scores.resize(normalCount);
                         pressValue.assign(burst.frames.size(), 0.0f);
-                        for (std::size_t k = 0; k < windowIndex.size(); ++k) scores[windowIndex[k]] = windowScores[k];
+                        if (!windowFrames.empty()) {
+                            const auto windowScores = rextureScorer_.score(windowFrames, burst.frames.front().raw.ref.width,
+                                burst.frames.front().raw.ref.height, cfa <= 3u ? cfa : 0u, alpha, beta);
+                            for (std::size_t k = 0; k < windowIndex.size(); ++k) scores[windowIndex[k]] = windowScores[k];
+                        }
                     }
                     std::vector<rawr::raw_merge_rexture_gpu::FrameScore> frameScores;
                     for (std::size_t i = 0; i < scores.size(); ++i) frameScores.push_back({scores[i].sharp, scores[i].sat});
-                    const auto best = static_cast<std::uint32_t>(rawr::raw_merge_rexture_gpu::chooseBaseAtPress(frameScores, times, press));
+                    const auto best = windowIndex.empty() ? burst.referenceIndex :
+                        static_cast<std::uint32_t>(rawr::raw_merge_rexture_gpu::chooseBaseAtPress(frameScores, times, press));
                     for (const std::size_t i : windowIndex) {
                         const double age = std::max(press - times[i], 0.0);
                         const bool inWindow = age <= rawr::raw_merge_rexture_gpu::kBaseWindowSeconds;
@@ -515,6 +568,9 @@ void MfsrCaptureService::spoolLoop() {
                 // pending->work again.
                 auto journalJob = persistence::makeBurstJob(*pending->work);
                 auto* liveBurst = pending->work->capture.get();
+                // The journal's frame copies also feed the CPU alignment; set before the worker owns the burst.
+                const auto cpuFlow = makeCpuFlowAligner(*liveBurst, pending->work->tuning.mergeAlgorithm, pending->work->tuning.cpuAlignMode);
+                liveBurst->cpuFlow = cpuFlow;
                 {
                     std::lock_guard<std::mutex> lock(pending->mutex);
                     pending->live = true;
@@ -522,7 +578,8 @@ void MfsrCaptureService::spoolLoop() {
                 }
                 liveRun = true;
                 pending->readyCondition.notify_all();
-                persistence::saveBurstFrames(pending->path, journalJob, *liveBurst, requestId, vulkan_, queue0Mutex_);
+                persistence::saveBurstFrames(pending->path, journalJob, *liveBurst, requestId, vulkan_, queue0Mutex_,
+                                             cpuFlow.get());
                 pending->durable.store(true, std::memory_order_release);
             } else {
                 persistence::saveBurst(pending->path, *pending->work, vulkan_, queue0Mutex_);

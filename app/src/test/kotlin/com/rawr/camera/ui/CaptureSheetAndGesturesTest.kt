@@ -22,17 +22,20 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.CaptureAction
 import com.rawr.camera.architecture.CloseFocusSelector
 import com.rawr.camera.architecture.SetCaptureMode
 import com.rawr.camera.architecture.SetTeleZoomMm
 import com.rawr.camera.architecture.ToggleMonitorPanel
+import com.rawr.camera.architecture.ToggleOverlayArmed
 import com.rawr.camera.fixtures.CaptureFixtures
 import com.rawr.camera.model.CaptureControlLayout
 import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.Orientation
+import com.rawr.camera.model.OverlayMode
 import com.rawr.camera.model.RenderProfileQuickState
 import com.rawr.camera.model.TeleZoomStyle
 import com.rawr.camera.model.ViewfinderQuickState
@@ -960,6 +963,98 @@ class CaptureSheetAndGesturesTest {
             ScrubReadout.activeTag = null
             com.rawr.camera.settings.model.RedesignControlSettings.updateVerticalSwipeQuickScrub(prevVert)
             com.rawr.camera.settings.model.RedesignControlSettings.updateHorizontalSwipeQuickSlider(prevHoriz)
+        }
+    }
+
+    @Test
+    fun upstreamNightFlashCodecAndPeakingIntegrateWithRedesign() {
+        val actions = mutableListOf<CaptureAction>()
+        var mode by mutableStateOf(CaptureMode.Photo)
+        var overlays by mutableStateOf(emptySet<OverlayMode>())
+        try {
+            com.rawr.camera.night.NightSettings.setMode(false)
+            compose.setContent {
+                CaptureTheme {
+                    androidx.compose.foundation.layout.Column {
+                        CaptureTopBar(
+                            state = CaptureUiState(
+                                capabilities = CaptureFixtures.baseline(),
+                                captureMode = mode
+                            ),
+                            dispatch = { actions += it },
+                            onOpenSettings = {}
+                        )
+                        ModeSelectorStrip(
+                            state = CaptureUiState(
+                                capabilities = CaptureFixtures.baseline(),
+                                captureMode = mode
+                            ),
+                            dispatch = { actions += it }
+                        )
+                        ViewfinderQuickPanel(
+                            quick = ViewfinderQuickState(eyeControls = true),
+                            spotActive = false,
+                            onEvent = {},
+                            state = CaptureUiState(
+                                capabilities = CaptureFixtures.baseline(),
+                                armedOverlays = overlays
+                            ),
+                            dispatch = {
+                                if (it is ToggleOverlayArmed) {
+                                    overlays = if (it.overlay == OverlayMode.PeakingAlways) {
+                                        overlays + OverlayMode.Peaking + OverlayMode.PeakingAlways
+                                    } else if (OverlayMode.Peaking in overlays) {
+                                        overlays - OverlayMode.Peaking - OverlayMode.PeakingAlways
+                                    } else {
+                                        overlays + OverlayMode.Peaking
+                                    }
+                                }
+                            },
+                            tab = QuickSheetTab.Monitor,
+                            onTab = {},
+                            onClose = {}
+                        )
+                    }
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithTag(CaptureTestTags.captureMode("Photo")).assertIsDisplayed()
+            compose.onNodeWithTag(CaptureTestTags.captureMode("Video")).assertIsDisplayed()
+            compose.onNodeWithTag(CaptureTestTags.captureMode("Night")).assertIsDisplayed()
+            compose.onNodeWithTag("capture_topbar_flash").assertIsDisplayed()
+
+            // Selecting Night enables Night mode and hides photo flash button.
+            compose.onNodeWithTag(CaptureTestTags.captureMode("Night"))
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+            assertTrue(com.rawr.camera.night.NightSettings.modeOn.value)
+            compose.onNodeWithTag("capture_topbar_flash").assertDoesNotExist()
+
+            // Swiping right from Night returns to Video.
+            compose.onNodeWithTag(CaptureTestTags.MODE_SELECTOR).performTouchInput { swipeRight() }
+            compose.waitForIdle()
+            assertFalse(com.rawr.camera.night.NightSettings.modeOn.value)
+            assertTrue(actions.contains(SetCaptureMode(CaptureMode.Video)))
+
+            // Video top bar shows flash/torch pill and codec format picker.
+            mode = CaptureMode.Video
+            compose.waitForIdle()
+            compose.onNodeWithTag("capture_topbar_flash").assertExists()
+            compose.onNodeWithTag("topbar_video_codec").assertExists().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+            compose.onNodeWithTag("topbar_video_format_Hevc").assertExists()
+
+            // Monitor tab exposes 3-state peaking + peaking level chip.
+            compose.onNodeWithTag(CaptureTestTags.monitorArm("peaking_level")).assertExists()
+            val peakingNode = compose.onNodeWithTag(CaptureTestTags.monitorArm("peaking"))
+            peakingNode.performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+            assertTrue(OverlayMode.Peaking in overlays)
+            peakingNode.performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+            assertTrue(OverlayMode.PeakingAlways in overlays)
+        } finally {
+            com.rawr.camera.night.NightSettings.setMode(false)
         }
     }
 }

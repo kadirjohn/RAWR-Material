@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
         com.rawr.camera.integration.LeitzRing.load(this)  // Rawr 17U fork: the Leitzphone's ring
         com.rawr.camera.video.VideoCodecSettings.load(this)  // Rawr 17U fork: HEVC or APV
         com.rawr.camera.lofic.LoficLensSwitch.load(this)  // Rawr 17U fork: the "1x LOFIC" lens is opt-in
+        com.rawr.camera.lofic.LoficDngFormat.load(this)
         // Rawr 17U fork: the "1x LOFIC" lens says when the X17U LOFIC RAW module is not active.
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -436,7 +437,9 @@ class MainActivity : ComponentActivity() {
             val renderer = com.rawr.camera.renderer.RendererStore.get(this@MainActivity)
             renderer.awaitReady()
             if (!started || generation != startGeneration) return@launch
-            if (renderer.busy.value || renderer.hasInterruptedExport()) {
+            // Rawr 17U fork (Paulo): JPEGs from the background queue (multi-lens camera, LOFIC) keep rendering behind
+            // the camera instead of taking the screen to the Renderer.
+            if ((renderer.busy.value && !com.rawr.camera.lofic.LoficJpegQueue.working) || renderer.hasInterruptedExport()) {
                 startActivity(Intent(this@MainActivity, com.rawr.camera.renderer.RendererActivity::class.java))
                 return@launch
             }
@@ -1013,6 +1016,10 @@ class MainActivity : ComponentActivity() {
     private fun triggerShutter() {
         if (captureViewModel.controller.state.value.captureMode == CaptureMode.Video) {
             toggleVideoRecording()
+        } else if (com.rawr.camera.night.NightSettings.modeOn.value) {
+            // NIGHT (from apos-fandango's rawr-xiaomi14u): a shutter key takes the planned shot, or stops a run going
+            // (the frames in are merged).
+            captureViewModel.controller.dispatch(com.rawr.camera.night.NightControl.pressAction())
         } else {
             captureViewModel.controller.dispatch(TriggerCapture)
         }

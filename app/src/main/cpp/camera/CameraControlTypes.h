@@ -70,6 +70,15 @@ struct RawrAeConfig {
     int metering = 0;  // rawr_ae::Metering id
 };
 
+struct CameraProfileLens {
+    std::string id;
+    std::string label;
+    std::string cameraId;
+    std::string physicalCameraId;
+    // Rawr 17U fork: optical group (lenses on the same physical optics).
+    std::string group;
+};
+
 struct CameraControlCapabilities {
     uint64_t generation = 0;
     std::string cameraId;
@@ -86,11 +95,9 @@ struct CameraControlCapabilities {
     // Rawr 17U fork: the row past the last image row (the HAL pads the bottom; above 30 fps more), for RAW video.
     int32_t keptRowsEnd = 0;
     int32_t keptRowsEndHighFps = 0;
-    // Active camera profile and its UI lenses as (lensId, label).
+    // Active camera profile and the route used by each of its lenses (Rawr 17U fork: with its optical group).
     std::string cameraProfileId;
-    std::vector<std::pair<std::string, std::string>> profileLenses;
-    // Optical group per profileLenses entry (same order): lenses on the same physical optics.
-    std::vector<std::string> profileLensGroups;
+    std::vector<CameraProfileLens> profileLenses;
 
     int32_t sensitivityMin = 0;
     int32_t sensitivityMax = 0;
@@ -193,6 +200,12 @@ struct CameraControlCapabilities {
 struct CameraControlState {
     CameraControlCapabilities capabilities;
     ExposureControlMode exposureMode = ExposureControlMode::Auto;
+    // Flash (from apos-fandango's rawr-xiaomi14u) (Dec 5): 0 off, 1 auto, 2 on (stills: the camera's AE runs its flash modes and meters with a
+    // pre-flash; M fires FLASH_MODE_SINGLE on the still), 3 torch (video).
+    uint8_t flashMode = 0;
+    // Auto / On run the camera's flash AE only from the press to the still (Dec 5 test: with it on the repeating
+    // request the 0.5x and 3x viewfinders hunted).
+    bool flashSequence = false;
     FocusControlMode focusMode = FocusControlMode::Continuous;
     bool tapAfActive = false;
     uint64_t focusRequestId = 0;

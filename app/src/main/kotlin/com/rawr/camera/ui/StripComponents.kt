@@ -652,6 +652,7 @@ internal fun ExpressiveCaptureToggleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     modifiedDot: Boolean = false,
+    enabled: Boolean = true,
     semanticsRole: Role = Role.Button,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
@@ -676,22 +677,34 @@ internal fun ExpressiveCaptureToggleButton(
     )
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius)
     val containerColor by animateColorAsState(
-        targetValue = if (active) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+        targetValue = when {
+            !enabled -> colorScheme.surfaceContainer.copy(alpha = 0.55f)
+            active -> colorScheme.primaryContainer
+            else -> colorScheme.surfaceContainerHigh
+        },
         animationSpec = captureColorSpec(),
         label = "expressiveToggleBg"
     )
     val iconColor by animateColorAsState(
-        targetValue = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        targetValue = when {
+            !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            active -> colorScheme.onPrimaryContainer
+            else -> colorScheme.onSurface
+        },
         animationSpec = captureColorSpec(),
         label = "expressiveToggleIcon"
     )
     val captionColor by animateColorAsState(
-        targetValue = if (active) colorScheme.primary else colorScheme.onSurfaceVariant,
+        targetValue = when {
+            !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            active -> colorScheme.primary
+            else -> colorScheme.onSurfaceVariant
+        },
         animationSpec = captureColorSpec(),
         label = "expressiveToggleCaption"
     )
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
+        targetValue = if (pressed && enabled) 0.90f else 1f,
         animationSpec = expressiveFastSpring(),
         label = "expressiveToggleScale"
     )
@@ -719,6 +732,7 @@ internal fun ExpressiveCaptureToggleButton(
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
+                    enabled = enabled,
                     role = semanticsRole,
                     onClick = {
                         tapTick++
@@ -736,11 +750,13 @@ internal fun ExpressiveCaptureToggleButton(
                 .semantics {
                     this.contentDescription = contentDescription
                     role = semanticsRole
-                    onClick {
-                        tapTick++
-                        haptics.selection()
-                        onClick()
-                        true
+                    if (enabled) {
+                        onClick {
+                            tapTick++
+                            haptics.selection()
+                            onClick()
+                            true
+                        }
                     }
                 },
             contentAlignment = Alignment.Center

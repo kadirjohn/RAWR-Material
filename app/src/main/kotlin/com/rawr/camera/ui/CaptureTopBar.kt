@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -233,28 +234,9 @@ internal fun CaptureTopBar(
                         dispatch(ToggleVideoLog)
                     }
                 )
-                val context = LocalContext.current
-                val codec = VideoCodecSettings.codec
-                TopBarTonalPill(
-                    label = codec.label,
-                    active = codec != VideoCodecSettings.Codec.Hevc && !videoLocked,
-                    enabled = !videoLocked,
-                    orientation = o,
-                    testTag = "topbar_video_codec",
-                    description = "Video codec ${codec.label}. Tap to change, long press for settings.",
-                    onLongClickLabel = "Video encoder settings",
-                    onLongClick = {
-                        haptics.selection()
-                        context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
-                    },
-                    onClick = {
-                        haptics.selection()
-                        val codecs = VideoCodecSettings.available()
-                        val next = codecs[(codecs.indexOf(codec) + 1).mod(codecs.size)]
-                        VideoCodecSettings.setCodec(context, next)
-                    }
-                )
+                VideoFormatChoice(videoLocked = videoLocked, orientation = o)
                 SelfTimerTopBarChoice(state = state, dispatch = dispatch, orientation = o)
+                FlashTopBarButton(state = state, orientation = o)
             } else {
                 val dngOnly = state.capabilities.dngOnly
                 val format = CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, dngOnly)
@@ -285,6 +267,7 @@ internal fun CaptureTopBar(
                 )
                 PhotoAspectTopBarChoice(state = state, dispatch = dispatch, turned = turned)
                 SelfTimerTopBarChoice(state = state, dispatch = dispatch, orientation = o)
+                FlashTopBarButton(state = state, orientation = o)
                 if (PriorityToggleState.style == PriorityToggleStyle.TOP_BAR && state.priorityToggleAvailable()) {
                     PriorityToggleTopBarButton(if (turned) state.copy(orientation = o) else state, dispatch)
                 }
@@ -822,6 +805,157 @@ private fun SelfTimerTopBarChoice(
             timerTick++
             haptics.selection()
             dispatch(if (counting) CancelSelfTimer else CycleSelfTimer)
+        }
+    )
+}
+
+
+/**
+ * Rawr 17U fork: the codec button. A tap opens the list of formats (VideoCodecSettings.Format); picking HDR10 or DV
+ * also sets the picture (LOG with a PQ or HLG profile, CaptureViewModel), and HEVC or APV from those turns LOG off.
+ * Styled as an M3 Expressive tonal pill with a tonal dropdown / turned landscape popup.
+ */
+@Composable
+private fun VideoFormatChoice(
+    videoLocked: Boolean,
+    orientation: Orientation
+) {
+    val haptics = LocalCaptureHaptics.current
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val format = VideoCodecSettings.format
+    var open by remember { mutableStateOf(false) }
+    val pick: (VideoCodecSettings.Format) -> Unit = {
+        haptics.selection()
+        open = false
+        if (it != format) VideoCodecSettings.requestFormat(context, it)
+    }
+    val formats = VideoCodecSettings.availableFormats()
+    Box {
+        TopBarTonalPill(
+            label = format.label,
+            active = (format != VideoCodecSettings.Format.Hevc || open) && !videoLocked,
+            enabled = !videoLocked,
+            orientation = orientation,
+            testTag = "topbar_video_codec",
+            description = "Video format ${format.label}. Tap to choose, long press for settings.",
+            onLongClickLabel = "Video encoder settings",
+            onLongClick = {
+                haptics.selection()
+                context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
+            },
+            onClick = {
+                haptics.selection()
+                open = true
+            }
+        )
+        if (orientation == Orientation.Landscape) {
+            if (open && !videoLocked) {
+                val gap = with(LocalDensity.current) { 52.dp.roundToPx() }
+                Popup(
+                    alignment = Alignment.TopStart,
+                    offset = IntOffset(0, gap),
+                    onDismissRequest = { open = false },
+                    properties = PopupProperties(focusable = true)
+                ) {
+                    val panel = RoundedCornerShape(18.dp)
+                    Column(
+                        Modifier
+                            .uprightPanelInLandscape(orientation)
+                            .background(colorScheme.surfaceContainerHighest.copy(alpha = .96f), panel)
+                            .border(1.dp, colorScheme.outlineVariant, panel)
+                            .width(IntrinsicSize.Max)
+                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                    ) {
+                        formats.forEach { option ->
+                            val selected = option == format
+                            Text(
+                                option.label,
+                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) colorScheme.primaryContainer else Color.Transparent)
+                                    .clickable { pick(option) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("topbar_video_format_${option.name}")
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            DropdownMenu(
+                expanded = open && !videoLocked,
+                onDismissRequest = { open = false },
+                containerColor = colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                formats.forEach { option ->
+                    val selected = option == format
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                option.label,
+                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        onClick = { pick(option) },
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colorScheme.primaryContainer else Color.Transparent)
+                            .testTag("topbar_video_format_${option.name}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Rawr 17U fork: the flash button beside the timer - Photo: OFF / AUTO / ON / TORCH (kept across launches), Video: the
+ * torch (off at each launch). What the camera runs is sent from CaptureLayout (FlashEffect). From apos-fandango's
+ * rawr-xiaomi14u (Dec 5 flash). Styled as an M3 Expressive tonal pill.
+ */
+@Composable
+private fun FlashTopBarButton(state: CaptureUiState, orientation: Orientation) {
+    val haptics = LocalCaptureHaptics.current
+    val video = state.captureMode == CaptureMode.Video
+    val mode by com.rawr.camera.flash.FlashSettings.mode.collectAsState()
+    val torch by com.rawr.camera.flash.FlashSettings.torch.collectAsState()
+    val night by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    if (night && !video) return // NIGHT: no flash
+    var tapTick by remember { mutableIntStateOf(0) }
+    val active = if (video) torch else mode != com.rawr.camera.flash.FlashMode.Off
+    val icon = when {
+        video -> FlashIcons.Torch
+        mode == com.rawr.camera.flash.FlashMode.Off -> FlashIcons.BoltOff
+        mode == com.rawr.camera.flash.FlashMode.Torch -> FlashIcons.Torch
+        else -> FlashIcons.Bolt
+    }
+    val label = if (video) (if (torch) "TORCH" else "OFF") else mode.label
+    val description = if (video) "Torch ${if (torch) "on" else "off"}. Tap to switch."
+    else "Flash ${mode.label.lowercase()}. Tap to change."
+    TopBarTonalPill(
+        label = label,
+        icon = icon,
+        iconModifier = Modifier.animateIconPopOnTap(tapTick),
+        active = active,
+        enabled = true,
+        orientation = orientation,
+        testTag = "capture_topbar_flash",
+        description = description,
+        onClick = {
+            tapTick++
+            haptics.selection()
+            if (video) com.rawr.camera.flash.FlashSettings.toggleTorch()
+            else com.rawr.camera.flash.FlashSettings.cycle()
         }
     )
 }

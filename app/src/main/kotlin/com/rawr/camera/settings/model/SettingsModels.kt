@@ -407,7 +407,16 @@ enum class LutTransfer(val label: String, val nativeId: Int) {
     SLog3("Sony S-Log3", 7),
     VLog("Panasonic V-Log", 8),
     FLog2C("FUJIFILM F-Log2 C", 9),
-    Rec709("BT.709", 10)
+    Rec709("BT.709", 10),
+    // Rawr 17U fork: HDR video only (VideoLogProfile.Hlg); not offered for imported LUTs (lutTransfers).
+    Hlg("HLG", 11),
+    // Rawr 17U fork: HDR10 video only (VideoLogProfile.Pq), like HLG.
+    Pq("PQ", 12);
+
+    companion object {
+        /** The transfers an imported LUT can declare (HLG and PQ are recording profiles only). */
+        val lutTransfers: List<LutTransfer> get() = entries.filter { it != Hlg && it != Pq }
+    }
 }
 
 enum class AfterLutAction(val label: String) {
@@ -526,6 +535,13 @@ enum class MultiframeMergeAlgorithm(val nativeId: Int, val label: String) {
 enum class MultiframeBaseFrameMode(val nativeId: Int, val label: String) {
     Middle(0, "Middle"),
     Sharpest(1, "Sharpest")
+}
+
+/** Rexture only: align companions on the CPU while the GPU merges. Auto lets the app decide from the GPU's measured alignment cost. */
+enum class MultiframeCpuAlign(val nativeId: Int, val label: String) {
+    Auto(0, "Auto"),
+    On(1, "Always on"),
+    Off(2, "Off")
 }
 
 enum class MultiframeNumericParameter {
@@ -867,6 +883,8 @@ data class SettingsValues(
     val multiframeRextureNativeRgb: Boolean = true,
     /** Rexturation (Rexture's detail fit, native rx_fit pass; on by default): merged image, so it is in the DNG and the JPEG. */
     val multiframeRextureDetailRestore: Boolean = true,
+    val multiframeRextureLongFrame: Boolean = false,
+    val multiframeCpuAlign: MultiframeCpuAlign = MultiframeCpuAlign.Auto,
     val multiframeTuning: MultiframeTuning = MultiframeTuning(),
     /** Per-lens multiframe tuning keyed by lens id (profile name); lenses without an entry use [multiframeTuning]. */
     val multiframeTuningByLens: Map<String, MultiframeTuning> = emptyMap(),

@@ -87,6 +87,17 @@ internal fun CaptureViewfinder(
         }
         GridOverlay(state.grid, Modifier.matchParentSize(), clearCenter = quick.levelMeterEnabled)
         FilmCompareOverlay(Modifier.matchParentSize())
+        // Rawr 17U fork: the front camera (picture-in-picture or dual) in video, not in RAW video.
+        if (state.captureMode == CaptureMode.Video &&
+            com.rawr.camera.video.VideoCodecSettings.codec != com.rawr.camera.video.VideoCodecSettings.Codec.Raw) {
+            // Above the picture, under the viewfinder's own overlays; the FRONT button is in the top bar.
+            com.rawr.camera.video.FrontPipOverlay(
+                locked = quick.locked, accent = CaptureColors.Accent,
+                pictureAspect = if (state.videoResolution == com.rawr.camera.video.VideoResolutionMode.OPEN_GATE) 4f / 3f else 16f / 9f,
+                cropAspect = state.videoAspect.let { if (it.num > 0 && it.den > 0) it.num.toFloat() / it.den else 0f },
+                deviceRotation = preview.deviceRotationDegrees,
+                modifier = Modifier.align(Alignment.TopStart).zIndex(1f))
+        }
         if (quick.levelMeterEnabled) LevelMeterOverlay(Modifier.matchParentSize())
 
         var viewfinderSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
@@ -203,7 +214,8 @@ internal fun CaptureViewfinder(
                             val minimumSwipe = 72.dp.toPx()
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                if (!canSwipeMode || quickPanelOpen || SliderBar.spec != null || TeleZoomSheetState.open) {
+                                if (!canSwipeMode || quickPanelOpen || SliderBar.spec != null ||
+                                    TeleZoomSheetState.open || com.rawr.camera.night.NightRun.run.value != null) {
                                     return@awaitEachGesture
                                 }
                                 val direction = if (landscape && DeviceLandscapeSide.turnDegrees < 0) -1f else 1f
@@ -219,14 +231,26 @@ internal fun CaptureViewfinder(
                                     if (change.changedToUp()) {
                                         if (claimed) {
                                             change.consume()
-                                            val next = when {
-                                                along <= -minimumSwipe -> CaptureMode.Video
-                                                along >= minimumSwipe -> CaptureMode.Photo
-                                                else -> latestCaptureMode
+                                            val nightOn = com.rawr.camera.night.NightSettings.modeOn.value
+                                            val currentIdx = when {
+                                                latestCaptureMode == CaptureMode.Video -> 1
+                                                nightOn -> 2
+                                                else -> 0
                                             }
-                                            if (next != latestCaptureMode) {
+                                            val targetIdx = when {
+                                                along <= -minimumSwipe -> (currentIdx + 1).coerceAtMost(2)
+                                                along >= minimumSwipe -> (currentIdx - 1).coerceAtLeast(0)
+                                                else -> currentIdx
+                                            }
+                                            if (targetIdx != currentIdx) {
+                                                val (targetMode, targetNight) = when (targetIdx) {
+                                                    1 -> CaptureMode.Video to false
+                                                    2 -> CaptureMode.Photo to true
+                                                    else -> CaptureMode.Photo to false
+                                                }
                                                 haptics.selection()
-                                                dispatch(SetCaptureMode(next))
+                                                com.rawr.camera.night.NightSettings.setMode(targetNight)
+                                                if (targetMode != latestCaptureMode) dispatch(SetCaptureMode(targetMode))
                                             }
                                         }
                                         break
@@ -359,10 +383,14 @@ internal fun CaptureViewfinder(
             val frameHeight = slotFrame?.height ?: viewfinderSize.height.toDp()
             // bottomStackPx already includes the slot's bottom padding.
             // U6: the controls are beside the picture (PanelPlace): only the corner's margin.
-            if (PanelPlace.below) (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + 10.dp
+            // Recording with the controls hidden: nothing covers the picture's end, the scopes go into its corner.
+            if (PanelPlace.cleanRecording) 10.dp
+            else if (PanelPlace.below) (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + 10.dp
             else (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + bottomStackPx.toDp() + 6.dp
         }
         ScopeLayer(state, dispatch, preview, scopeTopInset, scopeBottomInset)
+        // Rawr 17U fork: NIGHT's plan, TIME and run (from apos-fandango's rawr-xiaomi14u).
+        NightPanel(state, dispatch, Modifier.align(Alignment.BottomCenter).padding(bottom = scopeBottomInset))
         if (state.whiteBalancePickArmed) {
             androidx.compose.material3.Text(
                 text = "Tap something truly white or grey (not a cream wall)",

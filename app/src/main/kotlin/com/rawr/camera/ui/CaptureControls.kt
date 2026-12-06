@@ -41,6 +41,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +59,12 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -123,6 +127,13 @@ internal fun CaptureControls(
     // Lens switching and mode switching are disabled while a video recording
     // is active; the native session must not bounce mid-record.
     val recordingLock = isVideo && (videoControls.recording || videoControls.busy)
+    // Rawr 17U fork: the lens changes while recording (the file keeps going; ~0.6 s of still picture at the switch),
+    // in HEVC/APV. Not in RAW video; in Open Gate only to lenses whose RAW fills the frame (checked on the tap).
+    val lensSwitchWhileRecording = isVideo && videoControls.recording && !videoControls.busy &&
+        com.rawr.camera.video.VideoCodecSettings.codec != com.rawr.camera.video.VideoCodecSettings.Codec.Raw
+    val lensLock = recordingLock && !lensSwitchWhileRecording
+    // Rawr 17U fork: the front lens in use as the main camera leaves no front camera for the box (FrontPip).
+    val frontMainLens = state.capabilities.lenses.firstOrNull { it.id == state.selectedLensId }?.isFrontLens() == true
     if (isVideo || state.captureLayout == CaptureControlLayout.Compact) {
         // Shared bottom cluster: identical heights and element positions in
         // both modes. The center swaps photo shutter <-> 70dp record button;
@@ -151,7 +162,7 @@ internal fun CaptureControls(
                     state = state,
                     dispatch = dispatch,
                     onOpenLensSettings = onOpenLensSettings,
-                    enabled = !recordingLock && !panelOpen,
+                    enabled = !lensLock && !panelOpen,
                     modifier = Modifier.graphicsLayer {
                         alpha = lensAlpha.coerceIn(0f, 1f) * selectorsAlpha
                         scaleX = .95f + lensAlpha * .05f
@@ -199,8 +210,35 @@ internal fun CaptureControls(
                         Shutter(dispatch = dispatch, modifier = Modifier, countingDown = state.selfTimerRemainingMs != null,
                             longExposure = state.longExposure)
                     }
-                    if (isVideo) LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
-                    else Spacer(Modifier.size(48.dp))
+                    if (isVideo) {
+                        if (openGateVideo && com.rawr.camera.video.FrontPip.buttonEnabled) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                                FrontPipButton(
+                                    locked = recordingLock,
+                                    frontMain = frontMainLens,
+                                    modifier = Modifier.graphicsLayer { alpha = selectorsAlpha }
+                                )
+                            }
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                                FrontPipButton(
+                                    locked = recordingLock,
+                                    frontMain = frontMainLens,
+                                    modifier = Modifier.graphicsLayer { alpha = selectorsAlpha }
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(48.dp))
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 ModeSelectorStrip(
@@ -273,6 +311,9 @@ internal fun CaptureControls(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (!isVideo) {
                         PhotoLookToggles(state, dispatch, onOpenFilmSimSettings, onOpenMultiframeSettings)
+                    } else {
+                        // Rawr 17U fork: the front camera in the video (Settings > Video > Front camera).
+                        FrontPipButton(locked = recordingLock, frontMain = frontMainLens, modifier = Modifier.graphicsLayer { alpha = selectorsAlpha })
                     }
                 }
             }
@@ -508,20 +549,41 @@ internal fun ModeSelectorStrip(
     val haptics = LocalCaptureHaptics.current
     val colorScheme = MaterialTheme.colorScheme
     val indicator = remember { CaptureSelectionIndicator() }
+    val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val nightRun by com.rawr.camera.night.NightRun.run.collectAsState()
+    val canSwitch = enabled && nightRun == null
+    val entries = remember {
+        listOf(
+            Triple("Photo", CaptureMode.Photo, false),
+            Triple("Video", CaptureMode.Video, false),
+            Triple("Night", CaptureMode.Photo, true)
+        )
+    }
+    val selectedKey = when {
+        state.captureMode == CaptureMode.Video -> "Video"
+        nightOn -> "Night"
+        else -> "Photo"
+    }
     val pillShape = CircleShape
-    val activePillColor = colorScheme.secondaryContainer.copy(alpha = if (enabled) 1f else .5f)
+    val activePillColor = colorScheme.secondaryContainer.copy(alpha = if (canSwitch) 1f else .5f)
     val activeIconColor = colorScheme.onSecondaryContainer
     val trackColor = if (LocalDeckOverlay.current) {
         colorScheme.surfaceContainer.copy(alpha = .84f)
     } else {
         colorScheme.surfaceContainer
     }
+    val sideways = PanelPlace.sideways
+    val selectEntry: (Triple<String, CaptureMode, Boolean>) -> Unit = { (_, targetMode, targetNight) ->
+        haptics.selection()
+        com.rawr.camera.night.NightSettings.setMode(targetNight)
+        if (state.captureMode != targetMode) dispatch(SetCaptureMode(targetMode))
+    }
     Surface(
         modifier = modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
             .then(
-                if (enabled) {
-                    Modifier.pointerInput(state.captureMode) {
+                if (canSwitch) {
+                    Modifier.pointerInput(selectedKey) {
                         var dragX = 0f
                         var switched = false
                         detectHorizontalDragGestures(
@@ -533,15 +595,15 @@ internal fun ModeSelectorStrip(
                                 dragX += amount
                                 if (!switched) {
                                     val threshold = 22.dp.toPx()
-                                    val targetMode = when {
-                                        dragX <= -threshold -> CaptureMode.Video
-                                        dragX >= threshold -> CaptureMode.Photo
-                                        else -> null
+                                    val idx = entries.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
+                                    val targetIdx = when {
+                                        dragX <= -threshold -> (idx + 1).coerceAtMost(entries.lastIndex)
+                                        dragX >= threshold -> (idx - 1).coerceAtLeast(0)
+                                        else -> idx
                                     }
-                                    if (targetMode != null && targetMode != state.captureMode) {
+                                    if (targetIdx != idx) {
                                         switched = true
-                                        haptics.selection()
-                                        dispatch(SetCaptureMode(targetMode))
+                                        selectEntry(entries[targetIdx])
                                     }
                                 }
                                 change.consume()
@@ -556,40 +618,37 @@ internal fun ModeSelectorStrip(
     ) {
         Row(
             Modifier
-                .padding(4.dp)
+                .padding(if (sideways) 3.dp else 4.dp)
                 .captureSelectionTrack(
                     indicator,
-                    CaptureMode.entries.map { it.name },
-                    state.captureMode.name,
+                    entries.map { it.first },
+                    selectedKey,
                     pillShape,
                     activePillColor
                 ),
             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CaptureMode.entries.forEach { mode ->
-                val isSelected = state.captureMode == mode
-                val isPhoto = mode == CaptureMode.Photo
-                val label = tr(if (isPhoto) "Photo" else "Video")
+            entries.forEach { entry ->
+                val (key, mode, nightTab) = entry
+                val isSelected = key == selectedKey
+                val label = tr(key)
                 val iconTint by animateColorAsState(
-                    if (isSelected) activeIconColor.copy(alpha = if (enabled) 1f else .6f)
-                    else colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .4f),
+                    if (isSelected) activeIconColor.copy(alpha = if (canSwitch) 1f else .6f)
+                    else colorScheme.onSurfaceVariant.copy(alpha = if (canSwitch) 1f else .4f),
                     captureColorSpec(),
                     label = "mode icon"
                 )
                 Box(
                     Modifier
-                        .height(38.dp)
-                        .widthIn(min = 78.dp)
-                        .captureSelectionOption(indicator, mode.name)
-                        .testTag(CaptureTestTags.captureMode(mode.name))
+                        .height(if (sideways) 34.dp else 38.dp)
+                        .widthIn(min = if (sideways) 56.dp else 68.dp)
+                        .captureSelectionOption(indicator, key)
+                        .testTag(CaptureTestTags.captureMode(key))
                         .then(
-                            if (enabled) {
+                            if (canSwitch) {
                                 Modifier.captureClickable(shape = pillShape, pressedScale = .95f) {
-                                    if (!isSelected) {
-                                        haptics.selection()
-                                        dispatch(SetCaptureMode(mode))
-                                    }
+                                    if (!isSelected) selectEntry(entry)
                                 }
                             } else {
                                 Modifier
@@ -598,28 +657,32 @@ internal fun ModeSelectorStrip(
                         .semantics {
                             contentDescription = "$label mode" +
                                 (if (isSelected) ", active" else "") +
-                                (if (enabled) "" else " (unavailable while recording)")
+                                (if (canSwitch) "" else " (unavailable while active)")
                             role = Role.Tab
                             selected = isSelected
-                            if (!enabled) disabled()
+                            if (!canSwitch) disabled()
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = if (sideways) 6.dp else 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (sideways) 3.dp else 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (isPhoto) Icons.Rounded.CameraAlt else Icons.Rounded.Videocam,
+                            imageVector = when {
+                                nightTab -> NightModeIcon
+                                mode == CaptureMode.Photo -> Icons.Rounded.CameraAlt
+                                else -> Icons.Rounded.Videocam
+                            },
                             contentDescription = null,
                             tint = iconTint,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(if (sideways) 14.dp else 16.dp)
                         )
                         Text(
                             text = label,
                             color = iconTint,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = if (sideways) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1
                         )
@@ -630,6 +693,21 @@ internal fun ModeSelectorStrip(
     }
 }
 
+private val NightModeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "NightMode",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).addPath(
+        pathData = addPathNodes(
+            "M12,3a9,9 0 1,0 9,9c0,-0.46 -0.04,-0.92 -0.1,-1.36a5.389,5.389 0 0,1 -4.4,2.26a5.403,5.403 0 0,1 -3.14,-9.8c-0.44,-0.06 -0.9,-0.1 -1.36,-0.1z"
+        ),
+        fill = SolidColor(Color.Black)
+    ).build()
+}
+
 @Composable
 internal fun Shutter(
     dispatch: CaptureDispatch,
@@ -638,6 +716,10 @@ internal fun Shutter(
     longExposure: LongExposureUiState = LongExposureUiState()
 ) {
     val haptics = LocalCaptureHaptics.current
+    // Rawr 17U fork, NIGHT (from apos-fandango's rawr-xiaomi14u): the shutter plans and takes the Night shot; during a
+    // run it is a stop square (the frames in are merged).
+    val night by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val nightRun by com.rawr.camera.night.NightRun.run.collectAsState()
     // The ring runs from the press over queue + exposure + readout: the HAL
     // can report capture start a full exposure late, so waiting for it would
     // show a spinner through the whole exposure and flash the ring.
@@ -671,13 +753,17 @@ internal fun Shutter(
             .border(3.dp, Color.White.copy(alpha = .92f), CircleShape)
             .semantics {
                 role = Role.Button
-                contentDescription = if (countingDown) "Cancel self timer" else "Shutter"
+                contentDescription = when {
+                    countingDown -> "Cancel self timer"
+                    night && nightRun != null -> "Stop night exposure"
+                    else -> "Shutter"
+                }
                 onClick {
                     haptics.capture()
-                    dispatch(TriggerCapture)
+                    dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
                     true
                 }
-            }.pointerInput(Unit) {
+            }.pointerInput(night) {
                 detectTapGestures(onPress = {
                     pressed = true
                     haptics.shutterTouch()
@@ -688,13 +774,15 @@ internal fun Shutter(
                     }
                     if (released) {
                         haptics.capture()
-                        dispatch(TriggerCapture)
+                        dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
                     }
                 })
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
+        if (night && nightRun != null) {
+            Box(Modifier.size(28.dp).background(CaptureColors.Danger, RoundedCornerShape(6.dp)))
+        } else Box(
             Modifier.size(CaptureDimens.ShutterInner)
                 .background(Color(0xFFF5F5F5).copy(alpha = if (exposing) .35f else 1f), CircleShape)
         )

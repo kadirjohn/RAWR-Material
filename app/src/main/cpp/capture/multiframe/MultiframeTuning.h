@@ -48,9 +48,14 @@ struct MultiframeTuning {
     // exposure over Camera2 AE (the user's exposure in manual) in EV; 0 = at
     // Camera2 AE. Always at least +1 EV over the ZSL reference.
     float longFrameEv = 0.0f;
-    // Set at the shutter, not from settings. 1 = underexposed ZSL burst plus
-    // post-shutter long frames; 0 = older journals' dark post-shutter frames.
-    std::uint32_t bracketCapture = 0;
+    // One slot, two meanings by mergeAlgorithm (journal layout). Rexture (Ed's #180): the number of validated
+    // post-shutter long frames at the end of the journal. Rawr 17U fork, HDR+ Bracketed (mergeAlgorithm 3): set at the
+    // shutter, not from settings; 1 = underexposed ZSL burst plus post-shutter long frames, 0 = older journals' dark
+    // post-shutter frames.
+    union {
+        std::uint32_t rextureLongFrameCount = 0;
+        std::uint32_t bracketCapture;
+    };
     // Camera2 AE exposure the ZSL burst was underexposed from (exposure time
     // ns x ISO of the prepared reference, times 2^-headroom); 0 = unknown.
     // The merged DNGs lift their reference back to it.
@@ -65,6 +70,10 @@ struct MultiframeTuning {
     // relative to Camera2 AE (< 0). Older journals carry none.
     std::uint32_t underFrames = 0;
     float underEv = -3.0f;
+    // Appended after the under frames (journal prefix-compatible), from Ed's #183: Rexture CPU alignment, 0 = Auto (by the
+    // GPU's measured alignment cost), 1 = always on, 2 = off. Journals without it read Auto. (Ed's layout puts it right after
+    // rextureDetailRestore; this fork's HDR+ Bracketed under frames came first.)
+    std::uint32_t cpuAlignMode = 0;
 };
 
 }  // namespace rawrcam::capture::multiframe

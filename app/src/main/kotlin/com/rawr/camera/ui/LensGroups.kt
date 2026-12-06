@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.SelectLens
+import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.LensCapability
 import com.rawr.camera.settings.model.LensBarGrouping
@@ -229,7 +230,9 @@ internal fun LensGroupSelector(
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
     val maxWidthDp = (with(density) { containerWidthPx.toDp().value.toInt() } - 24).coerceAtLeast(120)
-    val flatFits = lenses.size * ((58 * state.lensBarSize.scale) + 6) <= maxWidthDp
+    // Rawr 17U fork: the MULTI button takes a slot on the 17 Ultra's photo row.
+    val extraSlots = if (android.os.Build.DEVICE == "nezha" && state.captureMode == CaptureMode.Photo) 1 else 0
+    val flatFits = (lenses.size + extraSlots) * ((58 * state.lensBarSize.scale) + 6) <= maxWidthDp
     val flat = when (state.lensBarGrouping) {
         LensBarGrouping.Flat -> true
         LensBarGrouping.Grouped -> false
@@ -475,6 +478,34 @@ internal fun LensGroupSelector(
                     }
                 }
             }
+        }
+        // Rawr 17U fork: MULTI opens the multi-lens camera (0.6x, 1x and 3.2x at once, a DNG from each). Photo only,
+        // Xiaomi 17 Ultra only. Idea from Tadi Channel (Telegram) and Google's android/camera-samples.
+        if (android.os.Build.DEVICE == "nezha" && state.captureMode == CaptureMode.Photo) {
+            val multiInteraction = remember { MutableInteractionSource() }
+            LensButtonFace(
+                displayName = "MULTI 3 lenses",
+                selected = false,
+                enabled = enabled,
+                state = state,
+                modifier = Modifier
+                    .testTag("capture_multi_lens")
+                    .clip(nodeShape)
+                    .capturePressDim(multiInteraction, pressedScale = 0.91f)
+                    .then(
+                        if (enabled) Modifier.combinedClickable(
+                            interactionSource = multiInteraction,
+                            indication = ripple(bounded = true),
+                            onClick = {
+                                haptics.selection()
+                                context.startActivity(
+                                    android.content.Intent(context, com.rawr.camera.multi.MultiLensActivity::class.java)
+                                )
+                            }
+                        ) else Modifier
+                    )
+                    .semantics { contentDescription = "Multi-lens camera" }
+            )
         }
     }
     }

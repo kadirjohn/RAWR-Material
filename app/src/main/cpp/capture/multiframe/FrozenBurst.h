@@ -14,7 +14,11 @@ class AcquiredRawJournal;
 }
 namespace rawrcam::capture::multiframe {
 class BracketCollector;
+class CpuFlowAligner;
 struct FrozenBurst {
+    // Live Rexture bursts (TRIAL): alignment on the CPU from the journal's frame copies; unset = all on the GPU.
+    std::shared_ptr<CpuFlowAligner> cpuFlow;
+    int cpuAlignedFrames = -1, gpuAlignedFrames = 0;  // set by the merge when cpuFlow was used
     std::shared_ptr<persistence::AcquiredRawJournal> acquiredJournal;
     std::shared_ptr<void> recoveryImages;  // Owns uploaded disk-backed inputs through the final GPU fence.
     std::unique_ptr<rawr::zsl_ring::RawImageRing::Snapshot> snapshot;
@@ -46,6 +50,8 @@ struct FrozenBurst {
     std::vector<rawrcam::metadata::FrameMetadataSnapshot> metadata;
     std::vector<rawrcam::color::FrameColorTransform> colors;
     std::uint32_t referenceIndex = 0;
+    // Live ZSL capture only: this many trailing frames were collected after the shutter and cannot be the base.
+    std::uint32_t rextureLongFrameCount = 0;
     // Full-size bursts start after the shutter press (a separate photo session can take ~0.6 s to open), so the
     // base is the sharpest of their first frames (FullSizeBaseFrame.h): the closest to the press without trusting
     // the first one, which the press can shake. The middle one would land the moment about half a burst later.

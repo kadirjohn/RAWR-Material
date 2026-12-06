@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +104,20 @@ internal fun PhysicalCaptureLayout(
     // Gyro stabilisation (Settings > Video Encoder > Stabilisation): the gyro runs in video mode so its smoothed path
     // is settled when recording starts; the recorder only applies it while recording.
     StabilizerEffect(isVideo)
+    // Rawr 17U fork: what the flash runs (from apos-fandango's rawr-xiaomi14u): Photo the flash mode (0 off, 1 auto, 2 on,
+    // 3 torch), Video the torch. Sent again on a lens or mode change; a lens without a flash ignores it.
+    val flashContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember(flashContext) { com.rawr.camera.flash.FlashSettings.init(flashContext) }
+    val flashMode by com.rawr.camera.flash.FlashSettings.mode.collectAsState()
+    val torchOn by com.rawr.camera.flash.FlashSettings.torch.collectAsState()
+    val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    // No flash in NIGHT (long tripod frames).
+    val flashApplied = if (isVideo) (if (torchOn) 3 else 0) else if (nightOn) 0 else flashMode.ordinal
+    androidx.compose.runtime.LaunchedEffect(flashApplied, state.selectedLensId, state.captureMode) {
+        dispatch(com.rawr.camera.architecture.SetFlashMode(flashApplied))
+    }
+    // NIGHT is Photo with the Night plan: Video (however it was reached) leaves it.
+    androidx.compose.runtime.LaunchedEffect(isVideo) { if (isVideo) com.rawr.camera.night.NightSettings.setMode(false) }
     // 17U: optional Do Not Disturb for the length of a recording (Settings > Video).
     val dndContext = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.DisposableEffect(recordingNow) {
@@ -114,6 +129,7 @@ internal fun PhysicalCaptureLayout(
     // aspects end where the controls start: hiding them only left the record button in an empty black area.
     val cleanRecording = recordingNow && !revealed && bleedRatio != null
     val cleanNow = androidx.compose.runtime.rememberUpdatedState(cleanRecording)
+    androidx.compose.runtime.SideEffect { PanelPlace.cleanRecording = cleanRecording }
     val cleanAlpha by animateFloatAsState(if (cleanRecording) 0f else 1f, tween(150), label = "recordingClean")
     BoxWithConstraints(modifier) {
         val layoutContext = androidx.compose.ui.platform.LocalContext.current

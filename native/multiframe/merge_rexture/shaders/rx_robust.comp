@@ -25,7 +25,7 @@ layout(set = 0, binding = 8, r32f) writeonly uniform image2D dbgScaleI;   // ver
 // restore (rx_moving.comp) needs the share of companions rejected for motion; frames shifted out of the image near its border
 // are not motion
 layout(set = 0, binding = 9, rg16f) uniform image2D motI;
-layout(push_constant) uniform P { float alpha, beta; int debug; } p;
+layout(push_constant) uniform P { float alpha, beta; int debug; float gain; } p;
 
 const float MOTION_THRESHOLD = 0.65, ROBUST_S1 = 1.5, ROBUST_S2 = 9.0, ROB_K = 0.1;
 // Where the flow disagrees AND the base frame holds texture above its noise (3 x 3 guide variance over its expected noise
@@ -36,6 +36,8 @@ const float MOTION_THRESHOLD = 0.65, ROBUST_S1 = 1.5, ROBUST_S2 = 9.0, ROB_K = 0
 const float ROBUST_S1_TEXTURED = 1.0, TEX_LO = 1.0, TEX_HI = 1.6;
 const int T = 20;
 shared float sPre[T * T];
+shared float sTs[16];           // motion-prior scale of the 4 x 4 tiles the 20 x 20 guide window touches
+shared vec2 sFl[16];            // fine tile flow of the same tiles (clamped to the grid)
 
 // motion prior of fine tile t: s1 where the flow of the 3 x 3 neighbouring tiles spreads, else s2
 float tileScale(ivec2 t) {
@@ -68,9 +70,9 @@ float preAt(ivec2 q, ivec2 gsz) {
     float tot = 0.0;
     for (int j = 0; j < 2; ++j)
         for (int i = 0; i < 2; ++i) {
-            ivec2 tq = clamp(ivec2(b) + ivec2(i, j), ivec2(0), tn - 1);
+            const ivec2 jj = ivec2(b) + ivec2(i, j) - (ivec2(gl_WorkGroupID.xy) * 2 - 1);   // index into the workgroup's 4 x 4 tile flows
             float w = (i == 1 ? fr.x : 1.0 - fr.x) * (j == 1 ? fr.y : 1.0 - fr.y);
-            acc += w * imageLoad(flowI, tq).xy;
+            acc += w * sFl[jj.y * 4 + jj.x];
             tot += w;
         }
     bool ok = tot > 1e-8;
@@ -99,10 +101,16 @@ float preAt(ivec2 q, ivec2 gsz) {
     vec3 d = a - bm;
     float ds = dot(d, d);
     vec3 vn = (p.alpha * max(a, vec3(0.0)) + p.beta) * vec3(1.0, 0.5, 1.0);
-    float nl = (8.0 / 9.0) * (vn.x + vn.y + vn.z), nd = (2.0 / 9.0) * (vn.x + vn.y + vn.z);
+    float noise = vn.x + vn.y + vn.z;
+#ifdef RX_SHADOW
+    const vec3 altNoise = (p.gain * p.alpha * max(a, vec3(0.0)) + p.gain * p.gain * p.beta) * vec3(1.0, 0.5, 1.0);
+    noise = 0.5 * (noise + altNoise.x + altNoise.y + altNoise.z);
+#endif
+    float nl = (8.0 / 9.0) * noise, nd = (2.0 / 9.0) * noise;
     float shrink = ds / max(ds + nd, 1e-30);
     if (ds > 0.0) ds = ds * shrink * shrink;
-    float sc = tileScale(clamp(q / 8, ivec2(0), tn - 1));    // tile of the quad: (2 q) / 16
+    const ivec2 tq8 = clamp(q / 8, ivec2(0), tn - 1);    // tile of the quad: (2 q) / 16
+    float sc = sTs[(tq8.y - (int(gl_WorkGroupID.y) * 2 - 1)) * 4 + (tq8.x - (int(gl_WorkGroupID.x) * 2 - 1))];
     if (sc < ROBUST_S2) {
         float texture = smoothstep(TEX_LO, TEX_HI, (v.x + v.y + v.z) / max(vn.x + vn.y + vn.z, 1e-30));
         sc = mix(sc, ROBUST_S1_TEXTURED, texture);
@@ -110,6 +118,10 @@ float preAt(ivec2 q, ivec2 gsz) {
     vec3 mv = min(v, bv);
     float ssg = max(mv.x + mv.y + mv.z, nl);
     float kq = ROB_K * ROBUST_S2 / max(sc, 1e-6);
+#ifdef RX_SHADOW
+    // A heavier companion needs stronger agreement because a misplaced sample has more influence.
+    kq *= sqrt(rxShadowNoiseWeight(rxShadowVarianceRatio(a.y, p.gain, p.alpha, p.beta)));
+#endif
     float r = exp(-kq * ds / ssg);
     bool good = inb && !any(isnan(bm)) && !any(isinf(bm)) && sc > 0.0;
     return good ? r : 0.0;
@@ -120,6 +132,12 @@ void main() {
     const int tid = t2.y * 16 + t2.x;
     const ivec2 o0 = ivec2(gl_WorkGroupID.xy) * 16;
     const ivec2 gsz = imageSize(baseMeanI);
+    if (tid < 16) {
+        const ivec2 tb = ivec2(gl_WorkGroupID.xy) * 2 - 1, tnn = imageSize(flowI), tc = clamp(tb + ivec2(tid & 3, tid >> 2), ivec2(0), tnn - 1);
+        sTs[tid] = tileScale(tc);
+        sFl[tid] = imageLoad(flowI, tc).xy;
+    }
+    barrier();
     for (int i = tid; i < T * T; i += 256) {
         ivec2 q = clamp(o0 - 2 + ivec2(i % T, i / T), ivec2(0), gsz - 1);   // minimum filter: edge 'nearest'
         sPre[i] = preAt(q, gsz);
