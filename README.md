@@ -1,19 +1,26 @@
 <p align="center">
-  <img src="docs/assets/rawr-logo.png" alt="Rawr logo" width="200">
+  <img src="docs/assets/rawr-logo.png" alt="RAWR Material logo" width="200">
 </p>
 
-# Rawr 17U
+# RAWR Material
 
-> **Rawr 17U - unofficial modified version of Rawr.**
-> Based on Rawr 0.5.2 by adityawarmanfw (GPL-3.0-only, see `NOTICE` and `LICENSE`), synced with its main
-> branch up to #182 (its Prototype capture layout, #179 and #182, not taken):
-> [github.com/adityawarmanfw/rawr](https://github.com/adityawarmanfw/rawr)
+> **RAWR Material — Material 3 Expressive redesign of Rawr 17U.**
+> Fork of [utalpt/rawr](https://github.com/utalpt/rawr) (`xiaomi-17u`, by Paulo Gonçalves), itself based on
+> [Rawr](https://github.com/adityawarmanfw/rawr) by adityawarmanfw (GPL-3.0-only, see `NOTICE` and `LICENSE`).
 >
-> Modified by Paulo Gonçalves ([@utalpt](https://github.com/utalpt)), November 2026. Not affiliated with
-> or endorsed by the original author. Changes in this version are listed under
-> [What this fork adds](#what-this-fork-adds-xiaomi-17-ultra).
-> The release build installs as `x17u.rawr.camera` ("Rawr 17U") and the debug build as
-> `x17u.rawr.camera.debug`, next to the official app.
+> Keeps Xiaomi 17 Ultra camera pipeline updates (LOFIC v2, HDR/Dolby Vision video, Multi-lens, NIGHT, Rexture CPU
+> alignment, Focus Peaking, MediaStore gallery) while redesigning the entire interface in Material 3 Expressive.
+> The release build installs as `x17u.rawr.camera.redesigned` (**"RAWR Material"**) and the debug build as
+> `x17u.rawr.camera.redesigned.debug` (**"RAWR Material Debug"**), side by side with the official app and upstream Rawr 17U.
+
+## Download (RAWR Material)
+
+- **Latest Release:** [GitHub Releases](https://github.com/kadirjohn/RAWR-Material/releases/latest) (`RAWR-Material-v6-release.apk` and `RAWR-Material-v6-debug.apk`).
+- Installs alongside both official Rawr and upstream Rawr 17U without overwriting either.
+
+---
+
+### Upstream Base (Rawr 17U)
 
 <table align="center">
   <tr>

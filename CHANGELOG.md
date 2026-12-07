@@ -4,7 +4,15 @@ Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
 Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
 first and moves to `xiaomi-17u` once verified.
 
-## Unreleased
+## v6 (RAWR Material)
+
+Rebranded to **RAWR Material** (`versionName 6.0`, `versionCode 3000`) with the custom blue launcher/README icon and full upstream sync up to `utalpt/rawr@88d77f5b` while preserving the Material 3 Expressive redesign:
+
+- **Rebrand & Logo:** App renamed to **RAWR Material** (`RAWR Material Debug` / `RAWR Material Renderer`), README updated with the blue icon (`docs/assets/rawr-logo.png`).
+- **Upstream Camera & Native Updates:** Anton Tretiakov's LOFIC phase 2 (native Long-guided merge + float16 DNG BlackLevel 8 / White 64000), Dolby Vision encoder prewarm, smooth recording start at 30 fps and below, Multi-lens camera, NIGHT mode, Flash/Torch, Front PIP, Rexture CPU alignment (#183), and MediaStore `ContentObserver` gallery tracking for all photos & videos.
+- **Material 3 Expressive UI Integrations:** Full screen toggle (`Settings > Display & Control > Full screen`), Pinch while recording (+ two-finger passthrough during clean recording), Video `Stab` quick chip (`Off` / `Std` / `Strong`) in `VIEW > Monitor`, Video gallery thumbnail beside shutter, 3-state `Peaking` (`Off` / `Focus` / `Always`) + `Peak Lvl`, `STAB` fixed-width status indicator, landscape `RAW / JPG` stacked pill, AF focus-tape tracking, and QuickSheet tab scroll fix.
+
+## Unreleased (Upstream Notes)
 
 Ed's #183 (CPU alignment for Rexture); a new capture screen, on by default; Anton Tretiakov's second LOFIC phase (a merge guided by the Long, a new 16-bit float DNG); flash and torch, a NIGHT mode for tripod shots and focus peaking that can stay on, from apos-fandango's Rawr X14U fork; hot pixel repair for long exposures, pinch zoom while recording, a steadier recording start at 30 fps and below, a format list on the codec button and more recording data in the diagnostics bundle. The new features are in testing: feedback is welcome.
 

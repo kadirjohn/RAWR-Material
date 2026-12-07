@@ -504,8 +504,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.5.2"
+        versionCode = 30
+        versionName = "6.0"
         // Rawr 17U fork: HDR+ Bracketed (Steve's v26 patch) in or out of the build. -Prawr.hdrb=false leaves out its native
         // code (bracket recorder, merge and shaders) and hides the merge in Settings, e.g. when a sync with Ed's main breaks it.
         val hdrBracketed = providers.gradleProperty("rawr.hdrb").orNull != "false"
@@ -605,14 +605,14 @@ android {
     buildTypes {
         debug {
             // The id itself is set in androidComponents above (debugApplicationId).
-            resValue("string", "app_name", "Rawr 17U Redesigned Debug")
-            resValue("string", "renderer_launcher_label", "Rawr 17U Redesigned Debug Renderer")
+            resValue("string", "app_name", "RAWR Material Debug")
+            resValue("string", "renderer_launcher_label", "RAWR Material Debug Renderer")
             // Native EXIF Software tag; must match BuildConfig.VERSION_NAME.
             externalNativeBuild { cmake { arguments += "-DRAWR_VERSION_FILE=${debugNativeVersionFile.absolutePath}" } }
         }
         release {
-            resValue("string", "app_name", "Rawr 17U Redesigned")
-            resValue("string", "renderer_launcher_label", "Rawr 17U Redesigned Renderer")
+            resValue("string", "app_name", "RAWR Material")
+            resValue("string", "renderer_launcher_label", "RAWR Material Renderer")
             // Native EXIF Software tag; must match BuildConfig.VERSION_NAME (set in androidComponents above).
             externalNativeBuild { cmake { arguments += "-DRAWR_VERSION_NAME=${forkVersionName(requireNotNull(defaultConfig.versionName))}" } }
             isDebuggable = false
