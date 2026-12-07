@@ -71,13 +71,16 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
         else (0 until barSteps).map { ExposureFormat.formatFocusDistance(ladder.dioptersOf(it / (barSteps - 1f))) }
     }
     val barIndex = (state.focus.mfNormalized * (barSteps - 1)).let { kotlin.math.round(it).toInt() }.coerceIn(0, barSteps - 1)
-    val readoutPosition = if (dragging && ladder != null) ladder.normalizedOf(position.diopters) * (barSteps - 1) else barIndex.toFloat()
+    // Rawr 17U fork: in AF the tape's mark follows the distance the autofocus is at (instead of staying on MF position).
+    val shownIndex = if (mode == FocusMode.Mf || ladder == null) barIndex
+        else (ladder.normalizedOf(seedDiopters) * (barSteps - 1)).let { kotlin.math.round(it).toInt() }.coerceIn(0, barSteps - 1)
+    val readoutPosition = if (dragging && ladder != null) ladder.normalizedOf(position.diopters) * (barSteps - 1) else shownIndex.toFloat()
     val readoutIndex = kotlin.math.round(readoutPosition).toInt()
     val density = LocalDensity.current
     val sliderSpacingPx = with(density) { 14.dp.toPx() }
     val verticalScrubEnabled = com.rawr.camera.settings.model.RedesignControlSettings.verticalSwipeQuickScrub
     val horizontalSliderEnabled = com.rawr.camera.settings.model.RedesignControlSettings.horizontalSwipeQuickSlider
-    androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_FOCUS, barIndex) }
+    androidx.compose.runtime.SideEffect { SliderBar.sync(CaptureTestTags.COMPACT_FOCUS, shownIndex) }
     fun buildBarSpec(): SliderBarSpec? {
         val l = ladder ?: return null
         return SliderBarSpec(

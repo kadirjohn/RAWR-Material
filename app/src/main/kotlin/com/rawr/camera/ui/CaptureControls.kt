@@ -194,10 +194,10 @@ internal fun CaptureControls(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!isVideo) {
+                    if (!isVideo || !openGateVideo) {
                         Thumbnail(state = state, imageUri = latestImageUri, onClick = onOpenLatestImage,
                             onLongClick = onOpenRenderer, modifier = Modifier, size = 48.dp, showCaption = false)
-                    } else if (openGateVideo) {
+                    } else {
                         Box(Modifier.width(52.dp).height(100.dp), contentAlignment = Alignment.Center) {
                             AudioMeter(videoControls.audio, recording = videoControls.recording,
                                 modifier = Modifier.uprightMeter())
@@ -211,7 +211,7 @@ internal fun CaptureControls(
                             longExposure = state.longExposure)
                     }
                     if (isVideo) {
-                        if (openGateVideo && com.rawr.camera.video.FrontPip.buttonEnabled) {
+                        if (com.rawr.camera.video.FrontPip.buttonEnabled) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -224,17 +224,7 @@ internal fun CaptureControls(
                                 )
                             }
                         } else {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
-                                FrontPipButton(
-                                    locked = recordingLock,
-                                    frontMain = frontMainLens,
-                                    modifier = Modifier.graphicsLayer { alpha = selectorsAlpha }
-                                )
-                            }
+                            LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
                         }
                     } else {
                         Spacer(Modifier.size(48.dp))
@@ -270,17 +260,15 @@ internal fun CaptureControls(
                         horizontalArrangement = Arrangement.spacedBy(if (PanelPlace.keptLandscape) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!isVideo) {
-                            Thumbnail(
-                                state = state,
-                                imageUri = latestImageUri,
-                                onClick = onOpenLatestImage,
-                                onLongClick = onOpenRenderer,
-                                modifier = Modifier,
-                                size = 48.dp,
-                                showCaption = true
-                            )
-                        }
+                        Thumbnail(
+                            state = state,
+                            imageUri = latestImageUri,
+                            onClick = onOpenLatestImage,
+                            onLongClick = onOpenRenderer,
+                            modifier = Modifier,
+                            size = 48.dp,
+                            showCaption = true
+                        )
                         LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
                     }
                 }

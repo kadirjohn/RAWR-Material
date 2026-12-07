@@ -147,6 +147,22 @@ internal fun DisplayControlsSettings(state: SettingsUiState, dispatch: SettingsD
                 testTag = SettingsTestTags.row("DisplayControls", "pinch_zoom")
             ) { com.rawr.camera.settings.model.DigitalZoomSettings.setEnabled(it) }
             SettingDivider()
+            SettingsSwitchRow(
+                title = "Full screen",
+                checked = com.rawr.camera.ui.CaptureFullscreenSettings.fullscreen,
+                supportingText = "Hides the status bar (clock, battery, icons) on the capture screen. A swipe down from the top shows it for a moment",
+                testTag = SettingsTestTags.row("DisplayControls", "fullscreen")
+            ) { com.rawr.camera.ui.CaptureFullscreenSettings.setFullscreen(controlsContext, it) }
+            SettingDivider()
+            val pinchRecording by com.rawr.camera.settings.model.DigitalZoomSettings.whileRecording.collectAsState()
+            SettingsSwitchRow(
+                title = "Pinch while recording",
+                checked = pinchRecording,
+                enabled = pinchZoom,
+                supportingText = "HEVC / APV recordings follow the pinch zoom. No gyro stabilisation with this on, and at 4K60 a few frames can drop when the zoom leaves 1x",
+                testTag = SettingsTestTags.row("DisplayControls", "pinch_zoom_recording")
+            ) { com.rawr.camera.settings.model.DigitalZoomSettings.setWhileRecording(it) }
+            SettingDivider()
             // Rawr 17U fork: the tele optical zoom control's look (bar above the exposure row, or a vertical
             // wheel / dial / rocker on the viewfinder's edge, ported from the Telezoom module).
             val teleStyle = com.rawr.camera.model.TeleZoomStyle.fromId(state.values.teleZoomStyle)

@@ -246,8 +246,26 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // Rawr 17U fork: the gallery button follows every new picture or video in the media store - the LOFIC lens, the
+    // multi-lens camera and the Renderer's JPEGs save outside the capture path and never showed there (Paulo, Dec 6).
+    private var galleryRefreshJob: kotlinx.coroutines.Job? = null
+    private val galleryObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            galleryRefreshJob?.cancel()
+            galleryRefreshJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(400)
+                refreshLatestGalleryImage()
+            }
+        }
+    }
+
     init {
         refreshLatestGalleryImage()
+        runCatching {
+            val resolver = getApplication<Application>().contentResolver
+            resolver.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, galleryObserver)
+            resolver.registerContentObserver(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, galleryObserver)
+        }
         // Rawr 17U fork: the camera sounds (CameraSounds.kt): loaded once the setting is on, and the stop tone when a
         // recording ends. The start tone plays in NativeVideoRecorder.start, before the microphone opens.
         viewModelScope.launch {
@@ -286,6 +304,9 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 val on = latestSettings.shutterSound
                 if (last == com.rawr.camera.video.RecordingPhase.Recording && phase != com.rawr.camera.video.RecordingPhase.Recording)
                     com.rawr.camera.integration.CameraSounds.videoStop(on)
+                // Rawr 17U fork: the gallery button shows the recording once it is saved.
+                if (phase == com.rawr.camera.video.RecordingPhase.Idle && last != com.rawr.camera.video.RecordingPhase.Idle)
+                    refreshLatestGalleryImage()
                 last = phase
             }
         }
@@ -381,8 +402,10 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             // Rawr 17U fork: the grip's stock-camera zoom while recording - recordings built to follow the zoom.
             kotlinx.coroutines.flow.combine(
                 androidx.compose.runtime.snapshotFlow { com.rawr.camera.integration.GripSettings.liveVideoZoom },
-                com.rawr.camera.settings.model.DigitalZoomSettings.enabled
-            ) { grip, pinch -> grip && pinch }.distinctUntilChanged().collect { previewCoordinator.setVideoLiveZoom(it) }
+                com.rawr.camera.settings.model.DigitalZoomSettings.enabled,
+                com.rawr.camera.settings.model.DigitalZoomSettings.whileRecording
+            ) { grip, pinch, pinchRecording -> (grip || pinchRecording) && pinch }
+                .distinctUntilChanged().collect { previewCoordinator.setVideoLiveZoom(it) }
         }
         viewModelScope.launch {
             // Rawr 17U fork: the tele's optical zoom (75 to 100 mm) to the camera. The native side keeps it across lens
@@ -429,7 +452,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     fun refreshLatestGalleryImage() {
         val generation = galleryRefreshGeneration.incrementAndGet()
         viewModelScope.launch {
-            val latest = withContext(Dispatchers.IO) { galleryMediaStore.findLatestRawrImage() }
+            val latest = withContext(Dispatchers.IO) { galleryMediaStore.findLatestRawrMedia() }
             if (galleryRefreshGeneration.get() == generation) mutableLatestGalleryImage.value = latest
         }
     }
@@ -641,6 +664,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        runCatching { getApplication<Application>().contentResolver.unregisterContentObserver(galleryObserver) }
         levelSensor.setActive(false)
         auxSensors.setActive(false)
         recording.closeWhenIdle {

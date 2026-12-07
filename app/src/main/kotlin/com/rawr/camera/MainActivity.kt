@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
         com.rawr.camera.video.VideoCodecSettings.load(this)  // Rawr 17U fork: HEVC or APV
         com.rawr.camera.lofic.LoficLensSwitch.load(this)  // Rawr 17U fork: the "1x LOFIC" lens is opt-in
         com.rawr.camera.lofic.LoficDngFormat.load(this)
+        com.rawr.camera.ui.CaptureFullscreenSettings.load(this)
         // Rawr 17U fork: the "1x LOFIC" lens says when the X17U LOFIC RAW module is not active.
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -522,7 +523,9 @@ class MainActivity : ComponentActivity() {
     private fun openGalleryImage(uri: Uri) {
         val intent =
             Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "image/jpeg")
+                // Rawr 17U fork: the newest capture can be a video (GalleryMediaStore.findLatestRawrMedia).
+                val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+                setDataAndType(uri, if (type?.startsWith("video/") == true) type else "image/jpeg")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         try {
@@ -536,6 +539,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         captureViewModel.foreground.resume(this)
         captureViewModel.setUiPresentationActive(true)
+        // Rawr 17U fork: full screen (Settings > Display & Control): no status bar on the capture screen; a swipe
+        // from the top shows it for a moment.
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).let { bars ->
+            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            val status = androidx.core.view.WindowInsetsCompat.Type.statusBars()
+            if (com.rawr.camera.ui.CaptureFullscreenSettings.fullscreen) bars.hide(status) else bars.show(status)
+        }
         ringStart()
     }
 
@@ -787,7 +797,8 @@ class MainActivity : ComponentActivity() {
         val recording = captureViewModel.recording.state.value.recording
         // While recording only a recording built to follow the zoom (Zoom while recording) takes it.
         return com.rawr.camera.settings.model.DigitalZoomSettings.enabled.value && !rawVideo &&
-            (!recording || com.rawr.camera.integration.GripSettings.liveVideoZoom)
+            (!recording || com.rawr.camera.integration.GripSettings.liveVideoZoom ||
+                com.rawr.camera.settings.model.DigitalZoomSettings.whileRecording.value)
     }
 
     private fun gripStockZoom(factor: Double) {

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.platform.testTag
@@ -459,12 +460,16 @@ internal fun ViewfinderQuickPanel(
                 // The chosen tab is scrolled into view (the eye opens on MONITOR, past the first tabs).
                 val tabScroll = rememberScrollState()
                 var shownTabX by remember { mutableIntStateOf(-1) }
+                var tabsViewport by remember { mutableIntStateOf(0) }
                 val tabMarginPx = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }
-                androidx.compose.runtime.LaunchedEffect(shown, shownTabX) {
-                    if (shownTabX >= 0) tabScroll.animateScrollTo((shownTabX - tabMarginPx).coerceAtLeast(0))
+                // Scrolled only as far as needed for the chosen tab's end to show (avoids scrolling the close button out).
+                androidx.compose.runtime.LaunchedEffect(shown, shownTabX, tabsViewport) {
+                    if (shownTabX >= 0 && tabsViewport > 0) {
+                        tabScroll.animateScrollTo((shownTabX + tabMarginPx * 2 - tabsViewport).coerceAtLeast(0))
+                    }
                 }
                 Row(
-                    Modifier.horizontalScroll(tabScroll),
+                    Modifier.onSizeChanged { tabsViewport = it.width }.horizontalScroll(tabScroll),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
