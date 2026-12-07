@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawr.camera.architecture.CaptureQuickEvent
+import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.HighlightQuickMode
 import com.rawr.camera.model.HIGHLIGHT_THRESHOLD_DEFAULT
 import com.rawr.camera.model.ViewfinderQuickState
@@ -78,6 +79,7 @@ import com.rawr.camera.ui.icons.rounded.MonitorHeart
 import com.rawr.camera.ui.icons.rounded.RestartAlt
 import com.rawr.camera.ui.icons.rounded.Tonality
 import com.rawr.camera.ui.icons.rounded.Tune
+import com.rawr.camera.ui.icons.rounded.Videocam
 
 private val LocalQuickSheet = staticCompositionLocalOf { false }
 
@@ -347,6 +349,14 @@ private fun RawrMetering.railLabel(): String = when (this) {
     RawrMetering.Average -> "AVG"
     RawrMetering.Highlight -> "HIGH"
 }
+
+/** Last gyro stabilisation mode picked from the capture screen (-1 = read saved preference). */
+internal object CaptureQuickStabilizerState {
+    var mode by mutableIntStateOf(-1)
+}
+
+private const val HELP_STAB =
+    "Gyro stabilisation for video: Off, Standard, or Strong. Locked while recording."
 
 private const val HELP_METERING =
     "Metering: how Rawr AE reads the scene. Matrix weighs the whole frame, Centre favours the middle, " +
@@ -686,6 +696,34 @@ internal fun ViewfinderQuickPanel(
                         ) { onEvent(CaptureQuickEvent.ToggleOwnLook) }
                     }
                     QuickSheetTab.Monitor -> {
+                        if (state.captureMode == CaptureMode.Video) {
+                            val stabContext = androidx.compose.ui.platform.LocalContext.current
+                            var savedStab by remember {
+                                mutableIntStateOf(com.rawr.camera.video.StabilizerSensor.mode(stabContext))
+                            }
+                            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                                savedStab = com.rawr.camera.video.StabilizerSensor.mode(stabContext)
+                                CaptureQuickStabilizerState.mode = -1
+                                onPauseOrDispose { }
+                            }
+                            val stab = if (CaptureQuickStabilizerState.mode >= 0) CaptureQuickStabilizerState.mode else savedStab
+                            val stabLabel = listOf("Off", "Std", "Strong")[stab.coerceIn(0, 2)]
+                            RailChip(
+                                value = stabLabel,
+                                label = "Stab",
+                                active = stab > 0,
+                                enabled = enabled,
+                                description = "Gyro stabilisation $stabLabel. Tap for Off, Standard, or Strong.",
+                                tag = CaptureTestTags.monitorArm("stab"),
+                                width = chipWidth,
+                                help = HELP_STAB,
+                                icon = Icons.Rounded.Videocam
+                            ) {
+                                val next = (stab + 1) % 3
+                                com.rawr.camera.video.StabilizerSensor.setMode(stabContext, next)
+                                CaptureQuickStabilizerState.mode = next
+                            }
+                        }
                         // Same actions as Ed's MONITORING panel (MonitorPanel.kt), as Material 3 Quick-Settings pills.
                         // Rawr 17U fork: PEAKING has three states - OFF, FOCUS (while focusing, as before), ALWAYS.
                         run {
