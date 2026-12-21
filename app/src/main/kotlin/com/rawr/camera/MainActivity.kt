@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
         com.rawr.camera.model.ComparisonLensSwitch.load(this)  // Rawr 17U fork: 1x 50>25, Tele 200>50 / 200>25 opt-in
         com.rawr.camera.lofic.LoficDngFormat.load(this)
         com.rawr.camera.ui.CaptureFullscreenSettings.load(this)
+        com.rawr.camera.ui.DockLayout.load(this)
         // Rawr 17U fork: the "1x LOFIC" lens says when the X17U LOFIC RAW module is not active.
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {

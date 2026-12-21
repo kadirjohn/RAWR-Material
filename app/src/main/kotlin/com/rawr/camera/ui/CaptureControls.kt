@@ -193,7 +193,7 @@ internal fun CaptureControls(
                 // recording time left, then the sound meter, the record button and LOOK. The PHOTO / VIDEO strip
                 // sits lower, the spare length around the shutter row.
                 val openGateVideo = isVideo && openGatePanel
-                if (!isVideo) {
+                if (!isVideo && !DockLayout.on) {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -238,7 +238,9 @@ internal fun CaptureControls(
                         Shutter(dispatch = dispatch, modifier = Modifier, countingDown = state.selfTimerRemainingMs != null,
                             longExposure = state.longExposure)
                     }
-                    if (isVideo) {
+                    if (DockLayout.on) {
+                        DockFnButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                    } else if (isVideo) {
                         if (com.rawr.camera.video.FrontPip.buttonEnabled) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -300,10 +302,12 @@ internal fun CaptureControls(
                                 onLongClick = onOpenRenderer,
                                 modifier = Modifier.graphicsLayer { alpha = if (isVideo) selectorsAlpha else 1f },
                                 size = 48.dp,
-                                showCaption = true
+                                showCaption = !DockLayout.rowActive
                             )
                         }
-                        LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                        if (!DockLayout.rowActive) {
+                            LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                        }
                     }
                 }
                 AnimatedContent(
@@ -331,7 +335,9 @@ internal fun CaptureControls(
                     }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (!isVideo) {
+                    if (DockLayout.rowActive) {
+                        DockFnButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
+                    } else if (!isVideo) {
                         PhotoLookToggles(state, dispatch, onOpenFilmSimSettings, onOpenMultiframeSettings)
                     } else {
                         // Rawr 17U fork: the front camera in the video (Settings > Video > Front camera).
