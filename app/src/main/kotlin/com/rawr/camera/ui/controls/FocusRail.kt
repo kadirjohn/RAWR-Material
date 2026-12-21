@@ -20,6 +20,7 @@ import com.rawr.camera.model.*
 import com.rawr.camera.ui.CaptureDimens
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.LocalCaptureHaptics
+import com.rawr.camera.ui.detentSpring
 
 /**
  * Manual-focus rail using the exact same reference-rail visuals as the
@@ -61,7 +62,7 @@ internal fun MfExposureScrub(
     var lastAnchor by remember { mutableStateOf<FocusAnchor?>(null) }
     val animatedTrackOffsetPx by animateFloatAsState(
         targetValue = if (dragging) rawTrackOffsetPx else 0f,
-        animationSpec = if (dragging) snap() else spring(dampingRatio = .78f, stiffness = 720f),
+        animationSpec = if (dragging) snap() else detentSpring(),
         label = "mf-track-snap"
     )
     // Same inverted presentation as the exposure rails: dragging right moves toward

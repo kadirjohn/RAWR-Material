@@ -213,8 +213,8 @@ internal fun MemTrayView(
     AnimatedVisibility(
         visible = active,
         modifier = modifier,
-        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 4 },
-        exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { it / 3 }
+        enter = fadeIn(tween(140)) + slideInVertically(panelSpring()) { it / 3 },
+        exit = fadeOut(tween(100)) + slideOutVertically(panelSpring()) { it / 3 }
     ) {
         MemTrayContent(
             state = state,
@@ -288,6 +288,11 @@ private fun MemTrayContent(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.8.sp,
                     maxLines = 1
+                )
+                Box(
+                    Modifier
+                        .size(width = 24.dp, height = 3.dp)
+                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.32f), CircleShape)
                 )
                 Text(
                     tr("TAP APPLIES · HOLD SAVES"),
@@ -367,6 +372,8 @@ private fun MemTrayContent(
     menuFor?.let { i ->
         AlertDialog(
             onDismissRequest = { menuFor = null },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(24.dp),
             title = { Text(tr("MEM ${i + 1}" + (MemSlots.slots[i]?.name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))) },
             text = {
                 Column {
@@ -390,6 +397,8 @@ private fun MemTrayContent(
         var text by remember(i) { mutableStateOf(MemSlots.slots[i]?.name.orEmpty()) }
         AlertDialog(
             onDismissRequest = { renameFor = null },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(24.dp),
             title = { Text(tr("Name MEM ${i + 1}")) },
             text = {
                 OutlinedTextField(

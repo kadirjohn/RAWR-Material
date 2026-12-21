@@ -13,8 +13,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
@@ -297,7 +300,7 @@ internal fun PhysicalCaptureLayout(
     LaunchedEffect(drag, topOpen) {
         if (drag != null) {
             if (drawerHeightPx > 0) openFraction.snapTo((drag / drawerHeightPx).coerceIn(0f, 1f))
-        } else openFraction.animateTo(if (topOpen) 1f else 0f, tween(220))
+        } else openFraction.animateTo(if (topOpen) 1f else 0f, panelSpring())
     }
     // The shifts are read in layout (offset lambdas) and through derived flags, never in composition: they change
     // every frame while a drawer slides, and recomposing the whole screen and every drawer page per frame hitches.
@@ -358,9 +361,14 @@ internal fun PhysicalCaptureLayout(
         // The drop zone shows there while customizing, so the viewfinder visibly takes rows.
         val keepClear = maxOf(floating, DropZoneReserve)
         val customizeExtra by animateDpAsState(
-            (photoFrame.height - keepClear - maxDrawerHeight).coerceIn(0.dp, 200.dp), tween(220), label = "customize height"
+            (photoFrame.height - keepClear - maxDrawerHeight).coerceIn(0.dp, 200.dp), panelSpring(), label = "customize height"
         )
 
+        val scheme = MaterialTheme.colorScheme
+        val bodyBg = scheme.background
+        val stripBg = scheme.surfaceContainerLowest
+        val stripDivider = scheme.outlineVariant
+        val scrimColor = scheme.scrim.copy(alpha = .32f)
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             // Minimal keeps the bar's height so the viewfinder never moves.
             if (minimal) Spacer(Modifier.fillMaxWidth().height(CaptureDimens.EdTopBarHeight))
@@ -370,7 +378,7 @@ internal fun PhysicalCaptureLayout(
                 onOpenAspect = { openAspectPanel() },
                 controlsEnabled = !panelVisible && !editing
             )
-            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().background(Color.Black)) {
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().background(bodyBg)) {
                 val contentPosition = Modifier.offset { IntOffset(0, bodyShift()) }
                 val bodySemantics = if (panelVisible && !editing) Modifier.semantics { hideFromAccessibility() } else Modifier
                 Box(Modifier.fillMaxSize().then(contentPosition).then(bodySemantics)) {
@@ -485,7 +493,7 @@ internal fun PhysicalCaptureLayout(
                 }
                 if ((topOpen && !editing) || bodyShifted) {
                     Box(
-                        Modifier.matchParentSize().background(Color.Black.copy(alpha = .28f))
+                        Modifier.matchParentSize().background(scrimColor)
                             .then(if (topOpen) Modifier.verticalSwipe(false) { closeDrawers() } else Modifier)
                             .captureClickable(
                                 shape = RectangleShape,
@@ -498,9 +506,10 @@ internal fun PhysicalCaptureLayout(
                 if (comparingLook) {
                     // So it is obvious the preview is showing the look without your changes.
                     Box(Modifier.align(Alignment.TopCenter).padding(top = 12.dp).testTag(CaptureTestTags.panelItem("look_compare_badge"))
-                        .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(14.dp))
+                        .background(scheme.surfaceContainerHighest.copy(alpha = .86f), RoundedCornerShape(16.dp))
+                        .border(1.dp, stripDivider, RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) { CaptureText("Before", LabelColor, size = 12, emphasized = true, overPreview = true) }
+                    ) { CaptureText("Before", labelColor(), size = 12, emphasized = true, overPreview = true) }
                 }
                 if (bottomOpen) {
                     // Like the top drawer's scrim, but clear, so the look being edited stays visible: a tap or a
@@ -517,8 +526,8 @@ internal fun PhysicalCaptureLayout(
                     androidx.compose.animation.AnimatedVisibility(
                         visible = bottomOpen && arrangement.bottomDrawer.isNotEmpty(),
                         modifier = Modifier.align(Alignment.BottomCenter),
-                        enter = slideInVertically(tween(220)) { it },
-                        exit = slideOutVertically(tween(220)) { it }
+                        enter = slideInVertically(panelSpring()) { it },
+                        exit = slideOutVertically(panelSpring()) { it }
                     ) {
                         UserFontScale {
                             CaptureDrawer(
@@ -554,7 +563,10 @@ internal fun PhysicalCaptureLayout(
             }
             if (arrangement.monitorStrip) Box(
                 Modifier.fillMaxWidth().height(CaptureDimens.EdMonitorHeight)
-                    .background(Color.Black)
+                    .background(stripBg)
+                    .drawBehind {
+                        drawLine(stripDivider, Offset(0f, 0.5.dp.toPx()), Offset(size.width, 0.5.dp.toPx()), strokeWidth = 1.dp.toPx())
+                    }
             ) {
                 if (isVideo && videoControls.recording) VideoTimingMonitor(videoControls, showAudioMeter = false)
                 else if (!minimal) monitor()
@@ -588,14 +600,19 @@ private fun Modifier.viewfinderFrame(videoBleed: Boolean, photoWidth: Dp): Modif
 /** Where a tray row dropped to float over the viewfinder lands: an outline along the bottom, filled when the row is over it. */
 @Composable
 private fun ViewfinderDropZone(carrying: Boolean, active: Boolean, modifier: Modifier) {
-    val accent = CaptureColors.Accent
+    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).height(72.dp)
-            .background(accent.copy(alpha = if (active) .28f else if (carrying) .10f else .05f), RoundedCornerShape(12.dp))
-            .border(1.5.dp, accent.copy(alpha = if (active) .9f else if (carrying) .45f else .22f), RoundedCornerShape(12.dp)),
+            .background(accent.copy(alpha = if (active) .28f else if (carrying) .12f else .06f), shape)
+            .border(1.5.dp, accent.copy(alpha = if (active) .92f else if (carrying) .50f else .24f), shape),
         contentAlignment = Alignment.Center
     ) {
-        CaptureText(if (carrying) "Drop to float over the viewfinder" else "Drag a row up here to float it", if (active) LabelColor else MutedLabelColor, overPreview = true)
+        CaptureText(
+            if (carrying) "Drop to float over the viewfinder" else "Drag a row up here to float it",
+            if (active) labelColor() else mutedLabelColor(),
+            overPreview = true
+        )
     }
 }
 

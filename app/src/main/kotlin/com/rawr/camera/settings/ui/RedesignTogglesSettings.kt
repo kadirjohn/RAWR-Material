@@ -58,6 +58,7 @@ import com.rawr.camera.settings.architecture.OpenSection
 import com.rawr.camera.settings.architecture.SettingsDispatch
 import com.rawr.camera.settings.model.RedesignControlSettings
 import com.rawr.camera.settings.model.SettingsSection
+import com.rawr.camera.ui.ApplyWindowPeakRefreshRate
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.rounded.Tune
 import kotlin.math.PI
@@ -124,6 +125,7 @@ internal fun RedesignCameraControlsSettings() {
             contentColor = MaterialTheme.colorScheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
+            ApplyWindowPeakRefreshRate()
             CameraControlGestureDemoSheetContent(
                 demo = demo,
                 onDismiss = { activeDemo = null }

@@ -66,10 +66,18 @@ fun CaptureRoute(
         )
     }
     // Read only by the controls that show them (Original / Ed's screen), so a camera result does not recompose the screen.
-    val liveFlow = androidx.compose.runtime.remember(controller) {
-        controller.state.map { it.liveReadouts() }.distinctUntilChanged()
+    // Skip collecting entirely in Classic / Studio / Minimal (which read LocalLiveTelemetrySource instead).
+    val live: androidx.compose.runtime.State<LiveReadouts>? = if (edUi) {
+        val liveFlow = androidx.compose.runtime.remember(controller) {
+            controller.state.map { it.liveReadouts() }.distinctUntilChanged()
+        }
+        val initialLive = androidx.compose.runtime.remember(controller) {
+            controller.state.value.liveReadouts()
+        }
+        liveFlow.collectAsStateWithLifecycle(initialLive)
+    } else {
+        null
     }
-    val live = liveFlow.collectAsStateWithLifecycle(controller.state.value.liveReadouts())
     val monitor: @Composable () -> Unit = androidx.compose.runtime.remember(controller) {
         {
             val monitorFlow = androidx.compose.runtime.remember(controller) {

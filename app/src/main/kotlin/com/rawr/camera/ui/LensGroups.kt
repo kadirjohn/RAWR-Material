@@ -443,6 +443,7 @@ internal fun LensGroupSelector(
                             expandedGroup = null
                         }
                     ) {
+                        ApplyWindowPeakRefreshRate()
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isTargetOpen,
                             enter = fadeIn(tween(150)) +

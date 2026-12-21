@@ -77,6 +77,7 @@ internal fun ChoiceMenu(open: Boolean, onDismiss: () -> Unit, title: String, ite
             onDismissRequest = onDismiss,
             properties = PopupProperties(focusable = true)
         ) {
+            ApplyWindowPeakRefreshRate()
             val maxAlong = LocalConfiguration.current.screenWidthDp.dp - 24.dp
             Surface(
                 modifier = Modifier.uprightPanelInLandscape(orientation),
@@ -149,6 +150,7 @@ internal fun ChoiceMenu(open: Boolean, onDismiss: () -> Unit, title: String, ite
             shape = RoundedCornerShape(18.dp),
             containerColor = colorScheme.surfaceContainerHigh
         ) {
+            ApplyWindowPeakRefreshRate()
             Text(
                 tr(title),
                 color = colorScheme.onSurfaceVariant,

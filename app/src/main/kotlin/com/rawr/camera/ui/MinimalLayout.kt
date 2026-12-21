@@ -2,6 +2,7 @@ package com.rawr.camera.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -38,24 +41,44 @@ internal fun MinimalTopHandle() {
     val open = DockLayout.topOpen
     LaunchedEffect(DockLayout.fnOpen) { if (DockLayout.fnOpen) DockLayout.topOpen = false }
     var drag by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val handleBg by animateColorAsState(
+        targetValue = if (open) colorScheme.surfaceContainerLow.copy(alpha = 0.94f) else colorScheme.background,
+        animationSpec = captureColorSpec(),
+        label = "minimalHandleBg"
+    )
     val pillWidth by animateDpAsState(
-        targetValue = if (open) 48.dp else 36.dp,
+        targetValue = when {
+            dragging -> 54.dp
+            open -> 48.dp
+            else -> 36.dp
+        },
         animationSpec = expressiveSpatialSpring(),
         label = "minimalHandleWidth"
     )
     val pillColor by animateColorAsState(
-        targetValue = if (open) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+        targetValue = when {
+            open -> colorScheme.primary
+            dragging -> colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+            else -> colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
+        },
         animationSpec = captureColorSpec(),
         label = "minimalHandleColor"
+    )
+    val pullOffset by animateFloatAsState(
+        targetValue = (drag * 0.16f).coerceIn(-4f, 5f),
+        animationSpec = expressiveFastSpring(),
+        label = "minimalHandleOffset"
     )
     Box(
         Modifier
             .fillMaxWidth()
-            .height(22.dp)
-            .background(colorScheme.background)
+            .height(24.dp)
+            .background(handleBg)
             .testTag("minimal_top_handle")
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
+                    onDragStart = { dragging = true },
                     onDragEnd = {
                         val shouldOpen = drag > 16.dp.toPx()
                         val shouldClose = drag < -16.dp.toPx()
@@ -64,15 +87,19 @@ internal fun MinimalTopHandle() {
                             DockLayout.topOpen = shouldOpen
                         }
                         drag = 0f
+                        dragging = false
                     },
-                    onDragCancel = { drag = 0f },
+                    onDragCancel = {
+                        drag = 0f
+                        dragging = false
+                    },
                     onVerticalDrag = { change, amount ->
                         change.consume()
                         drag += amount
                     }
                 )
             }
-            .captureClickable(shape = RoundedCornerShape(11.dp), pressedScale = 0.96f) {
+            .captureClickable(shape = RoundedCornerShape(12.dp), pressedScale = 0.96f) {
                 haptics.selection()
                 DockLayout.topOpen = !DockLayout.topOpen
             }
@@ -81,6 +108,7 @@ internal fun MinimalTopHandle() {
     ) {
         Box(
             Modifier
+                .graphicsLayer { translationY = pullOffset }
                 .size(width = pillWidth, height = 4.dp)
                 .background(pillColor, CircleShape)
         )

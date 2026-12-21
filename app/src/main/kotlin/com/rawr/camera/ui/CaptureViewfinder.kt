@@ -552,7 +552,14 @@ internal fun CaptureViewfinder(
                 }
             } else {
                 val bottom = if (bottomSlotInside) with(density) { bottomStackPx.toDp() } else 0.dp
-                ruler(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom))
+                val fnLift by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (DockLayout.rowActive && DockLayout.fnOpen && !DockLayout.side) {
+                        CaptureDimens.TopBarHeight + 4.dp
+                    } else 0.dp,
+                    animationSpec = panelSpring(),
+                    label = "dockFnRulerLift"
+                )
+                ruler(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom + fnLift))
             }
         }
 

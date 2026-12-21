@@ -96,6 +96,7 @@ internal fun LookModalBottomSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() },
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = onBackIntercept == null)
     ) {
+        ApplyWindowPeakRefreshRate()
         if (onBackIntercept != null) {
             BackHandler {
                 if (!onBackIntercept()) dismissAnimated()

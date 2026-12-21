@@ -131,6 +131,7 @@ class SettingsActivity : ComponentActivity() {
         com.rawr.camera.i18n.I18n.init(this) // Rawr 17U fork: UI language
         com.rawr.camera.integration.GripSettings.load(this) // Rawr 17U fork: Photography Kit page
         com.rawr.camera.video.VideoCodecSettings.load(this) // Rawr 17U fork: Video > Codec
+        com.rawr.camera.ui.DockLayout.load(this) // Rawr 17U fork: Dock layout state
         backupExportSelection.restore(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

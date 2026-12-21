@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.rounded.Image as GalleryIcon
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -68,7 +69,12 @@ import com.rawr.camera.ui.ToggleKey
 import com.rawr.camera.ui.CaptureColors
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.LocalCaptureHaptics
+import com.rawr.camera.ui.animatePhotoBoothPop
+import com.rawr.camera.ui.captureColorSpec
 import com.rawr.camera.ui.captureCombinedClickable
+import com.rawr.camera.ui.expressiveFastSpring
+import com.rawr.camera.ui.expressiveSpatialSpring
+import com.rawr.camera.ui.mutedLabelColor
 
 @Composable
 internal fun MultiframeToggle(
@@ -149,13 +155,13 @@ internal fun Shutter(
     }
     var pressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) .94f else 1f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (pressed) .90f else 1f,
+        animationSpec = if (pressed) expressiveFastSpring() else expressiveSpatialSpring(),
         label = "shutterPressScale"
     )
     val pressAlpha by animateFloatAsState(
-        targetValue = if (pressed) .6f else 1f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (pressed) .88f else 1f,
+        animationSpec = if (pressed) expressiveFastSpring() else expressiveSpatialSpring(),
         label = "shutterPressAlpha"
     )
     Box(
@@ -181,7 +187,7 @@ internal fun Shutter(
                     try {
                         haptics.capture()
                         dispatch(TriggerCapture)
-                        tryAwaitRelease()
+                        if (tryAwaitRelease()) haptics.shutterTouch()
                     } finally {
                         pressed = false
                     }
@@ -283,27 +289,28 @@ internal fun Thumbnail(
             state.pendingCaptures.any {
                 it.phase == CaptureSavePhase.DngSaved || it.phase == CaptureSavePhase.JpegSaved
             }
+    val scheme = MaterialTheme.colorScheme
     // Smooth state transitions: border color/width animate, glow overlays crossfade.
     val borderColor by animateColorAsState(
         targetValue =
             when {
-                hasFailed -> CaptureColors.Danger
+                hasFailed -> scheme.error
                 isSaved -> CaptureColors.Success
-                isProcessing -> CaptureColors.Line.copy(alpha = .35f)
-                imageUri != null -> CaptureColors.Line
-                else -> Color.Transparent
+                isProcessing -> scheme.primary.copy(alpha = .45f)
+                imageUri != null -> scheme.outlineVariant
+                else -> scheme.outlineVariant.copy(alpha = .5f)
             },
-        animationSpec = tween<Color>(durationMillis = 250),
+        animationSpec = captureColorSpec(),
         label = "thumbnailBorderColor"
     )
     val borderWidth by animateDpAsState(
         targetValue = if (hasFailed || isProcessing || isSaved) 2.dp else 1.dp,
-        animationSpec = tween<Dp>(durationMillis = 250),
+        animationSpec = expressiveFastSpring(),
         label = "thumbnailBorderWidth"
     )
 
     Box(
-        modifier.size(UtilitySize),
+        modifier.size(UtilitySize).animatePhotoBoothPop(imageUri),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -311,7 +318,7 @@ internal fun Thumbnail(
                 .fillMaxSize()
                 .testTag(CaptureTestTags.THUMBNAIL)
                 .clip(shape)
-                .background(CaptureColors.KeyFill, shape)
+                .background(scheme.surfaceContainerHigh, shape)
                 .border(width = borderWidth, color = borderColor, shape = shape)
                 .captureCombinedClickable(shape = shape, enabled = enabled, onClick = { if (imageUri != null) onClick() }, onLongClickLabel = "Open Renderer", onLongClick = onLongClick)
                 .semantics {
@@ -339,7 +346,7 @@ internal fun Thumbnail(
                 Icon(
                     Icons.Rounded.GalleryIcon,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = .62f),
+                    tint = mutedLabelColor(),
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -372,8 +379,10 @@ internal fun Thumbnail(
  */
 @Composable
 private fun ThumbnailProcessingGlow(cornerRadius: Dp) {
-    val accent = CaptureColors.Accent
+    val scheme = MaterialTheme.colorScheme
+    val accent = scheme.primary
     val accentSoft = CaptureColors.AccentSoft
+    val baseLine = scheme.outlineVariant
     val transition = rememberInfiniteTransition(label = "thumbnailProcessing")
     // Phase target is set per-frame from the measured perimeter (see below),
     // so seed the animation with a 0..1 progress and scale it in draw.
@@ -399,24 +408,16 @@ private fun ThumbnailProcessingGlow(cornerRadius: Dp) {
                 val segment = perimeter * .28f
                 val phase = progress * perimeter
                 val march = PathEffect.dashPathEffect(floatArrayOf(segment, perimeter - segment), phase)
-                val glowMarch =
-                    PathEffect.dashPathEffect(floatArrayOf(segment, perimeter - segment), phase)
-                // Static dim base + soft halo keep the full outline visible.
+                // Dim tonal base + traveling halo + crisp core (3 cheap strokes).
                 drawPath(
                     path = path,
-                    color = CaptureColors.Line.copy(alpha = .35f),
-                    style = Stroke(width = 2.dp.toPx())
+                    color = baseLine,
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
                 drawPath(
                     path = path,
-                    color = accent.copy(alpha = .22f),
-                    style = Stroke(width = 5.dp.toPx())
-                )
-                // Traveling glow tail, then the bright core on top.
-                drawPath(
-                    path = path,
-                    color = accent.copy(alpha = .45f),
-                    style = Stroke(width = 5.dp.toPx(), pathEffect = glowMarch, cap = StrokeCap.Round)
+                    color = accent.copy(alpha = .35f),
+                    style = Stroke(width = 4.5.dp.toPx(), pathEffect = march, cap = StrokeCap.Round)
                 )
                 drawPath(
                     path = path,

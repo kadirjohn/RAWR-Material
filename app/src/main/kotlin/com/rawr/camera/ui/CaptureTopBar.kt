@@ -1,7 +1,14 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,13 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -176,43 +178,15 @@ internal fun CaptureTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Left zone: mode-specific M3 Expressive tonal pill buttons (edge-faded horizontal scroll).
-        Row(
-            Modifier
-                .weight(1f)
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    val fadePx = 18.dp.toPx()
-                    if (pillScroll.canScrollForward && size.width > fadePx) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Black, Color.Transparent),
-                                startX = size.width - fadePx,
-                                endX = size.width
-                            ),
-                            topLeft = Offset(size.width - fadePx, 0f),
-                            size = Size(fadePx, size.height),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-                    if (pillScroll.canScrollBackward && size.width > fadePx) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, Color.Black),
-                                startX = 0f,
-                                endX = fadePx
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(fadePx, size.height),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-                }
-                .horizontalScroll(pillScroll),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // Left zone: mode-specific M3 Expressive tonal pill buttons (cheap edge-scrim horizontal scroll, zero offscreen DstIn pass).
+        Box(Modifier.weight(1f)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(pillScroll),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             if (state.captureMode == CaptureMode.Video) {
                 val rawCodec = VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw
                 val shownResolution = if (rawCodec) VideoResolutionMode.OPEN_GATE else state.videoResolution
@@ -353,6 +327,33 @@ internal fun CaptureTopBar(
                 DockDcp.current?.takeIf { it.profiles.isNotEmpty() }?.let { dcp ->
                     DcpTopBarPill(dcp = dcp, orientation = o)
                 }
+            }
+            }
+            if (pillScroll.canScrollBackward) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .width(20.dp)
+                        .height(44.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(resolvedBg, resolvedBg.copy(alpha = 0f))
+                            )
+                        )
+                )
+            }
+            if (pillScroll.canScrollForward) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(20.dp)
+                        .height(44.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(resolvedBg.copy(alpha = 0f), resolvedBg)
+                            )
+                        )
+                )
             }
         }
 
@@ -1314,9 +1315,17 @@ private fun DockCaptureTopBar(
         }
     }
     val colorScheme = MaterialTheme.colorScheme
+    val dockColors = rememberDockTonalColors()
     val relief = DockLayout.relief
     val dockReversed = state.orientation == Orientation.Landscape && DeviceLandscapeSide.turnDegrees == 90f
+    val isFnBar = dockPart == 2
+    val barShape = when {
+        isFnBar -> RoundedCornerShape(if (relief) 16.dp else 12.dp)
+        turned -> RoundedCornerShape(if (relief) 16.dp else 10.dp)
+        else -> RectangleShape
+    }
     val resolvedBg = if (background != Color.Unspecified) background
+    else if (isFnBar) colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
     else if (turned) colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
     else colorScheme.background
 
@@ -1327,13 +1336,17 @@ private fun DockCaptureTopBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(
-                    resolvedBg,
-                    if (turned) RoundedCornerShape(if (relief) 16.dp else 10.dp) else RectangleShape
+                .background(resolvedBg, barShape)
+                .then(
+                    if (isFnBar) {
+                        Modifier.border(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.36f), barShape)
+                    } else {
+                        Modifier
+                    }
                 )
                 .height(CaptureDimens.TopBarHeight)
                 .then(if (relief) Modifier.padding(horizontal = 4.dp) else Modifier)
-                .dockRow()
+                .dockRow(dockColors)
                 .occupies(if (dockPart == 1) "top" else "fn"),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1474,6 +1487,17 @@ private fun DockCaptureTopBar(
                 cell("file") {
                     val dngOnly = state.capabilities.dngOnly
                     val format = CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, dngOnly)
+                    val (fmtBg, fmtFg, fmtBorder) = when (format) {
+                        CaptureOutputFormat.DngAndJpeg -> Triple(
+                            Color(0xFF153D29), Color(0xFF9BF0BE), Color(0xFF39A96B).copy(alpha = 0.42f)
+                        )
+                        CaptureOutputFormat.Dng -> Triple(
+                            Color(0xFF3F3110), Color(0xFFFFDF8E), Color(0xFFD9A441).copy(alpha = 0.42f)
+                        )
+                        CaptureOutputFormat.Jpeg -> Triple(
+                            Color(0xFF5A1520), Color(0xFFFFD5D9), Color(0xFFE05263).copy(alpha = 0.42f)
+                        )
+                    }
                     var fileOpen by remember { mutableStateOf(false) }
                     val fileChoices = {
                         CaptureOutputFormat.entries.map { f ->
@@ -1499,7 +1523,16 @@ private fun DockCaptureTopBar(
                             orientation = o,
                             testTag = CaptureTestTags.TOPBAR_JPEG,
                             description = if (dngOnly) "Output format: DNG only on this lens"
-                            else "Output format: ${format.label}. Tap to choose"
+                            else "Output format: ${format.label}. Tap to choose",
+                            containerColorOverride = if (relief) {
+                                if (dngOnly) fmtBg.copy(alpha = 0.55f) else fmtBg
+                            } else null,
+                            contentColorOverride = if (dngOnly) fmtFg.copy(alpha = 0.58f) else fmtFg,
+                            labelColorOverride = if (dngOnly) fmtFg.copy(alpha = 0.45f) else fmtFg.copy(alpha = 0.72f),
+                            borderColorOverride = if (relief) {
+                                if (dngOnly) fmtBorder.copy(alpha = 0.25f) else fmtBorder
+                            } else null,
+                            indicatorColorOverride = if (dngOnly) fmtFg.copy(alpha = 0.4f) else fmtFg
                         ) {
                             haptics.selection()
                             if (openChoices("file_format", "FILE", fileChoices())) fileOpen = true
@@ -1530,10 +1563,19 @@ private fun DockCaptureTopBar(
                     val intervalOn by com.rawr.camera.burst.BurstDrive.intervalOn.collectAsState()
                     val bracketOn by com.rawr.camera.burst.BurstDrive.bracketOn.collectAsState()
                     val combineKind by com.rawr.camera.burst.BurstDrive.combineKind.collectAsState()
-                    DockToggleCell("DRIVE", if (!burstOn) "SINGLE" else if (combineKind != 0) com.rawr.camera.burst.CombineDrive.name(combineKind)
-                    else if (bracketOn) "BRACKET" else if (intervalOn) "INTERVAL" else "BURST", burstOn, o, onLongClick = {
-                        com.rawr.camera.burst.BurstViewerActivity.open(dockContext)
-                    }) {
+                    DockToggleCell(
+                        "DRIVE",
+                        if (!burstOn) "SINGLE" else if (combineKind != 0) com.rawr.camera.burst.CombineDrive.name(combineKind)
+                        else if (bracketOn) "BRACKET" else if (intervalOn) "INTERVAL" else "BURST",
+                        burstOn,
+                        o,
+                        containerColorOverride = if (relief && burstOn) colorScheme.secondaryContainer else null,
+                        contentColorOverride = if (burstOn) (if (relief) colorScheme.onSecondaryContainer else colorScheme.secondary) else null,
+                        indicatorColorOverride = if (burstOn) colorScheme.secondary else null,
+                        onLongClick = {
+                            com.rawr.camera.burst.BurstViewerActivity.open(dockContext)
+                        }
+                    ) {
                         val drive = com.rawr.camera.burst.BurstDrive
                         val current = drive.mode()
                         DockTray.toggle(DockTray.Spec("drive", "DRIVE", drive.MODES.map { m ->
@@ -1558,14 +1600,18 @@ private fun DockCaptureTopBar(
                     ) { dispatch(com.rawr.camera.architecture.ToggleFilmSim) }
                 }
                 cell("multif") {
+                    val mfActive = state.experimentalMultiframeEnabled
                     DockToggleCell(
                         "MULTI-F",
-                        if (!state.experimentalMultiframeEnabled) "OFF" else when (state.multiframeAlgorithm) {
+                        if (!mfActive) "OFF" else when (state.multiframeAlgorithm) {
                             com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusQuality -> "HDR+ Q"
                             com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusBracketed -> "HDR+ B"
                             com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture -> "REXTURE"
                         },
-                        state.experimentalMultiframeEnabled, o,
+                        mfActive, o,
+                        containerColorOverride = if (relief && mfActive) colorScheme.tertiaryContainer else null,
+                        contentColorOverride = if (mfActive) (if (relief) colorScheme.onTertiaryContainer else colorScheme.tertiary) else null,
+                        indicatorColorOverride = if (mfActive) colorScheme.tertiary else null,
                         onLongClick = {
                             dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.Multiframe))
                         }
@@ -1653,7 +1699,7 @@ private fun DockCaptureTopBar(
                     onOpenSettings()
                 }
             }
-            val slotModifier = if (relief) Modifier else Modifier.dockCell(false)
+            val slotModifier = if (relief) Modifier else Modifier.dockCell(false, dockColors)
             val shownCells = DockLayout.ordered(dockMode, dockRow, cells) { it.first }
             val shownIds = shownCells.map { it.first }
             shownCells.forEach { (id, content) ->
@@ -1666,12 +1712,12 @@ private fun DockCaptureTopBar(
                 }
             }
             if (dockPart == 2) {
-                if (DockLayout.editing) TopBarSlot {
+                if (DockLayout.editing) TopBarSlot(dockColors) {
                     DockToggleCell("RESET", "ALL", false, o, onLongClick = {}) {
                         DockLayout.reset(dockContext, dockMode, dockVideo)
                     }
                 }
-                TopBarSlot {
+                TopBarSlot(dockColors) {
                     DockToggleCell("EDIT", if (DockLayout.editing) "DONE" else "\u00B7\u00B7\u00B7", DockLayout.editing, o, onLongClick = {}) {
                         DockLayout.editing = !DockLayout.editing
                     }
@@ -1682,9 +1728,9 @@ private fun DockCaptureTopBar(
 }
 
 @Composable
-private fun RowScope.TopBarSlot(content: @Composable () -> Unit) {
+private fun RowScope.TopBarSlot(dockColors: DockTonalColors, content: @Composable () -> Unit) {
     Box(
-        Modifier.weight(1f).fillMaxHeight().then(if (DockLayout.relief) Modifier else Modifier.dockCell(false)),
+        Modifier.weight(1f).fillMaxHeight().then(if (DockLayout.relief) Modifier else Modifier.dockCell(false, dockColors)),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -1708,6 +1754,11 @@ private fun DockKeyButton(
     description: String,
     modifier: Modifier = Modifier,
     role: Role = Role.Button,
+    containerColorOverride: Color? = null,
+    contentColorOverride: Color? = null,
+    labelColorOverride: Color? = null,
+    borderColorOverride: Color? = null,
+    indicatorColorOverride: Color? = null,
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     extraSemantics: (SemanticsPropertyReceiver.() -> Unit)? = null,
@@ -1726,7 +1777,7 @@ private fun DockKeyButton(
     )
     val shape = if (relief) RoundedCornerShape(cornerRadius) else CaptureTextRippleShape
     val bgColor by animateColorAsState(
-        targetValue = when {
+        targetValue = containerColorOverride ?: when {
             !relief -> Color.Transparent
             !enabled -> colorScheme.surfaceContainer.copy(alpha = 0.55f)
             active -> colorScheme.primaryContainer
@@ -1736,7 +1787,7 @@ private fun DockKeyButton(
         label = "dockKeyBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = when {
+        targetValue = borderColorOverride ?: when {
             !relief -> Color.Transparent
             !enabled -> colorScheme.outlineVariant.copy(alpha = 0.45f)
             active -> colorScheme.primary.copy(alpha = 0.35f)
@@ -1744,6 +1795,11 @@ private fun DockKeyButton(
         },
         animationSpec = captureColorSpec(),
         label = "dockKeyBorder"
+    )
+    val indicatorColor by animateColorAsState(
+        targetValue = indicatorColorOverride ?: colorScheme.primary,
+        animationSpec = captureColorSpec(),
+        label = "dockKeyIndicatorColor"
     )
     val indicatorProgress by animateFloatAsState(
         targetValue = if (relief && active && enabled) 1f else 0f,
@@ -1792,16 +1848,25 @@ private fun DockKeyButton(
                         scaleX = indicatorProgress
                         alpha = indicatorProgress.coerceIn(0f, 1f)
                     }
-                    .background(colorScheme.primary, CircleShape)
+                    .background(indicatorColor, CircleShape)
             )
         }
-        DockFace(label, value, active, enabled, orientation)
+        DockFace(
+            label = label,
+            value = value,
+            active = active,
+            enabled = enabled,
+            orientation = orientation,
+            labelColorOverride = labelColorOverride,
+            valueColorOverride = contentColorOverride,
+            indicatorColorOverride = indicatorColorOverride
+        )
     }
 }
 
 /**
- * Rawr 17U fork, dock layout: an option's face - its name over its value, with M3E tonal colors in Relief mode
- * and classic accent dot/text in Flat mode.
+ * Rawr 17U fork, dock layout: an option's face - its name over its value, with M3E tonal colors in Relief mode,
+ * smooth animated value transitions, and classic accent dot/text in Flat mode.
  */
 @Composable
 private fun DockFace(
@@ -1809,37 +1874,42 @@ private fun DockFace(
     value: String,
     active: Boolean,
     enabled: Boolean,
-    orientation: Orientation
+    orientation: Orientation,
+    labelColorOverride: Color? = null,
+    valueColorOverride: Color? = null,
+    indicatorColorOverride: Color? = null
 ) {
     val relief = DockLayout.relief
     val colorScheme = MaterialTheme.colorScheme
+    val dockColors = rememberDockTonalColors()
     val turned = orientation == Orientation.Landscape
     val labelColor by animateColorAsState(
-        targetValue = when {
+        targetValue = labelColorOverride ?: when {
             relief && !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
             relief && active -> colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
             relief -> colorScheme.onSurfaceVariant
             active -> colorScheme.onSurface.copy(alpha = 0.80f)
-            else -> DockLayout.Label
+            else -> colorScheme.onSurfaceVariant
         },
         animationSpec = captureColorSpec(),
         label = "dockFaceLabel"
     )
     val valueColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> if (relief) colorScheme.onSurfaceVariant.copy(alpha = 0.42f) else colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+        targetValue = valueColorOverride ?: when {
+            !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
             relief && active -> colorScheme.onPrimaryContainer
             relief -> colorScheme.onSurface
-            active -> DockLayout.AccentText
-            else -> DockLayout.Idle
+            active -> colorScheme.primary
+            else -> colorScheme.onSurface.copy(alpha = 0.88f)
         },
         animationSpec = captureColorSpec(),
         label = "dockFaceValue"
     )
+    val dotColors = if (indicatorColorOverride != null) dockColors.copy(primary = indicatorColorOverride) else dockColors
     Column(
         Modifier
             .uprightInLandscape(orientation)
-            .then(if (!relief) Modifier.dockDot(active) else Modifier)
+            .then(if (!relief) Modifier.dockDot(active, dotColors) else Modifier)
             .padding(horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1855,39 +1925,50 @@ private fun DockFace(
             softWrap = false,
             overflow = TextOverflow.Clip
         )
-        val joined = !turned && value.count { it == '+' } == 1 && value.length > 5
-        val valueFontSize = if (turned) {
-            if (value.split(' ').maxOf { it.length } > 5) 8.5.sp else 10.5.sp
-        } else if (joined) {
-            9.5.sp
-        } else if (value.length > 8) {
-            9.sp
-        } else if (value.length > 5) {
-            10.sp
-        } else {
-            11.5.sp
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (slideInVertically(expressiveFastSpring()) { it / 2 } + fadeIn(tween(150))) togetherWith
+                    (slideOutVertically(tween(110)) { -it / 2 } + fadeOut(tween(100)))
+            },
+            contentAlignment = Alignment.Center,
+            label = "dockFaceValueAnim"
+        ) { currentVal ->
+            val joined = !turned && currentVal.count { it == '+' } == 1 && currentVal.length > 5
+            val valueFontSize = if (turned) {
+                if (currentVal.split(' ').maxOf { it.length } > 5) 8.5.sp else 10.5.sp
+            } else if (joined) {
+                if (currentVal.length >= 7) 7.8.sp else 8.8.sp
+            } else if (currentVal.length > 8) {
+                9.sp
+            } else if (currentVal.length > 5) {
+                10.sp
+            } else {
+                11.5.sp
+            }
+            val valueLineHeight = if (turned) 11.sp else 14.sp
+            Text(
+                if (joined) buildAnnotatedString {
+                    val (left, right) = currentVal.split('+')
+                    append(left)
+                    withStyle(SpanStyle(fontSize = 6.sp, color = labelColor)) { append("+") }
+                    append(right)
+                } else AnnotatedString(if (turned) tr(currentVal).replace(' ', '\n') else tr(currentVal)),
+                color = valueColor,
+                fontFamily = CaptureMono,
+                style = TextStyle(
+                    fontSize = valueFontSize,
+                    lineHeight = valueLineHeight,
+                    letterSpacing = if (joined) (-0.3).sp else 0.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = if (turned) 2 else 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
         }
-        val valueLineHeight = if (turned) 11.sp else 14.sp
-        Text(
-            if (joined) buildAnnotatedString {
-                val (left, right) = value.split('+')
-                append(left)
-                withStyle(SpanStyle(fontSize = 7.sp, color = labelColor)) { append("+") }
-                append(right)
-            } else AnnotatedString(if (turned) tr(value).replace(' ', '\n') else tr(value)),
-            color = valueColor,
-            fontFamily = CaptureMono,
-            style = TextStyle(
-                fontSize = valueFontSize,
-                lineHeight = valueLineHeight,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                fontFeatureSettings = "tnum"
-            ),
-            maxLines = if (turned) 2 else 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip
-        )
     }
 }
 
@@ -1898,6 +1979,9 @@ private fun DockToggleCell(
     value: String,
     active: Boolean,
     o: Orientation,
+    containerColorOverride: Color? = null,
+    contentColorOverride: Color? = null,
+    indicatorColorOverride: Color? = null,
     onLongClick: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -1910,6 +1994,9 @@ private fun DockToggleCell(
         orientation = o,
         testTag = "dock_cell_$label",
         description = "$label $value. Tap to switch, long press for settings.",
+        containerColorOverride = containerColorOverride,
+        contentColorOverride = contentColorOverride,
+        indicatorColorOverride = indicatorColorOverride,
         onLongClickLabel = "$label settings",
         onLongClick = {
             haptics.longPress()

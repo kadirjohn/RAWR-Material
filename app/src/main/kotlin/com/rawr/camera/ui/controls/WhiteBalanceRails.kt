@@ -3,7 +3,6 @@ package com.rawr.camera.ui.controls
 import com.rawr.camera.ui.withLiveReadouts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -31,6 +30,7 @@ import com.rawr.camera.model.WhiteBalanceMode
 import com.rawr.camera.ui.CaptureDimens
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.LocalCaptureHaptics
+import com.rawr.camera.ui.detentSpring
 
 /** White balance: the HAL presets offered in the palette, and the manual temperature/tint rails. */
 internal fun whiteBalanceChoices(supported: Set<WhiteBalanceMode>): List<WhiteBalanceMode> =
@@ -135,7 +135,7 @@ private fun WbRail(
     var lastHapticBucket by remember { mutableIntStateOf(Math.floorDiv(value, detentEvery)) }
     val animatedTrackOffsetPx by animateFloatAsState(
         targetValue = if (dragging) rawTrackOffsetPx else 0f,
-        animationSpec = if (dragging) snap() else spring(dampingRatio = .78f, stiffness = 720f),
+        animationSpec = if (dragging) snap() else detentSpring(),
         label = "wb-track-snap"
     )
     // Backend truth arrives via snapshot; resync the gesture base when not

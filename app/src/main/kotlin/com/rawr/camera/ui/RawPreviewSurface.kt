@@ -30,19 +30,25 @@ internal fun RawPreviewSurface(coordinator: RawPreviewCoordinator, modifier: Mod
     val cornerRadius = LocalViewfinderCornerRadius.current
     val cornerRadiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
     val view = remember { SurfaceView(context).apply { setZOrderOnTop(false) } }
-    fun votePreviewSurfacePeakHz() {
-        val surface = view.holder.surface
-        if (!surface.isValid) return
-        val rate = TouchRefreshBoost.peakHz(view)
-        runCatching {
-            surface.setFrameRate(
-                rate,
-                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-            )
-        }
-    }
     DisposableEffect(view, coordinator) {
+        var lastVotedSurface: Surface? = null
+        var lastVotedHz = 0f
+        fun votePreviewSurfacePeakHz() {
+            val surface = view.holder.surface
+            if (!surface.isValid) return
+            val rate = TouchRefreshBoost.peakHz(view)
+            if (surface === lastVotedSurface && rate == lastVotedHz) return
+            runCatching {
+                surface.setFrameRate(
+                    rate,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                )
+            }.onSuccess {
+                lastVotedSurface = surface
+                lastVotedHz = rate
+            }
+        }
         val callback =
             object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {

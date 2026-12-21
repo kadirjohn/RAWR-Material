@@ -1,5 +1,7 @@
 package com.rawr.camera.ui.drawers
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.outlined.ChevronLeft
 import androidx.compose.runtime.Composable
@@ -40,12 +43,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rawr.camera.model.FilmStripItem
 import com.rawr.camera.ui.CaptureButton
-import com.rawr.camera.ui.CaptureColors
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.LabelColor
-import com.rawr.camera.ui.SelectionColor
+import com.rawr.camera.ui.activeContainerColor
+import com.rawr.camera.ui.captureColorSpec
 import com.rawr.camera.ui.controls.PreviewLabelMuted
+import com.rawr.camera.ui.expressiveFastSpring
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.onActiveContainerColor
 
 /*
  * The rows the Look drawer and the look strip share. A look can be deep (film: sections, subsections, controls, and
@@ -75,8 +81,6 @@ private object SidewaysKeeper : NestedScrollConnection {
     override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(available.x, 0f)
 }
 
-private val LookTabText = androidx.compose.ui.graphics.Color(0xFFB9BCBE)
-
 /** A text-only tap target of the look rows; the active one is lifted (a pill in the drawer, accent over the picture). */
 @Composable
 internal fun LookTab(
@@ -96,14 +100,35 @@ internal fun LookTab(
     holdLabel: String? = null,
     onClick: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    val pillBg by animateColorAsState(
+        if (active && !overPreview && !underline) activeContainerColor() else androidx.compose.ui.graphics.Color.Transparent,
+        captureColorSpec(),
+        label = "lookTabPillBg"
+    )
+    val textColor by animateColorAsState(
+        when {
+            active && overPreview -> primary
+            active && !underline -> onActiveContainerColor()
+            active -> labelColor()
+            overPreview -> PreviewLabelMuted
+            else -> mutedLabelColor()
+        },
+        captureColorSpec(),
+        label = "lookTabTextColor"
+    )
+    val barWidth by animateDpAsState(
+        if (active) 20.dp else 0.dp,
+        expressiveFastSpring(),
+        label = "lookTabBarWidth"
+    )
     CaptureButton(
         tag = tag,
         description = if (changed) "$description, changed" else description,
         active = active,
         role = role,
-        modifier = modifier.height(height).then(
-            if (active && !overPreview && !underline) Modifier.background(SelectionColor, RoundedCornerShape(8.dp)) else Modifier
-        ),
+        modifier = modifier.height(height).background(pillBg, RoundedCornerShape(10.dp)),
         onClick = onClick,
         onHold = onHold, holdLabel = holdLabel
     ) {
@@ -111,19 +136,14 @@ internal fun LookTab(
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CaptureText(
                     label,
-                    when {
-                        active && overPreview -> CaptureColors.Accent
-                        active -> LabelColor
-                        overPreview -> PreviewLabelMuted
-                        else -> LookTabText
-                    },
+                    textColor,
                     size = size, emphasized = active, overPreview = overPreview
                 )
-                if (changed) Box(Modifier.padding(start = 6.dp).size(5.dp).background(CaptureColors.Accent, CircleShape))
+                if (changed) Box(Modifier.padding(start = 6.dp).size(5.dp).background(primary, CircleShape))
             }
             if (underline) Box(
-                Modifier.padding(top = 3.dp).size(width = 18.dp, height = 2.dp)
-                    .background(if (active) CaptureColors.Accent else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(1.dp))
+                Modifier.padding(top = 3.dp).size(width = barWidth, height = 2.dp)
+                    .background(if (active) primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(1.dp))
             )
         }
     }
@@ -270,7 +290,7 @@ internal fun LookParamsBlock(
                 ) {
                     item(key = "name") {
                         CaptureText(
-                            drill.shortLabel, if (overPreview) PreviewLabelMuted else LookTabText, size = if (compact) 9 else 11,
+                            drill.shortLabel, if (overPreview) PreviewLabelMuted else mutedLabelColor(), size = if (compact) 9 else 11,
                             overPreview = overPreview, modifier = Modifier.padding(horizontal = 10.dp)
                         )
                     }
@@ -339,7 +359,7 @@ internal fun UndoRedoButtons(source: LookSource, tagPrefix: String, height: Dp) 
 private fun BoxScope.StripIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
     // A shadow under the icon keeps it readable over the picture, like the strip's text.
     Icon(icon, null, Modifier.align(Alignment.Center).offset(1.dp, 1.dp).size(18.dp), tint = androidx.compose.ui.graphics.Color.Black.copy(alpha = .6f))
-    Icon(icon, null, Modifier.align(Alignment.Center).size(18.dp), tint = LabelColor)
+    Icon(icon, null, Modifier.align(Alignment.Center).size(18.dp), tint = labelColor())
 }
 
 /**
@@ -348,6 +368,7 @@ private fun BoxScope.StripIcon(icon: androidx.compose.ui.graphics.vector.ImageVe
  */
 @Composable
 private fun LookBackButton(tagPrefix: String, overPreview: Boolean, height: Dp, onClick: () -> Unit) {
+    val ink = labelColor()
     CaptureButton(
         tag = CaptureTestTags.panelItem("${tagPrefix}option_back"),
         description = "Back to the controls",
@@ -355,10 +376,10 @@ private fun LookBackButton(tagPrefix: String, overPreview: Boolean, height: Dp, 
         modifier = Modifier.height(height),
         onClick = onClick
     ) {
-        if (overPreview) CaptureText("‹ Back", LabelColor, size = 11, emphasized = true, overPreview = true, modifier = Modifier.padding(horizontal = 10.dp).align(Alignment.Center))
+        if (overPreview) CaptureText("‹ Back", ink, size = 11, emphasized = true, overPreview = true, modifier = Modifier.padding(horizontal = 10.dp).align(Alignment.Center))
         else Row(Modifier.padding(start = 2.dp, end = 12.dp).align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.ChevronLeft, null, Modifier.size(20.dp), tint = LabelColor)
-            CaptureText("Back", LabelColor, size = 13, emphasized = true)
+            Icon(Icons.Outlined.ChevronLeft, null, Modifier.size(20.dp), tint = ink)
+            CaptureText("Back", ink, size = 13, emphasized = true)
         }
     }
 }

@@ -127,6 +127,7 @@ internal fun ShutterTimerMenu(open: Boolean, onDismiss: () -> Unit, state: Captu
             onDismissRequest = onDismiss,
             properties = PopupProperties(focusable = true)
         ) {
+            ApplyWindowPeakRefreshRate()
             Surface(
                 modifier = Modifier.uprightPanelInLandscape(state.orientation),
                 shape = RoundedCornerShape(18.dp),
@@ -201,6 +202,7 @@ internal fun ShutterTimerMenu(open: Boolean, onDismiss: () -> Unit, state: Captu
             shape = RoundedCornerShape(18.dp),
             containerColor = colorScheme.surfaceContainerHigh
         ) {
+            ApplyWindowPeakRefreshRate()
             groups.forEachIndexed { idx, (group, options) ->
                 if (idx > 0) {
                     HorizontalDivider(

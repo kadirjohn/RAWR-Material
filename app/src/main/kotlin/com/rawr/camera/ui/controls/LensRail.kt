@@ -1,34 +1,38 @@
 package com.rawr.camera.ui.controls
 
-import com.rawr.camera.ui.CaptureColors
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.*
 import com.rawr.camera.model.*
-import kotlinx.coroutines.flow.first
 import com.rawr.camera.ui.CaptureButton
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.MutedLabelColor
+import com.rawr.camera.ui.captureColorSpec
+import com.rawr.camera.ui.expressiveFastSpring
+import com.rawr.camera.ui.mutedLabelColor
+import kotlinx.coroutines.flow.first
 
 private val TrailingNormal = Regex("""^(\d+(?:\.\d+)?[x×])\s+Normal$""", RegexOption.IGNORE_CASE)
 
@@ -45,6 +49,8 @@ private fun lensRailLabels(lenses: List<LensCapability>): Map<String, String> {
         lens.id to if (duplicateLabels[label.uppercase()] == 1) label else lens.displayName
     }
 }
+
+private val LensPillShape = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun LensRail(
@@ -89,28 +95,50 @@ internal fun LensRail(
         val center = (viewport.viewportStartOffset + viewport.viewportEndOffset) / 2f
         rail.animateScrollBy(item.offset + item.size / 2f - center)
     }
+    val scheme = MaterialTheme.colorScheme
+    val edgeColor = scheme.background
+    // Lightweight gradient edge scrims instead of CompositingStrategy.Offscreen + BlendMode.DstIn.
+    val edgeFadeModifier = if (overPreview) Modifier else Modifier.drawWithCache {
+        val fadeWidth = minOf(18.dp.toPx(), size.width / 2f)
+        val right = size.width - fadeWidth
+        val leftScrim = Brush.horizontalGradient(listOf(edgeColor, Color.Transparent), endX = fadeWidth)
+        val rightScrim = Brush.horizontalGradient(listOf(Color.Transparent, edgeColor), startX = right, endX = size.width)
+        val area = Size(fadeWidth, size.height)
+        onDrawWithContent {
+            drawContent()
+            if (rail.canScrollBackward) drawRect(leftScrim, size = area)
+            if (rail.canScrollForward) drawRect(rightScrim, topLeft = Offset(right, 0f), size = area)
+        }
+    }
     LazyRow(
         state = rail,
-        modifier = modifier.height(CameraRowHeight).testTag(CaptureTestTags.LENS_RAIL)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithCache {
-                val fadeWidth = minOf(14.dp.toPx(), size.width / 2f)
-                val right = size.width - fadeWidth
-                val leftFade = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = fadeWidth)
-                val rightFade = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = right, endX = size.width)
-                val fadeArea = Size(fadeWidth, size.height)
-                onDrawWithContent {
-                    drawContent()
-                    if (rail.canScrollBackward) drawRect(leftFade, size = fadeArea, blendMode = BlendMode.DstIn)
-                    if (rail.canScrollForward) drawRect(rightFade, topLeft = Offset(right, 0f), size = fadeArea, blendMode = BlendMode.DstIn)
-                }
-            },
+        modifier = modifier.height(CameraRowHeight).testTag(CaptureTestTags.LENS_RAIL).then(edgeFadeModifier),
         contentPadding = PaddingValues(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
     ) {
         itemsIndexed(lenses, key = { index, _ -> groups[index].id }) { index, lens ->
             val active = lens.id == state.selectedLensId
-            val tint = if (overPreview) PreviewLabelMuted else MutedLabelColor
+            val inactiveTint = if (overPreview) PreviewLabelMuted else mutedLabelColor()
+            val pillFill by animateColorAsState(
+                targetValue = when {
+                    active && overPreview -> scheme.primaryContainer.copy(alpha = .78f)
+                    active -> scheme.primaryContainer
+                    else -> Color.Transparent
+                },
+                animationSpec = captureColorSpec(),
+                label = "lensPillFill"
+            )
+            val pillBorder by animateColorAsState(
+                targetValue = if (active) scheme.primary.copy(alpha = .45f) else Color.Transparent,
+                animationSpec = captureColorSpec(),
+                label = "lensPillBorder"
+            )
+            val textScale by animateFloatAsState(
+                targetValue = if (active) 1.04f else 1f,
+                animationSpec = expressiveFastSpring(),
+                label = "lensScale"
+            )
+            val labelTint = if (active) scheme.onPrimaryContainer else inactiveTint
             CaptureButton(
                 tag = CaptureTestTags.lens(lens.id),
                 description = "Lens ${lens.displayName}",
@@ -124,16 +152,24 @@ internal fun LensRail(
                 onHold = { onOpenLensSettings(lens.id) },
                 holdLabel = "Lens settings"
             ) {
-                CaptureText(
-                    labels.getValue(lens.id),
-                    tint,
-                    Orientation.Portrait,
-                    Modifier.padding(horizontal = 8.dp),
-                    size = 15,
-                    overPreview = overPreview,
-                    emphasized = active,
-                    glow = if (active) CaptureColors.Accent else null
-                )
+                Box(
+                    Modifier
+                        .height(30.dp)
+                        .graphicsLayer { scaleX = textScale; scaleY = textScale }
+                        .background(pillFill, LensPillShape)
+                        .border(1.dp, pillBorder, LensPillShape)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CaptureText(
+                        labels.getValue(lens.id),
+                        labelTint,
+                        Orientation.Portrait,
+                        size = 14,
+                        overPreview = overPreview && !active,
+                        emphasized = active
+                    )
+                }
             }
         }
     }
@@ -150,6 +186,8 @@ private fun LensVariantRow(
     onClose: () -> Unit,
     modifier: Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val muted = if (overPreview) PreviewLabelMuted else mutedLabelColor()
     Row(
         modifier.height(CameraRowHeight).testTag(CaptureTestTags.LENS_VARIANTS),
         verticalAlignment = Alignment.CenterVertically,
@@ -163,13 +201,13 @@ private fun LensVariantRow(
         ) {
             CaptureText(
                 "‹ ${group.label}",
-                if (overPreview) PreviewLabelMuted else MutedLabelColor,
+                muted,
                 orientation, Modifier.padding(horizontal = 6.dp), size = 12, overPreview = overPreview
             )
         }
         Box(
             Modifier.size(width = 1.dp, height = 18.dp)
-                .background(if (overPreview) PreviewLabelMuted.copy(alpha = .5f) else MutedLabelColor.copy(alpha = .4f))
+                .background(if (overPreview) PreviewLabelMuted.copy(alpha = .5f) else scheme.outlineVariant)
         )
         val variants = rememberLazyListState()
         // Only scroll when the variants overflow; short groups stay centred and fully visible.
@@ -184,6 +222,20 @@ private fun LensVariantRow(
         ) {
             items(group.lenses, key = { it.id }) { lens ->
                 val active = lens.id == selectedLensId
+                val pillFill by animateColorAsState(
+                    targetValue = when {
+                        active && overPreview -> scheme.primaryContainer.copy(alpha = .78f)
+                        active -> scheme.primaryContainer
+                        else -> Color.Transparent
+                    },
+                    animationSpec = captureColorSpec(),
+                    label = "variantPillFill"
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (active) scheme.primary.copy(alpha = .45f) else Color.Transparent,
+                    animationSpec = captureColorSpec(),
+                    label = "variantPillBorder"
+                )
                 CaptureButton(
                     tag = CaptureTestTags.panelItem("lens_option_${lens.id}"),
                     description = "Lens ${lens.displayName}",
@@ -192,12 +244,21 @@ private fun LensVariantRow(
                     modifier = Modifier.widthIn(min = 48.dp).height(CameraRowHeight),
                     onClick = { onPick(lens.id) }
                 ) {
-                    CaptureText(
-                        lens.displayName,
-                        if (overPreview) PreviewLabelMuted else MutedLabelColor,
-                        orientation, Modifier.padding(horizontal = 5.dp), size = 15,
-                        overPreview = overPreview, emphasized = active, glow = if (active) CaptureColors.Accent else null
-                    )
+                    Box(
+                        Modifier
+                            .height(30.dp)
+                            .background(pillFill, LensPillShape)
+                            .border(1.dp, pillBorder, LensPillShape)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CaptureText(
+                            lens.displayName,
+                            if (active) scheme.onPrimaryContainer else muted,
+                            orientation, size = 14,
+                            overPreview = overPreview && !active, emphasized = active
+                        )
+                    }
                 }
             }
         }

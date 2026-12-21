@@ -410,15 +410,26 @@ internal fun CompactParamShell(
     )
     val oneLine = LocalCompactParamOneLine.current
     val labelled = ValuesBelowPicture.enabled && oneLine
-    val cellShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val slim = labelled && DockLayout.slimValues
+    val cellShape = androidx.compose.foundation.shape.RoundedCornerShape(if (slim) 11.dp else 14.dp)
     val cellBg by animateColorAsState(
         when {
             !labelled -> Color.Transparent
             active -> colorScheme.primaryContainer
             locked -> colorScheme.secondaryContainer
             pressed -> colorScheme.surfaceContainerHigh
+            slim -> colorScheme.surfaceContainerHigh.copy(alpha = 0.36f)
             else -> Color.Transparent
         }, captureColorSpec(), label = "camera parameter bg"
+    )
+    val slimBorder by animateColorAsState(
+        when {
+            !slim -> Color.Transparent
+            active -> colorScheme.primary.copy(alpha = 0.42f)
+            locked -> colorScheme.primary.copy(alpha = 0.24f)
+            pressed -> colorScheme.outlineVariant.copy(alpha = 0.6f)
+            else -> Color.Transparent
+        }, captureColorSpec(), label = "camera parameter border"
     )
     val labelColor by animateColorAsState(
         when {
@@ -450,7 +461,10 @@ internal fun CompactParamShell(
         translationY = -0.5.dp.toPx() * emphasis
     }
     val cellTextStyle = if (labelled) {
-        TextStyle(fontFeatureSettings = "tnum")
+        TextStyle(
+            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            fontFeatureSettings = "tnum"
+        )
     } else {
         ViewfinderTextStyle
     }
@@ -471,7 +485,15 @@ internal fun CompactParamShell(
                     scaleY = pressScale
                 }
             }
-            .then(if (labelled) Modifier.background(cellBg, cellShape) else Modifier)
+            .then(
+                if (labelled) {
+                    Modifier
+                        .background(cellBg, cellShape)
+                        .then(if (slim) Modifier.border(0.75.dp, slimBorder, cellShape) else Modifier)
+                } else {
+                    Modifier
+                }
+            )
             .testTag(testTag)
             .systemGestureExclusion()
             .observeScrub(testTag) { pressed = it }
@@ -479,31 +501,43 @@ internal fun CompactParamShell(
             .semantics { contentDescription = semanticsDescription },
         contentAlignment = Alignment.Center
     ) {
-        if (labelled && DockLayout.slimValues) {
+        if (slim) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 3.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)
             ) {
                 Text(
                     tr(cleanTitle),
-                    color = labelColor,
+                    color = labelColor.copy(alpha = if (active || locked) 1f else 0.85f),
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 8.5.sp,
+                    fontSize = 8.sp,
+                    letterSpacing = 0.2.sp,
                     maxLines = 1,
+                    softWrap = false,
                     style = cellTextStyle
                 )
-                Spacer(Modifier.width(3.dp))
+                Spacer(Modifier.width(2.5.dp))
                 Text(
                     valueText,
                     color = valueColor,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = if (narrow && valueText.length > 7) 9.5.sp else 11.5.sp,
+                    fontWeight = if (active || locked) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = if (narrow && valueText.length > 7) 9.5.sp else 11.sp,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     style = cellTextStyle,
                     modifier = valueMotion
+                )
+            }
+            if (locked || lockDot > 0.01f) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.5.dp, end = 3.5.dp)
+                        .size(3.5.dp)
+                        .graphicsLayer { scaleX = lockDot; scaleY = lockDot }
+                        .background(colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
                 )
             }
         } else if (labelled) {

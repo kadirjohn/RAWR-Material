@@ -152,8 +152,11 @@ internal fun CaptureControls(
                 // (gone with the controls in a clean recording).
                 .background(
                     if (!overlay) CaptureColors.Surface
-                    else if (DockLayout.rowActive) Color.Black.copy(alpha = DockLayout.backingAlpha(.55f) * selectorsAlpha)
-                    else Color.Transparent
+                    else if (DockLayout.rowActive) {
+                        MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                            alpha = DockLayout.backingAlpha(.55f) * selectorsAlpha
+                        )
+                    } else Color.Transparent
                 )
                 // U6: the panel beside the picture is narrow; its rows keep 4 dp from its sides.
                 .padding(horizontal = if (PanelPlace.sideways) 4.dp else 12.dp),
@@ -285,9 +288,13 @@ internal fun CaptureControls(
                         else -> 8.dp
                     }
                 ),
+                horizontalArrangement = Arrangement.spacedBy(if (DockLayout.rowActive) 6.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.weight(1f).then(if (DockLayout.rowActive) Modifier.padding(end = 2.dp) else Modifier),
+                    contentAlignment = Alignment.Center
+                ) {
                     // Rawr 17U fork: LOOK next to the shutter (LookSheet.kt), the gallery further out, mirroring
                     // multiframe and FILM on the other side; video has LOOK alone.
                     Row(
@@ -301,7 +308,7 @@ internal fun CaptureControls(
                                 onClick = onOpenLatestImage,
                                 onLongClick = onOpenRenderer,
                                 modifier = Modifier.graphicsLayer { alpha = if (isVideo) selectorsAlpha else 1f },
-                                size = 48.dp,
+                                size = if (DockLayout.rowActive) 46.dp else 48.dp,
                                 showCaption = !DockLayout.rowActive
                             )
                         }
@@ -334,7 +341,10 @@ internal fun CaptureControls(
                         )
                     }
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.weight(1f).then(if (DockLayout.rowActive) Modifier.padding(start = 2.dp) else Modifier),
+                    contentAlignment = Alignment.Center
+                ) {
                     if (DockLayout.rowActive) {
                         DockFnButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
                     } else if (!isVideo) {
@@ -349,7 +359,15 @@ internal fun CaptureControls(
                 state = state,
                 dispatch = dispatch,
                 enabled = !recordingLock,
-                modifier = Modifier.padding(bottom = if (tight) 2.dp else 6.dp).graphicsLayer { alpha = selectorsAlpha }
+                modifier = Modifier
+                    .padding(
+                        bottom = when {
+                            DockLayout.spreadControls && tight -> 6.dp
+                            tight -> 4.dp
+                            else -> 8.dp
+                        }
+                    )
+                    .graphicsLayer { alpha = selectorsAlpha }
             )
             }
         }
@@ -1319,8 +1337,8 @@ internal fun DockFnButton(modifier: Modifier = Modifier) {
                             }
                         )
                         .semantics { contentDescription = "Look" }
-                        .padding(start = 7.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
-                        .widthIn(max = 62.dp)
+                        .padding(start = 6.dp, end = 9.dp, top = 4.dp, bottom = 4.dp)
+                        .widthIn(max = 56.dp)
                 ) {
                     Text(
                         "LOOK",

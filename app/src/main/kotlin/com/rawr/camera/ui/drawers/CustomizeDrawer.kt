@@ -1,5 +1,6 @@
 package com.rawr.camera.ui.drawers
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -38,14 +39,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import com.rawr.camera.ui.TileColor
 import com.rawr.camera.ui.TileShape
 import com.rawr.camera.ui.CaptureButton
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.LabelColor
-import com.rawr.camera.ui.MutedLabelColor
+import com.rawr.camera.ui.expressiveFastSpring
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.outlineColor
+import com.rawr.camera.ui.tileColor
 
 /**
  * The content of the Customize page: with a slot picked it lists what can go there; otherwise it holds the screen
@@ -78,7 +82,7 @@ private fun DrawerChoices(mode: CaptureMode, arrangement: ControlArrangement, on
                 description = "Undo the reset and bring back the layout you had",
                 modifier = Modifier.height(40.dp),
                 onClick = { undo = null; onChange(restore) }
-            ) { CaptureText("Undo reset", LabelColor, modifier = Modifier.padding(horizontal = 10.dp)) }
+            ) { CaptureText("Undo reset", labelColor(), modifier = Modifier.padding(horizontal = 10.dp)) }
         } else {
             CaptureButton(
                 tag = CaptureTestTags.EDIT_RESET,
@@ -87,7 +91,7 @@ private fun DrawerChoices(mode: CaptureMode, arrangement: ControlArrangement, on
                 modifier = Modifier.height(40.dp),
                 onClick = { undo = arrangement; onChange(ControlArrangement.Default) }
             ) {
-                CaptureText("Reset", if (changed) LabelColor else MutedLabelColor.copy(alpha = .6f),
+                CaptureText("Reset", if (changed) labelColor() else mutedLabelColor().copy(alpha = .6f),
                     modifier = Modifier.padding(horizontal = 10.dp))
             }
         }
@@ -152,31 +156,36 @@ private fun DrawerChoices(mode: CaptureMode, arrangement: ControlArrangement, on
 /** One tile holding a section's rows, split by hairlines. */
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(TileColor, TileShape), content = content)
+    Column(
+        Modifier.fillMaxWidth().background(tileColor(), TileShape).border(1.dp, outlineColor(), TileShape),
+        content = content
+    )
 }
 
 @Composable
 private fun Hairline() {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Color.White.copy(alpha = .06f)))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(outlineColor()))
 }
 
 @Composable
 private fun SectionLabel(text: String) {
-    CaptureText(text, MutedLabelColor, size = 11, emphasized = true, modifier = Modifier.padding(start = 2.dp, top = 6.dp))
+    CaptureText(text, mutedLabelColor(), size = 11, emphasized = true, modifier = Modifier.padding(start = 2.dp, top = 6.dp))
 }
 
 /** The accent colour, as a row of swatches; the chosen one is ringed. */
 @Composable
 private fun GlowColorRow(selected: GlowColor, onSelect: (GlowColor) -> Unit) {
+    val ringColor = labelColor()
     Row(
         Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CaptureText("Accent", LabelColor, modifier = Modifier.width(96.dp), maxLines = 2, emphasized = true)
+        CaptureText("Accent", ringColor, modifier = Modifier.width(96.dp), maxLines = 2, emphasized = true)
         Column(Modifier.weight(1f)) { GlowColor.entries.chunked(8).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             row.forEach { color ->
                 val active = color == selected
+                val scale by animateFloatAsState(if (active) 1.12f else 1f, expressiveFastSpring(), label = "glowSwatchScale")
                 CaptureButton(
                     tag = CaptureTestTags.panelItem("glow_${color.id}"),
                     description = "${color.label} accent",
@@ -187,7 +196,8 @@ private fun GlowColorRow(selected: GlowColor, onSelect: (GlowColor) -> Unit) {
                 ) {
                     Box(
                         Modifier.size(20.dp)
-                            .then(if (active) Modifier.border(1.5.dp, LabelColor, CircleShape) else Modifier)
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .then(if (active) Modifier.border(1.5.dp, ringColor, CircleShape) else Modifier)
                             .padding(if (active) 3.dp else 2.dp)
                             .background(Color(color.argb), CircleShape)
                     )
@@ -208,13 +218,13 @@ private fun SlotChoices(
 ) {
     val current = arrangement.element(mode, slot)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).padding(start = 2.dp)) { CaptureText(slot.label, LabelColor, emphasized = true) }
+        Box(Modifier.weight(1f).padding(start = 2.dp)) { CaptureText(slot.label, labelColor(), emphasized = true) }
         CaptureButton(
             tag = CaptureTestTags.panelItem("edit_back"),
             description = "Back to the drawers",
             modifier = Modifier.height(36.dp),
             onClick = onDeselect
-        ) { CaptureText("Drawers", MutedLabelColor, modifier = Modifier.padding(horizontal = 8.dp)) }
+        ) { CaptureText("Drawers", mutedLabelColor(), modifier = Modifier.padding(horizontal = 8.dp)) }
     }
     val choices: List<CaptureElement?> = listOf(null) + CaptureElement.availableIn(mode)
     choices.chunked(2).forEach { row ->

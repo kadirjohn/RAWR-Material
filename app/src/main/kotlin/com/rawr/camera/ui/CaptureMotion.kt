@@ -394,8 +394,37 @@ internal fun ApplyTouchRefreshRateBoost() {
     TouchRefreshBoost.Effect()
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) return
     val view = LocalView.current
-    val rate = if (TouchRefreshBoost.active) TouchRefreshBoost.peakHz(view) else 0f
+    var targetRate by remember(view) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(view) {
+        val peak = TouchRefreshBoost.peakHz(view)
+        targetRate = peak
+        if (view.requestedFrameRate != peak) {
+            view.requestedFrameRate = peak
+            view.invalidate()
+        }
+        val attachListener = object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {
+                val attachedPeak = TouchRefreshBoost.peakHz(v)
+                targetRate = attachedPeak
+                if (v.requestedFrameRate != attachedPeak) {
+                    v.requestedFrameRate = attachedPeak
+                    v.invalidate()
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: android.view.View) = Unit
+        }
+        view.addOnAttachStateChangeListener(attachListener)
+        onPauseOrDispose {
+            view.removeOnAttachStateChangeListener(attachListener)
+            targetRate = 0f
+            if (view.requestedFrameRate != 0f) {
+                view.requestedFrameRate = 0f
+            }
+        }
+    }
     SideEffect {
+        val rate = targetRate
         if (view.requestedFrameRate != rate) {
             view.requestedFrameRate = rate
             view.invalidate()

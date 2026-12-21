@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,7 +44,39 @@ internal val LabelColor = Color(0xFFECEDED)
 
 internal val MutedLabelColor = Color(0xFF9A9DA0)
 
-internal val TileShape = RoundedCornerShape(9.dp)
+internal val TileShape = RoundedCornerShape(14.dp)
+
+@Composable
+@ReadOnlyComposable
+internal fun panelColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
+
+@Composable
+@ReadOnlyComposable
+internal fun tileColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
+
+@Composable
+@ReadOnlyComposable
+internal fun selectionColor(): Color = MaterialTheme.colorScheme.surfaceContainerHighest
+
+@Composable
+@ReadOnlyComposable
+internal fun labelColor(): Color = MaterialTheme.colorScheme.onSurface
+
+@Composable
+@ReadOnlyComposable
+internal fun mutedLabelColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
+
+@Composable
+@ReadOnlyComposable
+internal fun outlineColor(): Color = MaterialTheme.colorScheme.outlineVariant
+
+@Composable
+@ReadOnlyComposable
+internal fun activeContainerColor(): Color = MaterialTheme.colorScheme.primaryContainer
+
+@Composable
+@ReadOnlyComposable
+internal fun onActiveContainerColor(): Color = MaterialTheme.colorScheme.onPrimaryContainer
 
 @Composable
 internal fun Modifier.verticalSwipe(
@@ -104,7 +137,7 @@ internal fun Modifier.verticalSwipes(
 @Composable
 internal fun CaptureText(
     label: String,
-    color: Color = LabelColor,
+    color: Color = labelColor(),
     orientation: Orientation = Orientation.Portrait,
     modifier: Modifier = Modifier,
     size: Int = 12,

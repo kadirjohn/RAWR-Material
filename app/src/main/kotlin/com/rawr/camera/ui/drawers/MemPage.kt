@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -55,11 +56,14 @@ import com.rawr.camera.ui.CaptureButton
 import com.rawr.camera.ui.CaptureColors
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.LabelColor
-import com.rawr.camera.ui.MutedLabelColor
-import com.rawr.camera.ui.SelectionColor
-import com.rawr.camera.ui.TileColor
 import com.rawr.camera.ui.TileShape
+import com.rawr.camera.ui.activeContainerColor
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.onActiveContainerColor
+import com.rawr.camera.ui.outlineColor
+import com.rawr.camera.ui.selectionColor
+import com.rawr.camera.ui.tileColor
 
 /** What a place is asked before it is lost. */
 private enum class MemConfirm { Delete, Replace }
@@ -101,13 +105,17 @@ internal fun MemPage(context: DrawerContext) {
     fun place(i: Int, name: String) = "${i + 1}" + name.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
     fun tag(id: String) = CaptureTestTags.panelItem("mem_$id")
 
+    val scheme = MaterialTheme.colorScheme
+    val labelInk = labelColor()
+    val mutedInk = mutedLabelColor()
+    val cardBorder = outlineColor()
     if (!usable) {
-        CaptureText("MEM is for photos.", MutedLabelColor, modifier = Modifier.padding(10.dp), maxLines = 2)
+        CaptureText("MEM is for photos.", mutedInk, modifier = Modifier.padding(10.dp), maxLines = 2)
     }
     // OFF: no slot in use. It puts back the settings from before the first slot was applied, when there are any.
     QuickTile(
         "mem_off", "Off",
-        Modifier.fillMaxWidth().heightIn(min = RowMinHeight).then(if (inUse.index == null) Modifier.border(2.dp, CaptureColors.Accent, TileShape) else Modifier),
+        Modifier.fillMaxWidth().heightIn(min = RowMinHeight),
         active = inUse.index == null, enabled = usable && before != null,
         detail = before?.exposureLine(state.capabilities)?.let { "${tr("Back to")}: $it" } ?: tr("Camera as you set it")
     ) { applier.off(state, looks, rawrAe) }
@@ -116,27 +124,32 @@ internal fun MemPage(context: DrawerContext) {
         if (slot == null) {
             // An empty slot is not something to use: saving into it is its own, labelled button.
             Row(
-                Modifier.fillMaxWidth().heightIn(min = RowMinHeight).background(TileColor, TileShape)
+                Modifier.fillMaxWidth().heightIn(min = RowMinHeight)
+                    .background(tileColor(), TileShape)
+                    .border(1.dp, cardBorder, TileShape)
                     .padding(horizontal = RowInset, vertical = 6.dp).testTag(tag("slot_${index + 1}")),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CaptureText("${index + 1}  ${tr("Empty")}", MutedLabelColor)
+                CaptureText("${index + 1}  ${tr("Empty")}", mutedInk)
                 Spacer(Modifier.weight(1f))
                 CaptureButton(
                     tag = tag("save_${index + 1}"), description = "Save the settings in use in MEM ${index + 1}",
-                    enabled = usable, modifier = Modifier.heightIn(min = 40.dp).background(SelectionColor, TileShape),
+                    enabled = usable, modifier = Modifier.heightIn(min = 40.dp).background(selectionColor(), TileShape),
                     onClick = { store.save(index, MemSlot.capture(state, looks, rawrAe, "")) }
-                ) { CaptureText(tr("Save"), LabelColor, modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp)) }
+                ) { CaptureText(tr("Save"), labelInk, modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp)) }
             }
         } else {
             // The two open one at a time: the full settings to read, or the buttons that change the slot.
             val toggleActions = { confirming = null; detailsFor = null; actionsFor = if (actionsFor == index) null else index }
             val toggleDetails = { confirming = null; actionsFor = null; detailsFor = if (detailsFor == index) null else index }
             val lookLabel = looks.options.firstOrNull { it.id.key == slot.lookKey }?.label ?: "—"
+            val slotTitleInk = if (active) onActiveContainerColor() else labelInk
+            val slotSubInk = if (active) onActiveContainerColor().copy(alpha = .78f) else mutedInk
             // One card: the slot, and under it, joined to it, its full settings or its buttons.
             Column(
-                Modifier.fillMaxWidth().background(if (active) SelectionColor else TileColor, TileShape)
-                    .then(if (active) Modifier.border(2.dp, CaptureColors.Accent, TileShape) else Modifier)
+                Modifier.fillMaxWidth()
+                    .background(if (active) activeContainerColor() else tileColor(), TileShape)
+                    .border(if (active) 1.5.dp else 1.dp, if (active) scheme.primary else cardBorder, TileShape)
             ) {
             CaptureButton(
                 tag = tag("slot_${index + 1}"),
@@ -158,25 +171,25 @@ internal fun MemPage(context: DrawerContext) {
                     tag = tag("info_${index + 1}"), description = "Show every setting stored in MEM ${index + 1}",
                     enabled = usable, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 44.dp).size(44.dp), onClick = toggleDetails
                 ) {
-                    Icon(Icons.Outlined.Info, contentDescription = null, tint = MutedLabelColor, modifier = Modifier.align(Alignment.Center).size(20.dp))
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = slotSubInk, modifier = Modifier.align(Alignment.Center).size(20.dp))
                 }
                 CaptureButton(
                     tag = tag("edit_${index + 1}"), description = "Edit MEM ${index + 1}: save here, rename or delete",
                     enabled = usable, modifier = Modifier.align(Alignment.CenterEnd).size(44.dp), onClick = toggleActions
                 ) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = MutedLabelColor, modifier = Modifier.align(Alignment.Center).size(20.dp))
+                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = slotSubInk, modifier = Modifier.align(Alignment.Center).size(20.dp))
                 }
                 Column(Modifier.align(Alignment.CenterStart).padding(start = RowInset, end = 92.dp, top = 5.dp, bottom = 5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CaptureText("${index + 1}  ${slot.name}".trimEnd(), if (active) CaptureColors.AccentSoft else LabelColor, emphasized = true)
+                        CaptureText("${index + 1}  ${slot.name}".trimEnd(), slotTitleInk, emphasized = true)
                         if (active && inUse.modified) CaptureText(tr("Modified"), CaptureColors.AccentSoft, size = 10)
                     }
                     val said = note?.takeIf { it.first == index }?.second
                     if (said != null) {
-                        CaptureText(said, LabelColor, maxLines = 2, size = 10)
+                        CaptureText(said, slotTitleInk, maxLines = 2, size = 10)
                     } else {
-                        CaptureText(slot.exposureLine(state.capabilities), MutedLabelColor, size = 10)
-                        CaptureText(slot.restLine(lookLabel), MutedLabelColor, size = 10)
+                        CaptureText(slot.exposureLine(state.capabilities), slotSubInk, size = 10)
+                        CaptureText(slot.restLine(lookLabel), slotSubInk, size = 10)
                     }
                 }
             }
@@ -185,12 +198,12 @@ internal fun MemPage(context: DrawerContext) {
                     Modifier.fillMaxWidth().padding(horizontal = RowInset).padding(bottom = 8.dp).testTag(tag("details_${index + 1}")),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(MutedLabelColor.copy(alpha = .25f)))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(cardBorder))
                     Spacer(Modifier.height(4.dp))
                     slot.details(state.capabilities, lookLabel).forEach { (name, value) ->
                         Row(Modifier.fillMaxWidth()) {
-                            CaptureText(name, MutedLabelColor, modifier = Modifier.width(120.dp), size = 11, textAlign = TextAlign.Start)
-                            CaptureText(value, LabelColor, modifier = Modifier.weight(1f), maxLines = 2, size = 11, textAlign = TextAlign.Start)
+                            CaptureText(name, slotSubInk, modifier = Modifier.width(120.dp), size = 11, textAlign = TextAlign.Start)
+                            CaptureText(value, slotTitleInk, modifier = Modifier.weight(1f), maxLines = 2, size = 11, textAlign = TextAlign.Start)
                         }
                     }
                 }
@@ -207,7 +220,7 @@ internal fun MemPage(context: DrawerContext) {
                 if (ask != null) {
                     CaptureText(
                         tr(if (ask == MemConfirm.Delete) "Delete this slot?" else "Replace this slot with the settings in use?"),
-                        LabelColor, modifier = Modifier.padding(horizontal = 4.dp), maxLines = 2, size = 11
+                        slotTitleInk, modifier = Modifier.padding(horizontal = 4.dp), maxLines = 2, size = 11
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         QuickTile("mem_confirm_cancel", "Cancel", Modifier.weight(1f)) { confirming = null }

@@ -1,5 +1,6 @@
 package com.rawr.camera.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -97,7 +99,8 @@ internal object SliderBar {
     var spec by mutableStateOf<SliderBarSpec?>(null)
         private set
     var index by mutableIntStateOf(0)
-    var touchSeq by mutableIntStateOf(0)
+    @Volatile
+    var lastTouchMs: Long = 0L
         private set
     var dragging by mutableStateOf(false)
     /** True while the bar is temporarily opened by swiping horizontally on a compact control tile. */
@@ -173,7 +176,7 @@ internal object SliderBar {
     }
 
     fun touch() {
-        touchSeq++
+        lastTouchMs = SystemClock.uptimeMillis()
     }
 
     fun close() {
@@ -216,10 +219,21 @@ private fun SliderBarContent(
     val isDragging = rulerDragging || SliderBar.quickSwipeActive
     val keptLandscape = orientation == com.rawr.camera.model.Orientation.Landscape && !PanelPlace.sideways
     val labelOrientation = if (keptLandscape) orientation else com.rawr.camera.model.Orientation.Portrait
-    LaunchedEffect(active, SliderBar.touchSeq, spec.tag) {
+    LaunchedEffect(active, spec.tag) {
         if (!active) return@LaunchedEffect
-        kotlinx.coroutines.delay(4_000)
-        if (!SliderBar.dragging && SliderBar.spec?.tag == spec.tag) SliderBar.close()
+        while (true) {
+            val elapsed = SystemClock.uptimeMillis() - SliderBar.lastTouchMs
+            val remaining = 4_000L - elapsed
+            if (remaining <= 0L) {
+                if (!SliderBar.dragging && SliderBar.spec?.tag == spec.tag) {
+                    SliderBar.close()
+                    break
+                }
+                kotlinx.coroutines.delay(250L)
+            } else {
+                kotlinx.coroutines.delay(remaining)
+            }
+        }
     }
     val index = SliderBar.index
     val currentLabel = spec.labels.getOrNull(index).orEmpty()
@@ -465,6 +479,7 @@ private fun SliderRuler(
         )
     }
     val layoutCache = remember(spec.labels, labelStyle) { HashMap<Int, TextLayoutResult>(32) }
+    val trackFadeCache = remember { SliderTrackFadeCache() }
 
     fun commitPosition(rawCenterPx: Float) {
         if (spec.labels.isEmpty()) return
@@ -564,8 +579,13 @@ private fun SliderRuler(
         }
     } else Modifier
 
-    Canvas(modifier.then(tapModifier).then(dragModifier).rulerEdgeFade()) {
+    Canvas(modifier.then(tapModifier).then(dragModifier)) {
         val cx = size.width / 2f
+        val fadeWidth = (size.width * 0.08f).coerceAtLeast(1f)
+        fun edgeAlpha(x: Float): Float {
+            val t = (minOf(x, size.width - x) / fadeWidth).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
         val grooveTop = 10.dp.toPx()
         val grooveHeight = 12.dp.toPx()
         val trackCenterY = grooveTop + grooveHeight / 2f
@@ -596,10 +616,18 @@ private fun SliderRuler(
         val rangeLeft = maxOf(trackLeft, cx - center)
         val rangeRight = minOf(trackRight, cx + maxCenter - center)
         val handleGap = 6.dp.toPx()
+        val activeColor = accent.copy(alpha = if (effectiveDragging) .96f else .84f)
+        val (baseBrush, activeBrush, inactiveBrush) = trackFadeCache.resolve(
+            width = size.width,
+            baseColor = baseTrackColor,
+            activeColor = activeColor,
+            inactiveColor = inactiveTrackColor
+        )
 
-        // Native Material 3 Expressive segmented slider track around the solid vertical handle.
+        // Native Material 3 Expressive segmented slider track around the solid vertical handle,
+        // with draw-phase edge fade brushes (zero offscreen GPU pass).
         drawRoundRect(
-            color = baseTrackColor,
+            brush = baseBrush,
             topLeft = Offset(trackLeft, grooveTop),
             size = Size((trackRight - trackLeft).coerceAtLeast(0f), grooveHeight),
             cornerRadius = trackRadius
@@ -607,7 +635,7 @@ private fun SliderRuler(
         val activeEnd = minOf(rangeRight, cx - handleGap)
         if (activeEnd > rangeLeft) {
             drawRoundRect(
-                color = accent.copy(alpha = if (effectiveDragging) .96f else .84f),
+                brush = activeBrush,
                 topLeft = Offset(rangeLeft, grooveTop),
                 size = Size(activeEnd - rangeLeft, grooveHeight),
                 cornerRadius = if (activeEnd >= cx - handleGap - 1f) innerRadius else trackRadius
@@ -616,7 +644,7 @@ private fun SliderRuler(
         val inactiveStart = maxOf(rangeLeft, cx + handleGap)
         if (rangeRight > inactiveStart) {
             drawRoundRect(
-                color = inactiveTrackColor,
+                brush = inactiveBrush,
                 topLeft = Offset(inactiveStart, grooveTop),
                 size = Size(rangeRight - inactiveStart, grooveHeight),
                 cornerRadius = if (inactiveStart <= cx + handleGap + 1f) innerRadius else trackRadius
@@ -633,19 +661,27 @@ private fun SliderRuler(
             if (i !in spec.labels.indices) continue
             val x = cx + i * spacingPx - center
             if (x < trackLeft || x > trackRight) continue
+            val fade = edgeAlpha(x)
+            if (fade <= 0.01f) continue
             val distFromCenter = abs(x - cx)
             val major = majorTick(i)
             if (distFromCenter >= handleGap + 3.dp.toPx()) {
                 val onActiveSide = x < cx
                 val dotRadius = if (major) 2.2.dp.toPx() else 1.1.dp.toPx()
-                val dotColor = if (onActiveSide) onAccent.copy(alpha = if (major) .90f else .44f)
-                    else stopColor.copy(alpha = if (major) .82f else .40f)
+                val baseDotAlpha = if (onActiveSide) {
+                    if (major) .90f else .44f
+                } else {
+                    if (major) .82f else .40f
+                }
+                val dotColor = if (onActiveSide) onAccent.copy(alpha = baseDotAlpha * fade)
+                    else stopColor.copy(alpha = baseDotAlpha * fade)
                 drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
             }
             if (major && distFromCenter > 22.dp.toPx()) {
                 val layout = layoutCache.getOrPut(i) {
                     measurer.measure(spec.labels[i], labelStyle, maxLines = 1)
                 }
+                val fadedLabelColor = labelColor.copy(alpha = labelColor.alpha * fade)
                 if (keptLandscape) {
                     val leftEdge = x - layout.size.height / 2f
                     if (leftEdge >= lastLabelRight + minLabelGapPx) {
@@ -655,6 +691,7 @@ private fun SliderRuler(
                         }) {
                             drawText(
                                 layout,
+                                color = fadedLabelColor,
                                 topLeft = Offset(x - layout.size.width / 2f, pivotY - layout.size.height / 2f)
                             )
                         }
@@ -663,7 +700,11 @@ private fun SliderRuler(
                 } else {
                     val leftEdge = x - layout.size.width / 2f
                     if (leftEdge >= lastLabelRight + minLabelGapPx) {
-                        drawText(layout, topLeft = Offset(leftEdge, labelY))
+                        drawText(
+                            layout,
+                            color = fadedLabelColor,
+                            topLeft = Offset(leftEdge, labelY)
+                        )
                         lastLabelRight = leftEdge + layout.size.width
                     }
                 }
@@ -679,5 +720,48 @@ private fun SliderRuler(
             size = Size(needleWidth, needleHeight),
             cornerRadius = CornerRadius(needleWidth / 2f, needleWidth / 2f)
         )
+    }
+}
+
+private class SliderTrackFadeCache {
+    private var width = -1f
+    private var baseColor = Color.Unspecified
+    private var activeColor = Color.Unspecified
+    private var inactiveColor = Color.Unspecified
+    private var baseBrush: Brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+    private var activeBrush: Brush = baseBrush
+    private var inactiveBrush: Brush = baseBrush
+
+    private fun makeBrush(color: Color, endX: Float): Brush = Brush.horizontalGradient(
+        0f to Color.Transparent,
+        0.08f to color,
+        0.92f to color,
+        1f to Color.Transparent,
+        startX = 0f,
+        endX = endX
+    )
+
+    fun resolve(
+        width: Float,
+        baseColor: Color,
+        activeColor: Color,
+        inactiveColor: Color
+    ): Triple<Brush, Brush, Brush> {
+        val safeWidth = width.coerceAtLeast(1f)
+        val widthChanged = this.width != safeWidth
+        if (widthChanged || this.baseColor != baseColor) {
+            this.baseColor = baseColor
+            baseBrush = makeBrush(baseColor, safeWidth)
+        }
+        if (widthChanged || this.activeColor != activeColor) {
+            this.activeColor = activeColor
+            activeBrush = makeBrush(activeColor, safeWidth)
+        }
+        if (widthChanged || this.inactiveColor != inactiveColor) {
+            this.inactiveColor = inactiveColor
+            inactiveBrush = makeBrush(inactiveColor, safeWidth)
+        }
+        this.width = safeWidth
+        return Triple(baseBrush, activeBrush, inactiveBrush)
     }
 }

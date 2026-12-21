@@ -3,9 +3,8 @@ package com.rawr.camera.ui
 // Rawr 17U fork: Ed's top bar from his capture elements UI (#188, #193), used only by Original (CaptureLayout.kt).
 // Classic, Studio and Minimal keep this fork's CaptureTopBar.
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.i18n.tr
@@ -17,10 +16,13 @@ import com.rawr.camera.ui.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,15 +51,30 @@ internal fun EdCaptureTopBar(
 ) {
     val haptics = LocalCaptureHaptics.current
     val font = CaptureLabelStyle.fontFamily
+    val scheme = MaterialTheme.colorScheme
+    val barBg = scheme.surfaceContainerLowest
+    val divider = scheme.outlineVariant
+    val primary = scheme.primary
+    val muted = mutedLabelColor()
+    var settingsTick by remember { mutableIntStateOf(0) }
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Color.Black)
+            .background(barBg)
+            .drawBehind {
+                val y = size.height - 0.5.dp.toPx()
+                drawLine(divider, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            }
             .height(CaptureDimens.EdTopBarHeight),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (state.captureMode == CaptureMode.Video) {
             TopBarSlot {
+                val logColor by animateColorAsState(
+                    if (state.videoLogEnabled) primary else muted,
+                    captureColorSpec(),
+                    label = "edLogColor"
+                )
                 TextButton(
                     onClick = { haptics.selection(); dispatch(com.rawr.camera.architecture.ToggleVideoLog) },
                     enabled = controlsEnabled && !videoLocked,
@@ -70,7 +87,7 @@ internal fun EdCaptureTopBar(
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Text("LOG", fontFamily = font, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        color = if (state.videoLogEnabled) CaptureColors.Accent else CaptureColors.Muted,
+                        color = logColor,
                         modifier = Modifier.uprightInLandscape(state.orientation))
                 }
             }
@@ -110,7 +127,7 @@ internal fun EdCaptureTopBar(
                         },
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         lineHeight = 13.sp,
-                        color = CaptureColors.Accent,
+                        color = primary,
                         fontFamily = font,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -136,8 +153,8 @@ internal fun EdCaptureTopBar(
                     .semantics { contentDescription = "Monitoring and overlays" },
                 colors =
                     IconButtonDefaults.iconToggleButtonColors(
-                        contentColor = CaptureColors.Muted,
-                        checkedContentColor = CaptureColors.Accent
+                        contentColor = muted,
+                        checkedContentColor = primary
                     )
             ) {
                 Icon(
@@ -151,17 +168,20 @@ internal fun EdCaptureTopBar(
             IconButton(
                 enabled = controlsEnabled && !videoLocked,
                 onClick = {
+                    settingsTick++
                     haptics.selection()
                     onOpenSettings()
                 },
                 modifier = Modifier.testTag(CaptureTestTags.TOPBAR_SETTINGS)
                     .semantics { contentDescription = "Open Settings" },
-                colors = IconButtonDefaults.iconButtonColors(contentColor = CaptureColors.Muted.copy(alpha = .82f))
+                colors = IconButtonDefaults.iconButtonColors(contentColor = muted)
             ) {
                 Icon(
                     Icons.Outlined.Settings,
                     contentDescription = null,
-                    modifier = Modifier.size(23.dp).uprightInLandscape(state.orientation)
+                    modifier = Modifier.size(23.dp)
+                        .animateGearSpinOnTap(settingsTick)
+                        .uprightInLandscape(state.orientation)
                 )
             }
         }
@@ -195,6 +215,11 @@ private fun SelfTimerTopBarChoice(
         state.selfTimer.shortLabel
     }
     val armed = counting || state.selfTimer != SelfTimer.Off || autoOn
+    val tint by animateColorAsState(
+        if (armed) MaterialTheme.colorScheme.primary else mutedLabelColor(),
+        captureColorSpec(),
+        label = "edTimerTint"
+    )
     val description = if (counting) {
         "Self timer counting down $label. Tap to cancel."
     } else {
@@ -217,12 +242,12 @@ private fun SelfTimerTopBarChoice(
             Icon(
                 if (armed) Icons.Outlined.Timer else Icons.Outlined.TimerOff,
                 contentDescription = null,
-                tint = if (armed) CaptureColors.Accent else CaptureColors.Muted,
+                tint = tint,
                 modifier = Modifier.size(22.dp).uprightInLandscape(state.orientation)
             )
             Text(
                 label,
-                color = if (armed) CaptureColors.Accent else CaptureColors.Muted,
+                color = tint,
                 fontFamily = font,
                 fontSize = 9.sp,
                 lineHeight = 10.sp,
@@ -248,6 +273,11 @@ private fun AspectTopBarButton(
     val label = if (video) state.videoAspect.shortLabel else state.photoAspect.shortLabel
     val cropped = if (video) state.videoAspect != com.rawr.camera.video.VideoAspect.Native
     else state.photoAspect != com.rawr.camera.model.PhotoAspect.Native
+    val tint by animateColorAsState(
+        if (cropped) MaterialTheme.colorScheme.primary else mutedLabelColor(),
+        captureColorSpec(),
+        label = "edAspectTint"
+    )
     TextButton(
         onClick = { haptics.selection(); onOpen() },
         enabled = enabled,
@@ -262,12 +292,12 @@ private fun AspectTopBarButton(
             Icon(
                 Icons.Outlined.AspectRatio,
                 contentDescription = null,
-                tint = if (cropped) CaptureColors.Accent else CaptureColors.Muted,
+                tint = tint,
                 modifier = Modifier.size(22.dp).uprightInLandscape(state.orientation)
             )
             Text(
                 tr(label.uppercase()),
-                color = if (cropped) CaptureColors.Accent else CaptureColors.Muted,
+                color = tint,
                 fontFamily = font,
                 fontSize = 9.sp,
                 lineHeight = 10.sp,

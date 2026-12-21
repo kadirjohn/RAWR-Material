@@ -19,10 +19,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,18 +72,20 @@ import com.rawr.camera.settings.model.FilmSimNumericParameter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.rawr.camera.ui.CaptureButton
-import com.rawr.camera.ui.CaptureColors
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.LabelColor
 import com.rawr.camera.ui.LocalCaptureHaptics
-import com.rawr.camera.ui.MutedLabelColor
-import com.rawr.camera.ui.PanelColor
-import com.rawr.camera.ui.SelectionColor
-import com.rawr.camera.ui.TileColor
 import com.rawr.camera.ui.TileShape
 import com.rawr.camera.ui.captureClickable
+import com.rawr.camera.ui.captureColorSpec
 import com.rawr.camera.ui.captureCombinedClickable
+import com.rawr.camera.ui.expressiveFastSpring
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.outlineColor
+import com.rawr.camera.ui.panelColor
+import com.rawr.camera.ui.selectionColor
+import com.rawr.camera.ui.tileColor
 import com.rawr.camera.ui.verticalSwipe
 import com.rawr.camera.ui.viewfinder.renderExposureLabel
 
@@ -338,9 +343,13 @@ private fun LookDrawer(source: LookSource, onCompare: (Boolean) -> Unit, onClose
     Column(
         modifier.testTag(CaptureTestTags.LOOK_DRAWER).keepSidewaysScroll()
             .then(
-                if (embedded) Modifier else Modifier.background(PanelColor, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                    .padding(horizontal = 12.dp)
+                if (embedded) Modifier else {
+                    val shellShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                    Modifier.background(panelColor(), shellShape)
+                        .border(1.dp, outlineColor(), shellShape)
+                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                        .padding(horizontal = 12.dp)
+                }
             )
     ) {
         // Header: every look side by side, the active one lifted; the drawer on its own also has a close button.
@@ -354,11 +363,11 @@ private fun LookDrawer(source: LookSource, onCompare: (Boolean) -> Unit, onClose
                 description = "Close look controls",
                 modifier = Modifier.size(48.dp),
                 onClick = onClose
-            ) { Icon(Icons.Outlined.Close, null, Modifier.size(19.dp), tint = LabelColor) }
+            ) { Icon(Icons.Outlined.Close, null, Modifier.size(19.dp), tint = labelColor()) }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             if (quick == null || quick.sections.isEmpty()) CaptureText(
-                source.message ?: "This look has no adjustable controls.", MutedLabelColor,
+                source.message ?: "This look has no adjustable controls.", mutedLabelColor(),
                 modifier = Modifier.padding(start = 2.dp, top = 6.dp), maxLines = 2
             ) else {
                 // The actions need a row of their own below the controls; a short drawer leaves them out.
@@ -398,9 +407,13 @@ internal val CompactCellHeight = 36.dp
 
 
 @Composable
-internal fun Modifier.lookCell(modified: Boolean, enabled: Boolean, container: Color = TileColor, height: Dp = CellHeight): Modifier =
+internal fun Modifier.lookCell(modified: Boolean, enabled: Boolean, container: Color = tileColor(), height: Dp = CellHeight): Modifier =
     height(height).clip(TileShape).background(container)
-        .then(if (modified) Modifier.border(1.dp, CaptureColors.Accent.copy(alpha = .55f), TileShape) else Modifier)
+        .then(
+            if (modified) Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .65f), TileShape)
+            else if (container != Color.Transparent) Modifier.border(1.dp, outlineColor(), TileShape)
+            else Modifier
+        )
         .alpha(if (enabled) 1f else .4f)
 
 @Composable
@@ -412,7 +425,7 @@ internal fun LookScrubCell(param: FilmSimQuickParam, source: LookSource, modifie
         enabled = source.enabled,
         onScrub = { source.scrub(param.key, it) }, onReset = { source.reset(param.key) },
         onFinished = { source.finished(param.key) }, modifier = modifier,
-        container = if (overPreview) Color.Transparent else TileColor, overPreview = overPreview, compact = compact,
+        container = if (overPreview) Color.Transparent else tileColor(), overPreview = overPreview, compact = compact,
         // These cells sit in rows that scroll sideways. The strip's cells take up/down drags, which never scroll the
         // row; the drawer sits in a column that scrolls up and down, so there a hold arms a sideways drag.
         holdToScrub = !compact, verticalDrag = compact
@@ -438,7 +451,7 @@ internal fun ScrubCell(
     onReset: () -> Unit,
     onFinished: () -> Unit,
     modifier: Modifier,
-    container: Color = TileColor,
+    container: Color = tileColor(),
     /** Drawn over the image: the text gets its shadow. */
     overPreview: Boolean = false,
     /**
@@ -524,22 +537,25 @@ internal fun ScrubCell(
                 setProgress { target -> onScrub(target.coerceIn(minimum, maximum)); true }
             }
     ) {
-        if (compact) CompactCellText(fineLabel ?: label, displayValue, if (modified) CaptureColors.Accent else LabelColor, Modifier.align(Alignment.Center))
+        val primary = MaterialTheme.colorScheme.primary
+        val onSurface = labelColor()
+        val onSurfaceVariant = mutedLabelColor()
+        val trackBg = MaterialTheme.colorScheme.outlineVariant
+        if (compact) CompactCellText(fineLabel ?: label, displayValue, if (modified) primary else onSurface, Modifier.align(Alignment.Center))
         else {
             Column(Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 10.dp, bottom = 5.dp)) {
-                CaptureText(fineLabel ?: label, if (fine > 0) CaptureColors.Accent else MutedLabelColor, size = 10, maxLines = 1, overPreview = overPreview)
-                CaptureText(displayValue, if (modified) CaptureColors.Accent else LabelColor, size = 15, emphasized = true, overPreview = overPreview)
+                CaptureText(fineLabel ?: label, if (fine > 0) primary else onSurfaceVariant, size = 10, maxLines = 1, overPreview = overPreview)
+                CaptureText(displayValue, if (modified) primary else onSurface, size = 15, emphasized = true, overPreview = overPreview)
             }
-            val accent = CaptureColors.Accent
             Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(6.dp).padding(horizontal = 10.dp)) {
                 val y = size.height - 2.dp.toPx()
                 val position = ((value - minimum) / range).coerceIn(0f, 1f) * size.width
                 val origin = ((defaultValue - minimum) / range).coerceIn(0f, 1f) * size.width
                 // Starts at the default when it sits inside the range (± controls), else at the minimum.
                 val from = if (minimum < defaultValue && defaultValue < maximum) origin else 0f
-                drawLine(Color.White.copy(alpha = .14f), Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
-                drawLine(accent, Offset(minOf(from, position), y), Offset(maxOf(from, position), y), 1.5.dp.toPx())
-                drawLine(Color.White.copy(alpha = .5f), Offset(origin, y - 2.dp.toPx()), Offset(origin, y + 2.dp.toPx()), 1.dp.toPx())
+                drawLine(trackBg, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
+                drawLine(primary, Offset(minOf(from, position), y), Offset(maxOf(from, position), y), 1.5.dp.toPx())
+                drawLine(onSurfaceVariant.copy(alpha = .75f), Offset(origin, y - 2.dp.toPx()), Offset(origin, y + 2.dp.toPx()), 1.dp.toPx())
             }
         }
     }
@@ -549,25 +565,29 @@ internal fun ScrubCell(
 @Composable
 internal fun LookToggleCell(flag: FilmSimQuickFlag, source: LookSource, modifier: Modifier, overPreview: Boolean = false, compact: Boolean = false) {
     val haptics = LocalCaptureHaptics.current
+    val scheme = MaterialTheme.colorScheme
+    val trackColor by animateColorAsState(if (flag.enabled) scheme.primary else selectionColor(), captureColorSpec(), label = "lookToggleTrack")
+    val thumbColor by animateColorAsState(if (flag.enabled) scheme.onPrimary else mutedLabelColor(), captureColorSpec(), label = "lookToggleThumb")
+    val thumbOffset by animateDpAsState(if (flag.enabled) 12.dp else 0.dp, expressiveFastSpring(), label = "lookToggleThumbOffset")
     Box(
-        modifier.lookCell(false, source.enabled, if (overPreview) Color.Transparent else TileColor, if (compact) CompactCellHeight else CellHeight).testTag(CaptureTestTags.panelItem("look_flag_${flag.key}"))
+        modifier.lookCell(false, source.enabled, if (overPreview) Color.Transparent else tileColor(), if (compact) CompactCellHeight else CellHeight).testTag(CaptureTestTags.panelItem("look_flag_${flag.key}"))
             .captureClickable(shape = TileShape, enabled = source.enabled, role = Role.Switch) {
                 haptics.selection()
                 source.setFlag(flag.key, !flag.enabled)
             }
             .semantics { contentDescription = "${flag.shortLabel}, ${if (flag.enabled) "on" else "off"}"; stateDescription = if (flag.enabled) "On" else "Off" }
     ) {
-        if (compact) CompactCellText(flag.shortLabel, if (flag.enabled) "On" else "Off", if (flag.enabled) CaptureColors.Accent else LabelColor, Modifier.align(Alignment.Center))
+        if (compact) CompactCellText(flag.shortLabel, if (flag.enabled) "On" else "Off", if (flag.enabled) scheme.primary else labelColor(), Modifier.align(Alignment.Center))
         else {
             Row(Modifier.align(Alignment.CenterStart).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    CaptureText(flag.shortLabel, MutedLabelColor, size = 10, maxLines = 1, overPreview = overPreview)
-                    CaptureText(if (flag.enabled) "On" else "Off", if (flag.enabled) CaptureColors.Accent else LabelColor, size = 15, emphasized = true, overPreview = overPreview)
+                    CaptureText(flag.shortLabel, mutedLabelColor(), size = 10, maxLines = 1, overPreview = overPreview)
+                    CaptureText(if (flag.enabled) "On" else "Off", if (flag.enabled) scheme.primary else labelColor(), size = 15, emphasized = true, overPreview = overPreview)
                 }
-                Box(Modifier.size(width = 30.dp, height = 18.dp).background(if (flag.enabled) CaptureColors.Accent else SelectionColor, RoundedCornerShape(9.dp))) {
+                Box(Modifier.size(width = 30.dp, height = 18.dp).background(trackColor, RoundedCornerShape(9.dp))) {
                     Box(
-                        Modifier.align(if (flag.enabled) Alignment.CenterEnd else Alignment.CenterStart).padding(2.dp)
-                            .size(14.dp).background(if (flag.enabled) Color.Black else MutedLabelColor, CircleShape)
+                        Modifier.align(Alignment.CenterStart).offset(x = 2.dp + thumbOffset)
+                            .size(14.dp).background(thumbColor, CircleShape)
                     )
                 }
             }
@@ -587,7 +607,7 @@ internal fun LookChoiceCell(
     val count = discrete.options.size.coerceAtLeast(1)
     fun move(by: Int) = source.scrubDiscrete(discrete.key, (discrete.selectedIndex + by + count) % count)
     Box(
-        modifier.lookCell(false, source.enabled, if (overPreview) Color.Transparent else TileColor, if (compact) CompactCellHeight else CellHeight).testTag(CaptureTestTags.panelItem("look_choice_${discrete.key}"))
+        modifier.lookCell(false, source.enabled, if (overPreview) Color.Transparent else tileColor(), if (compact) CompactCellHeight else CellHeight).testTag(CaptureTestTags.panelItem("look_choice_${discrete.key}"))
             .captureCombinedClickable(
                 shape = TileShape, enabled = source.enabled, role = Role.Button,
                 onClick = { haptics.selection(); if (onOpen != null) onOpen() else move(1) },
@@ -596,11 +616,11 @@ internal fun LookChoiceCell(
             )
             .semantics { contentDescription = "${discrete.shortLabel}, ${discrete.displayValue}. ${if (onOpen != null) "Tap to choose" else "Tap for next"}, long press for previous." }
     ) {
-        if (compact) CompactCellText(discrete.shortLabel, discrete.displayValue, LabelColor, Modifier.align(Alignment.Center))
+        if (compact) CompactCellText(discrete.shortLabel, discrete.displayValue, labelColor(), Modifier.align(Alignment.Center))
         else {
             Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 10.dp)) {
-                CaptureText(discrete.shortLabel, MutedLabelColor, size = 10, maxLines = 1, overPreview = overPreview)
-                CaptureText(discrete.displayValue, LabelColor, size = 14, emphasized = true, maxLines = 1, overPreview = overPreview)
+                CaptureText(discrete.shortLabel, mutedLabelColor(), size = 10, maxLines = 1, overPreview = overPreview)
+                CaptureText(discrete.displayValue, labelColor(), size = 14, emphasized = true, maxLines = 1, overPreview = overPreview)
             }
         }
     }
@@ -685,7 +705,7 @@ private fun LookActions(source: LookSource, onCompare: (Boolean) -> Unit, anyCha
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val ink = if (held) CaptureColors.Accent else LabelColor
+            val ink = if (held) MaterialTheme.colorScheme.primary else labelColor()
             Canvas(Modifier.size(15.dp)) {
                 val stroke = 1.5.dp.toPx()
                 drawCircle(ink, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(stroke))
@@ -701,7 +721,7 @@ private fun LookActions(source: LookSource, onCompare: (Boolean) -> Unit, anyCha
         }
         if (library != null) {
             if (library.discarded && !library.modified) {
-                CaptureText("Changes discarded", MutedLabelColor, modifier = Modifier.padding(horizontal = 8.dp))
+                CaptureText("Changes discarded", mutedLabelColor(), modifier = Modifier.padding(horizontal = 8.dp))
                 LookTextAction("look_undo_discard", "Undo", "Bring back the changes that were just discarded", library.undoDiscard)
             } else if (!library.modified) {
                 // Only Render EV can differ here (it is not part of the look): its own reset.
@@ -718,14 +738,14 @@ private fun LookActions(source: LookSource, onCompare: (Boolean) -> Unit, anyCha
             description = "Reset all to the look's defaults",
             modifier = Modifier.height(36.dp),
             onClick = source.resetAll
-        ) { CaptureText("Reset", CaptureColors.Accent, modifier = Modifier.padding(horizontal = 12.dp)) }
+        ) { CaptureText("Reset", MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp)) }
     }
 }
 
 @Composable
 private fun LookTextAction(id: String, label: String, description: String, onClick: () -> Unit) {
     CaptureButton(tag = CaptureTestTags.panelItem(id), description = description, modifier = Modifier.height(36.dp), onClick = onClick) {
-        CaptureText(label, CaptureColors.Accent, modifier = Modifier.padding(horizontal = 8.dp), maxLines = 1)
+        CaptureText(label, MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp), maxLines = 1)
     }
 }
 
@@ -741,8 +761,8 @@ private fun LookAction(
         onClick = onClick
     ) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(icon, null, Modifier.size(16.dp), tint = LabelColor)
-            if (!iconOnly) CaptureText(label, LabelColor)
+            Icon(icon, null, Modifier.size(16.dp), tint = labelColor())
+            if (!iconOnly) CaptureText(label, labelColor())
         }
     }
 }

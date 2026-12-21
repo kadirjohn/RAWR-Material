@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.CaptureFilmEvent
 import com.rawr.camera.architecture.CaptureQuickEvent
@@ -55,12 +56,31 @@ fun CaptureScreen(
     // and Minimal keep this fork's screens and colours (DockLayout).
     val edUi = DockLayout.edUi
     val accent = Color(quick.arrangement.glow.argb)
-    androidx.compose.runtime.SideEffect { CaptureColors.edAccent.value = if (edUi) accent else null }
+    val followMonet = CapturePalette.isMonetActive
+    val customPreset = CapturePalette.preset == ThemePreset.Custom
+    val baseScheme = MaterialTheme.colorScheme
+    val edScheme = if (followMonet) {
+        baseScheme
+    } else {
+        buildTonalCaptureColorScheme(
+            accent = accent,
+            accentSoft = lerp(accent, Color.White, .62f),
+            preset = CapturePalette.preset,
+            surfaceStyle = CapturePalette.surface,
+            userBgOverride = if (customPreset) CapturePalette.overrideColor(ThemeColor.Background) else null,
+            userPanelOverride = if (customPreset) CapturePalette.overrideColor(ThemeColor.Panel) else null,
+            userChipOverride = if (customPreset) CapturePalette.overrideColor(ThemeColor.Chip) else null,
+            userTextSecondaryOverride = if (customPreset) CapturePalette.overrideColor(ThemeColor.TextSecondary) else null
+        )
+    }
+    androidx.compose.runtime.SideEffect {
+        CaptureColors.edAccent.value = if (edUi && !followMonet) edScheme.primary else null
+    }
     CompositionLocalProvider(
         LocalControlSurfaceStyle provides state.controlSurfaceStyle,
         LocalCaptureHaptics provides haptics,
         LocalControlHelp provides controlHelp,
-        LocalCaptureAccent provides (if (edUi) accent else CaptureColors.Accent),
+        LocalCaptureAccent provides (if (edUi) edScheme.primary else CaptureColors.Accent),
         LocalGlowStyle provides quick.arrangement.glowStyle,
         // The capture screen is a fixed instrument layout: system font size would push labels out of their
         // buttons ("RAWR …", "PARA"). Settings and dialogs keep following it.
@@ -91,8 +111,8 @@ fun CaptureScreen(
             ForkCaptureEffects(state, videoControls, dispatch)
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides systemDensity) {
             CaptureScaleProvider {
-            MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = accent, secondary = CaptureColors.AccentSoft)) {
-                Surface(modifier.fillMaxSize(), color = Color.Black) {
+            MaterialTheme(colorScheme = edScheme) {
+                Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     PhysicalCaptureLayout(
                         // The lens rail as the fork's: the LOFIC lens only when switched on, no fixed tele twins.
                         state = state.copy(capabilities = state.capabilities.copy(

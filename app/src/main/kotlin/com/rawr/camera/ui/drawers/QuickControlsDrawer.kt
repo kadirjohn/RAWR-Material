@@ -1,7 +1,9 @@
 package com.rawr.camera.ui.drawers
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.border
 import com.rawr.camera.model.ControlSlot
 import androidx.compose.foundation.background
 import com.rawr.camera.ui.TrayFontScaleCap
@@ -17,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,14 +54,19 @@ import kotlinx.coroutines.launch
 import com.rawr.camera.ui.CaptureButton
 import com.rawr.camera.ui.CaptureTestTags
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.LabelColor
-import com.rawr.camera.ui.MutedLabelColor
-import com.rawr.camera.ui.PanelColor
-import com.rawr.camera.ui.SelectionColor
-import com.rawr.camera.ui.TileColor
 import com.rawr.camera.ui.TileShape
+import com.rawr.camera.ui.activeContainerColor
+import com.rawr.camera.ui.captureColorSpec
 import com.rawr.camera.ui.controls.DrawerBaseHeight
 import com.rawr.camera.ui.controls.whiteBalanceChoices
+import com.rawr.camera.ui.expressiveSpatialSpring
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.onActiveContainerColor
+import com.rawr.camera.ui.outlineColor
+import com.rawr.camera.ui.panelColor
+import com.rawr.camera.ui.selectionColor
+import com.rawr.camera.ui.tileColor
 import com.rawr.camera.ui.verticalSwipe
 
 @Composable
@@ -74,11 +82,12 @@ internal fun PanelShell(
     titleContent: @Composable () -> Unit = { CaptureText(title, size = 15, modifier = Modifier.padding(start = 2.dp)) },
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val top = if (edge == DrawerEdge.Top) 0.dp else 14.dp
-    val bottom = if (edge == DrawerEdge.Bottom) 0.dp else 14.dp
+    val top = if (edge == DrawerEdge.Top) 0.dp else 22.dp
+    val bottom = if (edge == DrawerEdge.Bottom) 0.dp else 22.dp
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
     Column(
-        modifier.testTag(tag).background(PanelColor, shape)
+        modifier.testTag(tag).background(panelColor(), shape)
+            .border(1.dp, outlineColor(), shape)
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
@@ -97,7 +106,7 @@ internal fun PanelShell(
                 modifier = Modifier.size(48.dp),
                 onClick = onClose
             ) {
-                Icon(Icons.Outlined.Close, null, Modifier.size(19.dp), tint = LabelColor)
+                Icon(Icons.Outlined.Close, null, Modifier.size(19.dp), tint = labelColor())
             }
         }
         content()
@@ -178,7 +187,7 @@ private fun DrawerHandle(resize: DrawerResize) {
             .semantics { contentDescription = "Drawer height. Drag to resize, double tap to reset." },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(width = 40.dp, height = 4.dp).background(MutedLabelColor, RoundedCornerShape(2.dp)))
+        Box(Modifier.size(width = 40.dp, height = 4.dp).background(mutedLabelColor().copy(alpha = .5f), RoundedCornerShape(2.dp)))
     }
 }
 
@@ -197,6 +206,11 @@ internal fun DrawerTabs(pages: List<DrawerPage>, activePage: Int, onPage: (Int) 
         Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             pages.forEachIndexed { index, page ->
                 val active = index == activePage
+                val tabText by animateColorAsState(
+                    if (active) MaterialTheme.colorScheme.primary else mutedLabelColor(),
+                    captureColorSpec(),
+                    label = "drawerTabText"
+                )
                 CaptureButton(
                     tag = CaptureTestTags.panelItem("page_${page.id}"),
                     description = "${page.label} page",
@@ -206,7 +220,7 @@ internal fun DrawerTabs(pages: List<DrawerPage>, activePage: Int, onPage: (Int) 
                     onClick = { onPage(index) }
                 ) {
                     CaptureText(
-                        page.label, if (active) LabelColor else MutedLabelColor,
+                        page.label, tabText,
                         modifier = Modifier.padding(horizontal = 6.dp), size = 14, emphasized = active
                     )
                 }
@@ -398,10 +412,15 @@ private fun PageDots(count: Int, current: Int) {
     ) {
         repeat(count) { index ->
             val active = index == current
-            val width by animateDpAsState(if (active) 14.dp else 4.dp, label = "pageDot")
+            val width by animateDpAsState(if (active) 16.dp else 5.dp, expressiveSpatialSpring(), label = "pageDot")
+            val dotColor by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.primary else selectionColor(),
+                captureColorSpec(),
+                label = "pageDotColor"
+            )
             Box(
                 Modifier.size(width = width, height = 4.dp)
-                    .background(if (active) LabelColor else SelectionColor, RoundedCornerShape(2.dp))
+                    .background(dotColor, RoundedCornerShape(2.dp))
             )
         }
     }
@@ -498,18 +517,18 @@ private fun QuickImagePage(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
     val highlight = quick.highlight
     val tuning = highlight.mode == HighlightQuickMode.Opposed
     // The tuning sliders sit inside the Highlights card, so it is clear what they belong to.
-    Column(Modifier.fillMaxWidth().background(TileColor, TileShape)) {
+    Column(Modifier.fillMaxWidth().background(tileColor(), TileShape).border(1.dp, outlineColor(), TileShape)) {
         SegmentedRow(
             "highlights", "Highlights", listOf("Off", "Prop", "Opposed"), highlight.mode.ordinal, !quick.locked,
             contained = true
         ) { onQuickEvent(CaptureQuickEvent.SetHighlightMode(HighlightQuickMode.entries[it])) }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(SelectionColor))
+        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(outlineColor()))
         // Same ranges and steps as the Settings sliders.
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val inner = SelectionColor.copy(alpha = .55f)
+            val inner = selectionColor().copy(alpha = .72f)
             ScrubCell(
                 tag = CaptureTestTags.panelItem("highlight_threshold"), label = "Threshold",
                 displayValue = "%.2f".format(java.util.Locale.US, highlight.threshold), value = highlight.threshold,
@@ -620,10 +639,17 @@ internal fun SegmentedRow(
     optionDescriptions: List<String>? = null,
     onSelect: (Int) -> Unit
 ) {
+    val labelInk = labelColor()
+    val mutedInk = mutedLabelColor()
+    val activeBg = activeContainerColor()
+    val activeInk = onActiveContainerColor()
+    val chipShape = RoundedCornerShape(10.dp)
     val choices: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             options.forEachIndexed { index, option ->
                 val active = index == selected
+                val bg by animateColorAsState(if (active) activeBg else Color.Transparent, captureColorSpec(), label = "segBg")
+                val ink by animateColorAsState(if (active) activeInk else mutedInk, captureColorSpec(), label = "segInk")
                 CaptureButton(
                     tag = CaptureTestTags.panelItem("${id}_${option.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
                     description = optionDescriptions?.getOrNull(index) ?: "$label $option",
@@ -631,23 +657,24 @@ internal fun SegmentedRow(
                     role = Role.RadioButton,
                     enabled = enabled && optionEnabled(index),
                     modifier = Modifier.weight(1f).height(36.dp)
-                        .background(if (active) SelectionColor else Color.Transparent, RoundedCornerShape(7.dp)),
+                        .background(bg, chipShape),
                     onClick = { onSelect(index) }
-                ) { CaptureText(option, if (active) LabelColor else MutedLabelColor, emphasized = active, fit = true) }
+                ) { CaptureText(option, ink, emphasized = active, fit = true) }
             }
         }
     }
-    val frame = Modifier.fillMaxWidth().then(if (contained) Modifier else Modifier.background(TileColor, TileShape))
-        .alpha(if (enabled) 1f else .4f)
+    val frame = Modifier.fillMaxWidth().then(
+        if (contained) Modifier else Modifier.background(tileColor(), TileShape).border(1.dp, outlineColor(), TileShape)
+    ).alpha(if (enabled) 1f else .4f)
     if (stacked) {
-        Column(frame.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
-            CaptureText(label, LabelColor, maxLines = 1, emphasized = true, fit = true)
+        Column(frame.padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)) {
+            CaptureText(label, labelInk, maxLines = 1, emphasized = true, fit = true)
             Spacer(Modifier.height(4.dp))
             choices(Modifier.fillMaxWidth())
         }
     } else {
-        Row(frame.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            CaptureText(label, LabelColor, modifier = Modifier.width(labelWidth), maxLines = 2, emphasized = true, fit = true)
+        Row(frame.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            CaptureText(label, labelInk, modifier = Modifier.width(labelWidth), maxLines = 2, emphasized = true, fit = true)
             choices(Modifier.weight(1f))
         }
     }
@@ -715,7 +742,7 @@ internal fun AspectPalette(
             for (group in groups) {
                 val items = choices.filter { it.group == group }
                 if (items.isEmpty()) continue
-                CaptureText(group, MutedLabelColor, size = 11, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+                CaptureText(group, mutedLabelColor(), size = 11, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
                 for (row in items.chunked(3)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { choice ->
@@ -795,20 +822,39 @@ internal fun QuickTile(
     detail: String? = null,
     onClick: () -> Unit
 ) {
+    val isActive = active == true
+    val bg by animateColorAsState(
+        if (isActive) activeContainerColor() else tileColor(),
+        captureColorSpec(),
+        label = "quickTileBg"
+    )
+    val border by animateColorAsState(
+        if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = .48f) else outlineColor(),
+        captureColorSpec(),
+        label = "quickTileBorder"
+    )
+    val titleTint = when {
+        !enabled -> mutedLabelColor()
+        isActive -> onActiveContainerColor()
+        else -> labelColor()
+    }
+    val detailTint = if (isActive && enabled) onActiveContainerColor().copy(alpha = .8f) else mutedLabelColor()
     CaptureButton(
         tag = CaptureTestTags.panelItem(id),
         description = if (detail == null) label else "$label, $detail",
         active = active,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp).background(if (active == true) SelectionColor else TileColor, TileShape),
+        modifier = modifier.heightIn(min = 48.dp)
+            .background(bg, TileShape)
+            .border(1.dp, border, TileShape),
         onClick = onClick
     ) {
         Column(
-            Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp, vertical = 5.dp),
+            Modifier.align(Alignment.CenterStart).padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            CaptureText(label, if (enabled) LabelColor else MutedLabelColor, maxLines = 2)
-            if (detail != null) CaptureText(detail, MutedLabelColor, size = 10)
+            CaptureText(label, titleTint, maxLines = 2)
+            if (detail != null) CaptureText(detail, detailTint, size = 10)
         }
     }
 }

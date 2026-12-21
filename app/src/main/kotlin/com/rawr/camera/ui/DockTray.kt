@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,8 +85,8 @@ internal fun DockTrayView(modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = active,
         modifier = modifier,
-        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 4 },
-        exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { it / 3 }
+        enter = fadeIn(tween(140)) + slideInVertically(panelSpring()) { it / 3 },
+        exit = fadeOut(tween(100)) + slideOutVertically(panelSpring()) { it / 3 }
     ) {
         if (shown != null) key(shown.id) { DockTrayContent(shown, active) }
     }
@@ -116,16 +118,26 @@ private fun DockTrayContent(spec: DockTray.Spec, active: Boolean) {
         tonalElevation = 4.dp,
         shadowElevation = 6.dp
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
-            Text(
-                text = tr(spec.title),
-                color = colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 6.dp, bottom = 5.dp)
-            )
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = tr(spec.title),
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1
+                )
+                Box(
+                    Modifier
+                        .size(width = 24.dp, height = 3.dp)
+                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.32f), CircleShape)
+                )
+            }
             val scrolls = spec.items.size > 7
             Row(
                 modifier = if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),

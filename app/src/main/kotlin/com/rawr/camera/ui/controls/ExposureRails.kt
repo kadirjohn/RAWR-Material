@@ -1,21 +1,17 @@
 package com.rawr.camera.ui.controls
 
 import com.rawr.camera.i18n.tr
-import com.rawr.camera.ui.CaptureColors
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -25,7 +21,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawr.camera.architecture.CaptureDispatch
@@ -38,6 +37,9 @@ import com.rawr.camera.ui.LocalCaptureHaptics
 import com.rawr.camera.ui.LocalGlowStyle
 import com.rawr.camera.ui.ViewfinderTextStyle
 import com.rawr.camera.ui.detentScrub
+import com.rawr.camera.ui.detentSpring
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
 
 @Composable
 internal fun ExposureArea(state: CaptureUiState, dispatch: CaptureDispatch) {
@@ -77,7 +79,7 @@ private fun ExposureScrub(
     val dragOffsetPx = steppedPx + residualPx
     val animatedTrackOffsetPx by animateFloatAsState(
         targetValue = if (dragging) dragOffsetPx else steppedPx,
-        animationSpec = if (dragging) snap() else spring(dampingRatio = .78f, stiffness = 720f),
+        animationSpec = if (dragging) snap() else detentSpring(),
         label = "exposure-track-snap"
     )
     // The scale moves opposite the gesture beneath a fixed center index.
@@ -221,7 +223,7 @@ private fun DiscreteExposureCapability.steppedIndex(from: Int, direction: Int): 
 @Composable
 internal fun Modifier.captureRulerSurface(active: Boolean = false): Modifier {
     val glow by animateFloatAsState(if (active) 1f else 0f, tween(160), label = "ruler-glow-line")
-    val color = CaptureColors.Accent
+    val color = MaterialTheme.colorScheme.primary
     val style = LocalGlowStyle.current
     return drawWithContent {
         drawContent()
@@ -241,84 +243,49 @@ internal fun ReferenceExposureRail(
     modifier: Modifier = Modifier
 ) {
     val font = CaptureLabelStyle.fontFamily
-    val textStyle = LocalTextStyle.current.merge(ViewfinderTextStyle)
-    val anchorColor = Color.White.copy(alpha = .72f)
-    Box(modifier) {
-        ExposureRailMarks(
-            atMinimum = atMinimum,
-            atMaximum = atMaximum,
-            trackOffsetPx = trackOffsetPx,
-            modifier = Modifier.matchParentSize()
-        )
-
-        // The reference leaves a genuine visual void in the middle of the tick rail.
-        // The parameter and selected value sit in that void rather than being layered
-        // on top of a continuous slider line.
-        Column(
-            modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .width(CaptureDimens.ExposureCenterGap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                tr(title),
-                color = Color.White.copy(alpha = .82f),
-                style = textStyle,
-                fontFamily = font,
-                fontWeight = FontWeight.Medium,
-                fontSize = 7.sp,
-                lineHeight = 7.sp,
-                letterSpacing = .35.sp
-            )
-            Text(
-                tr(current),
-                color = Color.White.copy(alpha = .98f),
-                style = textStyle,
-                fontFamily = font,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                lineHeight = 13.sp,
-                maxLines = 1
-            )
-        }
-
-        Text(
-            tr(previous),
-            color = anchorColor,
-            style = textStyle,
+    val baseStyle = LocalTextStyle.current.merge(ViewfinderTextStyle)
+    val onSurface = labelColor()
+    val onSurfaceVariant = mutedLabelColor()
+    val marker = MaterialTheme.colorScheme.primary
+    val textMeasurer = rememberTextMeasurer()
+    val titleText = tr(title)
+    val currentText = tr(current)
+    val prevText = tr(previous)
+    val nextText = tr(next)
+    val titleStyle = remember(baseStyle, font, onSurfaceVariant) {
+        baseStyle.copy(
+            color = onSurfaceVariant,
             fontFamily = font,
-            fontSize = 8.sp,
-            lineHeight = 9.sp,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = CaptureDimens.ExposureHorizontalInset, bottom = 2.dp)
-        )
-        Text(
-            tr(next),
-            color = anchorColor,
-            style = textStyle,
-            fontFamily = font,
-            fontSize = 8.sp,
-            lineHeight = 9.sp,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = CaptureDimens.ExposureHorizontalInset, bottom = 2.dp)
+            fontWeight = FontWeight.Medium,
+            fontSize = 7.sp,
+            lineHeight = 7.sp,
+            letterSpacing = .35.sp
         )
     }
-}
+    val valueStyle = remember(baseStyle, font, onSurface) {
+        baseStyle.copy(
+            color = onSurface,
+            fontFamily = font,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            lineHeight = 13.sp,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    val anchorStyle = remember(baseStyle, font, onSurfaceVariant) {
+        baseStyle.copy(
+            color = onSurfaceVariant,
+            fontFamily = font,
+            fontSize = 8.sp,
+            lineHeight = 9.sp,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    // Zero-GC 120 Hz Canvas text layout cache keyed by string within each style epoch.
+    val titleCache = remember(titleStyle) { HashMap<String, TextLayoutResult>() }
+    val valueCache = remember(valueStyle) { HashMap<String, TextLayoutResult>() }
+    val anchorCache = remember(anchorStyle) { HashMap<String, TextLayoutResult>() }
 
-@Composable
-private fun ExposureRailMarks(
-    atMinimum: Boolean,
-    atMaximum: Boolean,
-    trackOffsetPx: Float,
-    modifier: Modifier
-) {
-    val marker = CaptureColors.Accent
     Canvas(modifier) {
         val inset = CaptureDimens.ExposureHorizontalInset.toPx()
         val left = inset
@@ -334,20 +301,18 @@ private fun ExposureRailMarks(
         val shadowSpread = .65.dp.toPx()
 
         fun drawMark(x: Float, top: Float, width: Float, height: Float, color: Color) {
-            val left = x - width / 2f
+            val markLeft = x - width / 2f
             drawRoundRect(
-                color = Color.Black.copy(alpha = .75f),
-                topLeft = Offset(left - shadowSpread, top - shadowSpread),
+                color = Color.Black.copy(alpha = .72f),
+                topLeft = Offset(markLeft - shadowSpread, top - shadowSpread),
                 size = Size(width + 2 * shadowSpread, height + 2 * shadowSpread),
                 cornerRadius = CornerRadius(width / 2f + shadowSpread)
             )
-            drawRoundRect(color, Offset(left, top), Size(width, height), CornerRadius(width / 2f))
+            drawRoundRect(color, Offset(markLeft, top), Size(width, height), CornerRadius(width / 2f))
         }
 
         fun drawSegment(from: Float, to: Float, skip: Boolean) {
             if (skip || to <= from) return
-            // Draw a denser mechanical scale that translates continuously with the drag.
-            // Major ticks land at each discrete capability detent; minor ticks interpolate.
             var x = center + trackOffsetPx % detent
             var n = 0
             while (x > from - detent) {
@@ -357,42 +322,54 @@ private fun ExposureRailMarks(
             while (x < to + detent) {
                 if (x in from..to) {
                     val major = n % 3 == 0
-                    val h =
-                        (if (major) CaptureDimens.ExposureMajorTickHeight else CaptureDimens.ExposureMinorTickHeight)
-                            .toPx()
-                    val opacity = if (major) .86f else .54f
-                    drawMark(x, railCenterY - h / 2f, tickWidth, h, Color.White.copy(alpha = opacity))
+                    val h = (if (major) CaptureDimens.ExposureMajorTickHeight else CaptureDimens.ExposureMinorTickHeight).toPx()
+                    val opacity = if (major) .90f else .56f
+                    drawMark(x, railCenterY - h / 2f, tickWidth, h, onSurface.copy(alpha = opacity))
                 }
                 x += minor
                 n++
             }
         }
 
-        // Capability endpoints are properties of the committed value, not of the
-        // transient drag offset. Keep the impossible side completely absent for the
-        // whole gesture while the committed index is at min/max. Only after the user
-        // crosses a real detent and commits the adjacent capability value may that side
-        // of the rail appear. This also prevents touch-slop/jitter on pointer-down from
-        // flashing phantom ticks at an endpoint.
+        // Capability endpoints are properties of the committed value, not transient drag offset.
         drawSegment(left, gapLeft, skip = atMinimum)
         drawSegment(gapRight, right, skip = atMaximum)
 
-        val markerWidth = 1.4.dp.toPx()
+        val markerWidth = 1.5.dp.toPx()
         val markerColor = marker.copy(alpha = .96f)
         val topStart = CaptureDimens.ExposureIndexTop.toPx()
         val topEnd = CaptureDimens.ExposureIndexTopEnd.toPx()
         val bottomStart = CaptureDimens.ExposureIndexBottomStart.toPx()
         val bottomEnd = CaptureDimens.ExposureIndexBottom.toPx()
 
-        // Split center index from the reference: the selected label/value owns the empty
-        // center gap, with a short warm index entering from above and below.
-        for ((spread, alpha) in listOf(5f to .08f, 3.2f to .14f)) {
-            val halo = markerColor.copy(alpha = alpha)
-            val w = markerWidth * spread
-            drawRoundRect(halo, Offset(center - w / 2f, topStart - w / 2f), Size(w, topEnd - topStart + w), CornerRadius(w / 2f))
-            drawRoundRect(halo, Offset(center - w / 2f, bottomStart - w / 2f), Size(w, bottomEnd - bottomStart + w), CornerRadius(w / 2f))
-        }
+        // Single soft halo + crisp core for the split center index.
+        val haloWidth = markerWidth * 3.8f
+        val haloColor = markerColor.copy(alpha = .18f)
+        drawRoundRect(haloColor, Offset(center - haloWidth / 2f, topStart - haloWidth / 2f), Size(haloWidth, topEnd - topStart + haloWidth), CornerRadius(haloWidth / 2f))
+        drawRoundRect(haloColor, Offset(center - haloWidth / 2f, bottomStart - haloWidth / 2f), Size(haloWidth, bottomEnd - bottomStart + haloWidth), CornerRadius(haloWidth / 2f))
         drawMark(center, topStart, markerWidth, topEnd - topStart, markerColor)
         drawMark(center, bottomStart, markerWidth, bottomEnd - bottomStart, markerColor)
+
+        // Cached text labels in the center void and anchor ends (zero allocation while scrubbing repeated stops).
+        if (titleCache.size > 24) titleCache.clear()
+        if (valueCache.size > 160) valueCache.clear()
+        if (anchorCache.size > 160) anchorCache.clear()
+
+        val titleLayout = titleCache.getOrPut(titleText) { textMeasurer.measure(titleText, titleStyle, maxLines = 1) }
+        val valueLayout = valueCache.getOrPut(currentText) { textMeasurer.measure(currentText, valueStyle, maxLines = 1) }
+        val centerGroupHeight = titleLayout.size.height + valueLayout.size.height
+        val centerTop = (size.height - centerGroupHeight) / 2f
+        drawText(titleLayout, topLeft = Offset(center - titleLayout.size.width / 2f, centerTop))
+        drawText(valueLayout, topLeft = Offset(center - valueLayout.size.width / 2f, centerTop + titleLayout.size.height))
+
+        val bottomPad = 2.dp.toPx()
+        if (prevText.isNotEmpty()) {
+            val prevLayout = anchorCache.getOrPut(prevText) { textMeasurer.measure(prevText, anchorStyle, maxLines = 1) }
+            drawText(prevLayout, topLeft = Offset(inset, size.height - bottomPad - prevLayout.size.height))
+        }
+        if (nextText.isNotEmpty()) {
+            val nextLayout = anchorCache.getOrPut(nextText) { textMeasurer.measure(nextText, anchorStyle, maxLines = 1) }
+            drawText(nextLayout, topLeft = Offset(size.width - inset - nextLayout.size.width, size.height - bottomPad - nextLayout.size.height))
+        }
     }
 }

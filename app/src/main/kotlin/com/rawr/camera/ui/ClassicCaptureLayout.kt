@@ -1,13 +1,21 @@
 package com.rawr.camera.ui
 
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -175,8 +183,11 @@ internal fun ClassicCaptureLayout(
     // aspects end where the controls start: hiding them only left the record button in an empty black area.
     val cleanRecording = recordingNow && !revealed && bleedRatio != null
     val cleanNow = androidx.compose.runtime.rememberUpdatedState(cleanRecording)
-    androidx.compose.runtime.SideEffect { PanelPlace.cleanRecording = cleanRecording }
+    androidx.compose.runtime.SideEffect {
+        if (PanelPlace.cleanRecording != cleanRecording) PanelPlace.cleanRecording = cleanRecording
+    }
     val cleanAlpha by animateFloatAsState(if (cleanRecording) 0f else 1f, tween(150), label = "recordingClean")
+    val colorScheme = MaterialTheme.colorScheme
     BoxWithConstraints(modifier) {
         // Reserve the shutter/record area and both monitors before sizing the
         // 3:4 viewfinder. A short display must not push the readout below nav.
@@ -197,11 +208,12 @@ internal fun ClassicCaptureLayout(
         // U5: an open FILM / LOOK sheet takes the tiles' and the lens row's room.
         val landscapePanel = valuesBelow && !keepBottom &&
             state.orientation == com.rawr.camera.model.Orientation.Landscape
+        val keptLandscape = valuesBelow && keepBottom &&
+            state.orientation == com.rawr.camera.model.Orientation.Landscape
         androidx.compose.runtime.SideEffect {
-            PanelPlace.below = valuesBelow
-            PanelPlace.sideways = landscapePanel
-            PanelPlace.keptLandscape = valuesBelow && keepBottom &&
-                state.orientation == com.rawr.camera.model.Orientation.Landscape
+            if (PanelPlace.below != valuesBelow) PanelPlace.below = valuesBelow
+            if (PanelPlace.sideways != landscapePanel) PanelPlace.sideways = landscapePanel
+            if (PanelPlace.keptLandscape != keptLandscape) PanelPlace.keptLandscape = keptLandscape
         }
         // Dock layout: the FILM / LOOK sheet opens over the picture's foot and takes no one's room.
         val panelOpen = valuesBelow && !landscapePanel && !cleanRecording && ((LookSheetState.open && !DockLayout.on) ||
@@ -218,7 +230,10 @@ internal fun ClassicCaptureLayout(
         val dockTop = DockLayout.on && valuesBelow && !landscapePanel
         // The dock in the panel beside the picture (mock-up G2).
         val dockSide = DockLayout.on && landscapePanel
-        androidx.compose.runtime.SideEffect { DockLayout.rowActive = dockTop; DockLayout.side = dockSide }
+        androidx.compose.runtime.SideEffect {
+            if (DockLayout.rowActive != dockTop) DockLayout.rowActive = dockTop
+            if (DockLayout.side != dockSide) DockLayout.side = dockSide
+        }
         val valuesReserve = if (valuesBelow) DockLayout.valuesRowHeight + 4.dp else 0.dp
         val monitorRows = if (valuesBelow) 1 else 2
         val viewfinderMaxHeight = (maxHeight - CaptureDimens.TopBarHeight -
@@ -237,7 +252,9 @@ internal fun ClassicCaptureLayout(
         val nightNow by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
         val rowEmpty = dockTop && DockLayout.topRowEmpty(state.captureMode == com.rawr.camera.model.CaptureMode.Video, nightNow)
         val topGone = dockTop && (rowEmpty || (DockLayout.minimal && !DockLayout.editing))
-        androidx.compose.runtime.SideEffect { DockLayout.spreadControls = topGone }
+        androidx.compose.runtime.SideEffect {
+            if (DockLayout.spreadControls != topGone) DockLayout.spreadControls = topGone
+        }
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             // Held sideways the time code and the recording's figures are in the panel beside the picture: the top bar
             // stays, its buttons turned one by one.
@@ -337,11 +354,32 @@ internal fun ClassicCaptureLayout(
                     bottomSlotInside = !valuesBelow
                 )
                 // Minimal: the row above the picture, pulled down from its handle, over the picture's top.
-                if (dockTop && DockLayout.minimal && DockLayout.topOpen && !DockLayout.editing && !recordingNow && !cleanRecording) {
-                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                        CaptureTopBar(state, dispatch, onOpenSettings, videoLocked = videoLocked,
+                val minimalDrawerVisible = dockTop && DockLayout.minimal && DockLayout.topOpen &&
+                    !DockLayout.editing && !recordingNow && !cleanRecording
+                val minimalDrawerShape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+                val minimalDrawerBg = colorScheme.surfaceContainerLow.copy(
+                    alpha = if (bleedRatio != null) DockLayout.backingAlpha(.94f) else .94f
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = minimalDrawerVisible,
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                    enter = slideInVertically(panelSpring()) { -it / 2 } + fadeIn(tween(150)),
+                    exit = slideOutVertically(panelSpring()) { -it / 2 } + fadeOut(tween(110))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalSwipe(down = false) { DockLayout.topOpen = false }
+                            .background(minimalDrawerBg, minimalDrawerShape)
+                            .border(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.34f), minimalDrawerShape)
+                    ) {
+                        CaptureTopBar(
+                            state, dispatch, onOpenSettings,
+                            videoLocked = videoLocked,
                             vfControlsHidden = quick.anyVfControlHidden,
-                            background = Color.Black.copy(alpha = .6f), dockPart = 1)
+                            background = Color.Transparent,
+                            dockPart = 1
+                        )
                     }
                 }
                 if (isVideo && videoControls.recording && !valuesBelow) {
@@ -369,10 +407,32 @@ internal fun ClassicCaptureLayout(
                             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 4.dp).occupies("foot")) {
                                 if (!lookOnly) DockTrayView()
                                 if (!lookOnly) MemTrayView(state, dispatch, renderProfiles, onSelectRenderProfile)
-                                if (DockLayout.fnOpen && !lookOnly) {
-                                    CaptureTopBar(state.copy(orientation = com.rawr.camera.model.Orientation.Portrait), dispatch,
-                                        onOpenSettings, videoLocked = videoLocked, vfControlsHidden = quick.anyVfControlHidden,
-                                        background = Color.Black.copy(alpha = .6f), dockPart = 2)
+                                AnimatedVisibility(
+                                    visible = DockLayout.fnOpen && !lookOnly,
+                                    enter = fadeIn(tween(150)) + slideInVertically(panelSpring()) { it / 3 },
+                                    exit = fadeOut(tween(110)) + slideOutVertically(panelSpring()) { it / 3 }
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .swipeDownToDismiss(enabled = DockLayout.fnOpen && !lookOnly) {
+                                                DockLayout.fnOpen = false
+                                                DockLayout.editing = false
+                                            }
+                                    ) {
+                                        CaptureTopBar(
+                                            state.copy(orientation = com.rawr.camera.model.Orientation.Portrait),
+                                            dispatch,
+                                            onOpenSettings,
+                                            videoLocked = videoLocked,
+                                            vfControlsHidden = quick.anyVfControlHidden,
+                                            background = colorScheme.surfaceContainerLow.copy(
+                                                alpha = if (bleedRatio != null) DockLayout.backingAlpha(.94f) else .94f
+                                            ),
+                                            dockPart = 2
+                                        )
+                                    }
                                 }
                                 if (!lookOnly) SliderBarView()
                             }
@@ -542,18 +602,42 @@ internal fun ClassicCaptureLayout(
                             // options that are not in the bar above) opens over the picture's foot, above the values.
                             Column(
                                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().occupies("foot").then(
-                                    if (dockTop && bleedRatio != null && !cleanRecording) Modifier.background(Color.Black.copy(alpha = DockLayout.backingAlpha(.55f)))
-                                    else Modifier
+                                    if (dockTop && bleedRatio != null && !cleanRecording) {
+                                        Modifier.background(colorScheme.surfaceContainerLowest.copy(alpha = DockLayout.backingAlpha(.55f)))
+                                    } else Modifier
                                 )
                             ) {
                             // Dock layout: the tray of an option with a list (FORMAT, CODEC), over the picture's foot.
                             if (dockTop && !cleanRecording && !panelOpen) DockTrayView()
                             if (dockTop && !cleanRecording && !panelOpen) MemTrayView(state, dispatch, renderProfiles, onSelectRenderProfile)
                             androidx.compose.runtime.LaunchedEffect(state.captureMode, dockTop, panelOpen, cleanRecording) { DockTray.close() }
-                            if (dockTop && DockLayout.fnOpen && !cleanRecording && !panelOpen) {
-                                CaptureTopBar(state, dispatch, onOpenSettings, videoLocked = videoLocked,
-                                    vfControlsHidden = quick.anyVfControlHidden,
-                                    background = Color.Black.copy(alpha = if (bleedRatio != null) DockLayout.backingAlpha(.6f) else .6f), dockPart = 2)
+                            val portraitFnVisible = dockTop && DockLayout.fnOpen && !cleanRecording && !panelOpen
+                            AnimatedVisibility(
+                                visible = portraitFnVisible,
+                                enter = fadeIn(tween(150)) + slideInVertically(panelSpring()) { it / 3 },
+                                exit = fadeOut(tween(110)) + slideOutVertically(panelSpring()) { it / 3 }
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .swipeDownToDismiss(enabled = portraitFnVisible) {
+                                            DockLayout.fnOpen = false
+                                            DockLayout.editing = false
+                                        }
+                                ) {
+                                    CaptureTopBar(
+                                        state,
+                                        dispatch,
+                                        onOpenSettings,
+                                        videoLocked = videoLocked,
+                                        vfControlsHidden = quick.anyVfControlHidden,
+                                        background = colorScheme.surfaceContainerLow.copy(
+                                            alpha = if (bleedRatio != null) DockLayout.backingAlpha(.94f) else .94f
+                                        ),
+                                        dockPart = 2
+                                    )
+                                }
                             }
                             ViewfinderBottomSlot(
                                 state = state,
@@ -695,8 +779,18 @@ internal fun Modifier.turnedPanel(): Modifier = this.then(
  * EDIT card can keep clear of it (Paulo, Dec 9).
  */
 internal fun Modifier.occupies(key: String): Modifier = composed {
-    androidx.compose.runtime.DisposableEffect(key) { onDispose { DockLayout.occupied.remove(key) } }
-    onGloballyPositioned { val r = it.boundsInRoot(); if (DockLayout.occupied[key] != r) DockLayout.occupied[key] = r }
+    val editing = DockLayout.editing
+    androidx.compose.runtime.DisposableEffect(key, editing) {
+        onDispose { DockLayout.occupied.remove(key) }
+    }
+    if (!editing) {
+        this
+    } else {
+        onGloballyPositioned {
+            val r = it.boundsInRoot()
+            if (DockLayout.occupied[key] != r) DockLayout.occupied[key] = r
+        }
+    }
 }
 
 

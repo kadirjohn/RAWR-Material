@@ -1,6 +1,8 @@
 package com.rawr.camera.ui
 
 import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -368,6 +370,9 @@ private fun adjustDockSurface(base: Color): Color = when (CapturePalette.surface
 
 private fun dockSurfaceLowest(): Color {
     if (CapturePalette.isMonetActive) return CapturePalette.color(ThemeColor.Background)
+    if (CapturePalette.preset == ThemePreset.Custom) {
+        CapturePalette.overrideColor(ThemeColor.Background)?.let { return adjustDockSurface(lerp(it, Color.White, 0.04f)) }
+    }
     return when (CapturePalette.preset) {
         ThemePreset.Leica -> adjustDockSurface(Color(0xFF0D0B0C))
         ThemePreset.Mono -> adjustDockSurface(Color(0xFF0C0C0C))
@@ -375,9 +380,26 @@ private fun dockSurfaceLowest(): Color {
     }
 }
 
+private fun dockSurfaceLow(): Color {
+    if (CapturePalette.isMonetActive) return CapturePalette.color(ThemeColor.Panel)
+    if (CapturePalette.preset == ThemePreset.Custom) {
+        CapturePalette.overrideColor(ThemeColor.Panel)?.let { return it }
+    }
+    return when (CapturePalette.preset) {
+        ThemePreset.Leica -> adjustDockSurface(Color(0xFF151213))
+        ThemePreset.Mono -> adjustDockSurface(Color(0xFF141414))
+        else -> adjustDockSurface(lerp(Color(0xFF131315), DockLayout.Accent, 0.035f))
+    }
+}
+
 private fun dockSurfaceContainer(): Color {
     if (CapturePalette.isMonetActive) {
         return lerp(CapturePalette.color(ThemeColor.Panel), CapturePalette.color(ThemeColor.Chip), 0.5f)
+    }
+    if (CapturePalette.preset == ThemePreset.Custom) {
+        val low = CapturePalette.overrideColor(ThemeColor.Panel)
+        val high = CapturePalette.overrideColor(ThemeColor.Chip)
+        if (low != null && high != null) return lerp(low, high, 0.5f)
     }
     return when (CapturePalette.preset) {
         ThemePreset.Leica -> adjustDockSurface(Color(0xFF1D191A))
@@ -433,84 +455,141 @@ private fun dockOnSurfaceVariant(): Color {
     }
 }
 
+/**
+ * Live M3E tonal colors for Dock surfaces resolved from the active [MaterialTheme.colorScheme],
+ * ensuring Relief & Flat surfaces faithfully track Monet, Leica, Mono, Ember, and Custom overrides.
+ */
+internal data class DockTonalColors(
+    val surfaceLowest: Color,
+    val surfaceLow: Color,
+    val surfaceContainer: Color,
+    val surfaceHigh: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val primary: Color,
+    val outlineVariant: Color,
+    val onSurface: Color,
+    val onSurfaceVariant: Color
+)
+
+@Composable
+internal fun rememberDockTonalColors(): DockTonalColors {
+    val scheme = MaterialTheme.colorScheme
+    return DockTonalColors(
+        surfaceLowest = scheme.surfaceContainerLowest,
+        surfaceLow = scheme.surfaceContainerLow,
+        surfaceContainer = scheme.surfaceContainer,
+        surfaceHigh = scheme.surfaceContainerHigh,
+        primaryContainer = scheme.primaryContainer,
+        onPrimaryContainer = scheme.onPrimaryContainer,
+        primary = scheme.primary,
+        outlineVariant = scheme.outlineVariant,
+        onSurface = scheme.onSurface,
+        onSurfaceVariant = scheme.onSurfaceVariant
+    )
+}
+
 /** An M3E tonal key surface (active primaryContainer or idle surfaceContainerHigh) filling the box less the given inset. */
-private fun DrawScope.dockKey(sunk: Boolean, insetX: Float, insetY: Float, radius: Float) {
+private fun DrawScope.dockKey(
+    sunk: Boolean,
+    insetX: Float,
+    insetY: Float,
+    radius: Float,
+    colors: DockTonalColors? = null
+) {
     val topLeft = Offset(insetX, insetY)
     val keySize = Size(size.width - 2 * insetX, size.height - 2 * insetY)
     val r = CornerRadius(radius, radius)
-    val fill = if (sunk) dockPrimaryContainer() else dockSurfaceHigh()
-    val stroke = if (sunk) DockLayout.Accent.copy(alpha = .32f) else dockOutlineVariant()
+    val fill = if (sunk) {
+        colors?.primaryContainer ?: dockPrimaryContainer()
+    } else {
+        colors?.surfaceHigh ?: dockSurfaceHigh()
+    }
+    val accent = colors?.primary ?: DockLayout.Accent
+    val stroke = if (sunk) accent.copy(alpha = .32f) else (colors?.outlineVariant ?: dockOutlineVariant())
     drawRoundRect(fill, topLeft, keySize, r)
     drawRoundRect(stroke, topLeft, keySize, r, style = Stroke(0.75.dp.toPx()))
 }
 
 /** The tone's short bar: what is set or in use. */
-private fun DrawScope.dockMark(y: Float) {
+private fun DrawScope.dockMark(y: Float, accent: Color = DockLayout.Accent) {
     val w = 12.dp.toPx()
-    drawRoundRect(DockLayout.Accent, Offset((size.width - w) / 2f, y), Size(w, 2.dp.toPx()), CornerRadius(1.dp.toPx(), 1.dp.toPx()))
+    drawRoundRect(accent, Offset((size.width - w) / 2f, y), Size(w, 2.dp.toPx()), CornerRadius(1.dp.toPx(), 1.dp.toPx()))
 }
 
 /** A dock cell. Relief: an M3E tonal key, primaryContainer with the tone's bar while selected. Flat: a hairline on its left, a dot at its foot. */
-internal fun Modifier.dockCell(selected: Boolean): Modifier = drawBehind {
+internal fun Modifier.dockCell(selected: Boolean, colors: DockTonalColors? = null): Modifier = drawBehind {
+    val accent = colors?.primary ?: DockLayout.Accent
     if (DockLayout.relief) {
-        dockKey(selected, 2.dp.toPx(), 2.5.dp.toPx(), 11.dp.toPx())
-        if (selected) dockMark(4.dp.toPx())
+        dockKey(selected, 2.dp.toPx(), 2.5.dp.toPx(), 11.dp.toPx(), colors)
+        if (selected) dockMark(4.dp.toPx(), accent)
     } else {
-        drawLine(DockLayout.Hair, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
-        if (selected) drawCircle(DockLayout.Accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height - 3.dp.toPx()))
+        drawLine(colors?.outlineVariant ?: DockLayout.Hair, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
+        if (selected) drawCircle(accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height - 3.dp.toPx()))
     }
 }
 
 /** The dock's row: hairlines above and below it (flat only; the keys of the relief need none). */
-internal fun Modifier.dockRow(): Modifier = drawBehind {
+internal fun Modifier.dockRow(colors: DockTonalColors? = null): Modifier = drawBehind {
     if (DockLayout.relief) return@drawBehind
-    drawLine(DockLayout.Hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
-    drawLine(DockLayout.Hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+    val hair = colors?.outlineVariant ?: DockLayout.Hair
+    drawLine(hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
+    drawLine(hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
 }
 
 /** Relief: the tonal recessed track the lenses and the modes sit in. */
-internal fun Modifier.dockTrack(): Modifier = drawBehind {
+internal fun Modifier.dockTrack(colors: DockTonalColors? = null): Modifier = drawBehind {
     if (!DockLayout.relief) return@drawBehind
     val r = CornerRadius(13.dp.toPx(), 13.dp.toPx())
-    drawRoundRect(dockSurfaceLowest(), Offset.Zero, size, r)
-    drawRoundRect(dockOutlineVariant(), Offset.Zero, size, r, style = Stroke(0.75.dp.toPx()))
+    drawRoundRect(colors?.surfaceLowest ?: dockSurfaceLowest(), Offset.Zero, size, r)
+    drawRoundRect(colors?.outlineVariant ?: dockOutlineVariant(), Offset.Zero, size, r, style = Stroke(0.75.dp.toPx()))
 }
 
 /** Relief: the tonal key of the lens or mode in use, inside its track; a mode also gets the tone's dot on its left. */
-internal fun Modifier.dockThumb(selected: Boolean, dot: Boolean = false): Modifier = drawBehind {
+internal fun Modifier.dockThumb(selected: Boolean, dot: Boolean = false, colors: DockTonalColors? = null): Modifier = drawBehind {
     if (!DockLayout.relief || !selected) return@drawBehind
-    dockKey(false, 2.dp.toPx(), 3.dp.toPx(), 10.dp.toPx())
-    if (dot) drawCircle(DockLayout.Accent, 2.dp.toPx(), Offset(9.dp.toPx(), size.height / 2f))
+    dockKey(false, 2.dp.toPx(), 3.dp.toPx(), 10.dp.toPx(), colors)
+    if (dot) drawCircle(colors?.primary ?: DockLayout.Accent, 2.dp.toPx(), Offset(9.dp.toPx(), size.height / 2f))
 }
 
 /** Flat: a thin rule under the selected text of the lens line. */
-internal fun Modifier.dockUnderline(selected: Boolean): Modifier = drawBehind {
-    if (selected && !DockLayout.relief) drawLine(DockLayout.Accent, Offset(0f, size.height + 1.dp.toPx()), Offset(size.width, size.height + 1.dp.toPx()), 1.5.dp.toPx())
+internal fun Modifier.dockUnderline(selected: Boolean, colors: DockTonalColors? = null): Modifier = drawBehind {
+    if (selected && !DockLayout.relief) {
+        drawLine(
+            colors?.primary ?: DockLayout.Accent,
+            Offset(0f, size.height + 1.dp.toPx()),
+            Offset(size.width, size.height + 1.dp.toPx()),
+            1.5.dp.toPx()
+        )
+    }
 }
 
 /** Flat: a dot at the foot of the box (the mode in use). */
-internal fun Modifier.dockDotInside(on: Boolean): Modifier = drawBehind {
-    if (on && !DockLayout.relief) drawCircle(DockLayout.Accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height - 2.5.dp.toPx()))
+internal fun Modifier.dockDotInside(on: Boolean, colors: DockTonalColors? = null): Modifier = drawBehind {
+    if (on && !DockLayout.relief) {
+        drawCircle(colors?.primary ?: DockLayout.Accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height - 2.5.dp.toPx()))
+    }
 }
 
 /** A dock option that is on: the tone's bar over it (relief) or a dot just under it (flat). */
-internal fun Modifier.dockDot(on: Boolean): Modifier = drawBehind {
+internal fun Modifier.dockDot(on: Boolean, colors: DockTonalColors? = null): Modifier = drawBehind {
     if (!on) return@drawBehind
-    if (DockLayout.relief) dockMark(-4.dp.toPx())
-    else drawCircle(DockLayout.Accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height + 4.dp.toPx()))
+    val accent = colors?.primary ?: DockLayout.Accent
+    if (DockLayout.relief) dockMark(-4.dp.toPx(), accent)
+    else drawCircle(accent, 1.8.dp.toPx(), Offset(size.width / 2f, size.height + 4.dp.toPx()))
 }
 
 /** Relief: a chip of a sheet as a tonal key - surfaceContainerHigh, or primaryContainer with the tone's bar while in use. */
-internal fun Modifier.dockChip(active: Boolean): Modifier = drawBehind {
-    dockKey(active, 0f, 0f, 10.dp.toPx())
-    if (active) dockMark(2.dp.toPx())
+internal fun Modifier.dockChip(active: Boolean, colors: DockTonalColors? = null): Modifier = drawBehind {
+    dockKey(active, 0f, 0f, 10.dp.toPx(), colors)
+    if (active) dockMark(2.dp.toPx(), colors?.primary ?: DockLayout.Accent)
 }
 
 /** Relief: a tonal frame around the gallery's picture. */
-internal fun Modifier.dockFrame(radius: androidx.compose.ui.unit.Dp): Modifier = drawBehind {
+internal fun Modifier.dockFrame(radius: androidx.compose.ui.unit.Dp, colors: DockTonalColors? = null): Modifier = drawBehind {
     if (!DockLayout.relief) return@drawBehind
     val g = 3.dp.toPx()
     val r = CornerRadius(radius.toPx() + g, radius.toPx() + g)
-    drawRoundRect(dockSurfaceContainer(), Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g), r)
-    drawRoundRect(dockOutlineVariant(), Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g), r, style = Stroke(0.75.dp.toPx()))
+    drawRoundRect(colors?.surfaceContainer ?: dockSurfaceContainer(), Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g), r)
+    drawRoundRect(colors?.outlineVariant ?: dockOutlineVariant(), Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g), r, style = Stroke(0.75.dp.toPx()))
 }

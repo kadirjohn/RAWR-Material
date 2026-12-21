@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
@@ -64,10 +65,14 @@ import androidx.compose.material3.IconButton
 import com.rawr.camera.ui.CaptureColors
 import com.rawr.camera.ui.CaptureTheme
 import com.rawr.camera.ui.CaptureText
-import com.rawr.camera.ui.MutedLabelColor
-import com.rawr.camera.ui.PanelColor
-import com.rawr.camera.ui.TileColor
+import com.rawr.camera.ui.LocalCaptureHaptics
 import com.rawr.camera.ui.icons.rounded.MonitorHeart
+import com.rawr.camera.ui.labelColor
+import com.rawr.camera.ui.mutedLabelColor
+import com.rawr.camera.ui.outlineColor
+import com.rawr.camera.ui.panelColor
+import com.rawr.camera.ui.rememberCaptureHaptics
+import com.rawr.camera.ui.tileColor
 
 /** The look builder's tabs, in processing order. */
 internal enum class RextoneTab(val label: String) {
@@ -108,8 +113,9 @@ internal fun RextoneSettings(state: SettingsUiState, dispatch: SettingsDispatch,
     val saveForUndo = { undo.add(look.curves to look.baseCurve); if (undo.size > 50) undo.removeAt(0); Unit }
     val setBase = { points: List<CurvePoint> -> dispatch.invoke(SetLook(look.withBaseCurve(points))) }
     CaptureTheme {
-        CompositionLocalProvider(LocalCompactControls provides true) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(CaptureColors.Background).testTag(SettingsTestTags.sectionRoot("Rextone"))) {
+        val haptics = rememberCaptureHaptics()
+        CompositionLocalProvider(LocalCompactControls provides true, LocalCaptureHaptics provides haptics) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag(SettingsTestTags.sectionRoot("Rextone"))) {
                 val width = maxWidth; val height = maxHeight
                 val landscape = width > height
                 val panel: @Composable (Modifier) -> Unit = { m ->
@@ -168,8 +174,13 @@ private val HEADER_HEIGHT = 44.dp
 @Composable
 private fun BoxScope.RextoneGraphCard(look: LookSettings, histogram: IntArray?, exposureEv: Float, profileCurve: FloatArray?,
                                       agxControls: FloatArray?) {
-    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = THUMB + 20.dp)
-        .background(Color.Black.copy(alpha = .74f), RoundedCornerShape(10.dp)).padding(10.dp)) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = THUMB + 20.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .90f), shape)
+            .border(1.dp, outlineColor(), shape)
+            .padding(10.dp)
+    ) {
         RextoneTonemapGraph(look, histogram, exposureEv, profileCurve, agxControls)
     }
 }
@@ -180,17 +191,23 @@ private fun BoxScope.RextoneLookChip(v: SettingsValues, dispatch: SettingsDispat
     val saved = v.activeSavedLook()
     val modified = v.isLookModified()
     val canSave = modified && saved?.builtIn == false
-    Row(Modifier.align(Alignment.TopStart).padding(8.dp)
-        .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val shape = RoundedCornerShape(12.dp)
+    val haptics = LocalCaptureHaptics.current
+    Row(
+        Modifier.align(Alignment.TopStart).padding(8.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .82f), shape)
+            .border(1.dp, outlineColor(), shape)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         if (activity.isNotBlank()) {
             // The viewer's progress (demosaicing, applying look) takes the chip's place while it runs.
             CaptureText(activity, color = CaptureColors.AccentSoft, size = 11, modifier = Modifier.testTag(rextoneTag("activity")))
         } else {
-            CaptureText(saved?.name ?: "Look", color = CaptureColors.Accent, size = 11, modifier = Modifier.testTag(rextoneTag("name")))
-            if (modified) Box(Modifier.size(6.dp).background(CaptureColors.Accent, CircleShape).testTag(rextoneTag("dirty")))
-            if (canSave) CaptureText("Save", color = Color.White, size = 11,
-                modifier = Modifier.clickable { dispatch.invoke(SaveActiveLook) }.padding(start = 4.dp).testTag(rextoneTag("save")))
+            CaptureText(saved?.name ?: "Look", color = MaterialTheme.colorScheme.primary, size = 11, modifier = Modifier.testTag(rextoneTag("name")))
+            if (modified) Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape).testTag(rextoneTag("dirty")))
+            if (canSave) CaptureText("Save", color = labelColor(), size = 11,
+                modifier = Modifier.clickable { haptics.selection(); dispatch.invoke(SaveActiveLook) }.padding(start = 4.dp).testTag(rextoneTag("save")))
         }
     }
 }
@@ -207,25 +224,28 @@ private fun RextoneHeader(v: SettingsValues, dispatch: SettingsDispatch, scopeMo
     var leaving by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     val back = { if (modified) leaving = true else dispatch.invoke(NavigateBack) }
+    val haptics = LocalCaptureHaptics.current
+    val primary = MaterialTheme.colorScheme.primary
+    val muted = mutedLabelColor()
     BackHandler(onBack = back)
     Row(
         Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        IconButton(onClick = back, modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)) {
+        IconButton(onClick = { haptics.selection(); back() }, modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onSheet, modifier = Modifier.testTag(rextoneTag("sheet"))) {
-            val tint = if (sheetOpen) CaptureColors.Accent else MutedLabelColor
+        IconButton(onClick = { haptics.selection(); onSheet() }, modifier = Modifier.testTag(rextoneTag("sheet"))) {
+            val tint = if (sheetOpen) primary else muted
             Canvas(Modifier.size(20.dp)) {
                 val g = 2.dp.toPx(); val c = (size.width - g) / 2
                 for (i in 0..1) for (j in 0..1)
                     drawRoundRect(tint, Offset(i * (c + g), j * (c + g)), androidx.compose.ui.geometry.Size(c, c), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
             }
         }
-        if (graphAvailable) IconButton(onClick = onGraph, modifier = Modifier.testTag(rextoneTag("graph"))) {
-            val tint = if (graphOpen) CaptureColors.Accent else MutedLabelColor
+        if (graphAvailable) IconButton(onClick = { haptics.selection(); onGraph() }, modifier = Modifier.testTag(rextoneTag("graph"))) {
+            val tint = if (graphOpen) primary else muted
             Canvas(Modifier.size(20.dp)) {
                 val path = androidx.compose.ui.graphics.Path()
                 path.moveTo(1.dp.toPx(), size.height - 2.dp.toPx())
@@ -233,12 +253,12 @@ private fun RextoneHeader(v: SettingsValues, dispatch: SettingsDispatch, scopeMo
                 drawPath(path, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
             }
         }
-        IconButton(onClick = onScope, modifier = Modifier.testTag(rextoneTag("scope"))) {
+        IconButton(onClick = { haptics.selection(); onScope() }, modifier = Modifier.testTag(rextoneTag("scope"))) {
             Icon(com.rawr.camera.ui.icons.Icons.Rounded.MonitorHeart, contentDescription = "Scope: ${listOf("off", "waveform", "vectorscope")[scopeMode]}",
-                tint = if (scopeMode == 0) MutedLabelColor else CaptureColors.Accent)
+                tint = if (scopeMode == 0) muted else primary)
         }
-        IconButton(onClick = { info = true }, modifier = Modifier.testTag(rextoneTag("info"))) {
-            Icon(Icons.Rounded.Info, contentDescription = "About Rextone", tint = MutedLabelColor)
+        IconButton(onClick = { haptics.selection(); info = true }, modifier = Modifier.testTag(rextoneTag("info"))) {
+            Icon(Icons.Rounded.Info, contentDescription = "About Rextone", tint = muted)
         }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.testTag(rextoneTag("menu"))) {
@@ -343,15 +363,18 @@ private fun RextoneStage(
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { RextoneStrip(stage) }
                 val film = v.filmOn()
+                val haptics = LocalCaptureHaptics.current
+                val scheme = MaterialTheme.colorScheme
+                val chipShape = RoundedCornerShape(12.dp)
                 Box(
-                    Modifier.padding(end = 12.dp).size(THUMB).clip(RoundedCornerShape(10.dp))
-                        .background(if (filmOpen) CaptureColors.Accent.copy(alpha = .28f) else TileColor)
-                        .border(if (film || filmOpen) 2.dp else 1.dp, if (film || filmOpen) CaptureColors.Accent else Color(0xFF35383C), RoundedCornerShape(10.dp))
-                        .clickable(onClick = onFilm).testTag(rextoneTag("film_button")),
+                    Modifier.padding(end = 12.dp).size(THUMB).clip(chipShape)
+                        .background(if (filmOpen) scheme.primaryContainer else tileColor())
+                        .border(if (film || filmOpen) 2.dp else 1.dp, if (film || filmOpen) scheme.primary else outlineColor(), chipShape)
+                        .clickable { haptics.selection(); onFilm() }.testTag(rextoneTag("film_button")),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(com.rawr.camera.ui.icons.Icons.Rounded.Movie, contentDescription = "Film simulation",
-                        tint = if (film) CaptureColors.Accent else Color.White, modifier = Modifier.size(22.dp))
+                        tint = if (film || filmOpen) scheme.primary else labelColor(), modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -391,9 +414,13 @@ private fun RextoneSheet(stage: RextoneStageState, values: SettingsValues, onPic
             if (tile != null) tiles[ref.id] = tile
         }
     }
+    val tileBg = tileColor()
+    val tileBorder = outlineColor()
+    val primary = MaterialTheme.colorScheme.primary
+    val muted = mutedLabelColor()
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
-        modifier.background(CaptureColors.Background).testTag(rextoneTag("sheet_grid")),
+        modifier.background(MaterialTheme.colorScheme.background).testTag(rextoneTag("sheet_grid")),
         contentPadding = PaddingValues(0.dp), horizontalArrangement = Arrangement.spacedBy(0.dp), verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         items(stage.references.size) { i ->
@@ -401,9 +428,9 @@ private fun RextoneSheet(stage: RextoneStageState, values: SettingsValues, onPic
             val selected = ref.id == stage.selectedId
             Box(
                 // Tiles touch; a hairline separates them and the picked one is outlined in the accent colour on top.
-                Modifier.fillMaxWidth().aspectRatio(1.4f).background(TileColor)
-                    .border(.5.dp, Color(0xFF35383C))
-                    .then(if (selected) Modifier.zIndex(1f).border(2.dp, CaptureColors.Accent) else Modifier)
+                Modifier.fillMaxWidth().aspectRatio(1.4f).background(tileBg)
+                    .border(.5.dp, tileBorder)
+                    .then(if (selected) Modifier.zIndex(1f).border(2.dp, primary) else Modifier)
                     .clickable { onPick(ref.id) }.testTag(rextoneTag("sheet_${ref.id}")),
                 contentAlignment = Alignment.Center
             ) {
@@ -413,7 +440,7 @@ private fun RextoneSheet(stage: RextoneStageState, values: SettingsValues, onPic
                 (tile ?: thumbnail)?.let {
                     Image(it.asImageBitmap(), ref.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                         alpha = if (tile != null) 1f else .5f)
-                } ?: CaptureText("…", color = MutedLabelColor)
+                } ?: CaptureText("…", color = muted)
             }
         }
     }
@@ -443,10 +470,10 @@ private fun RextoneViewer(stage: RextoneStageState, scope: RextoneScopeUi, modif
             if (stage.references.isEmpty()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     RextoneImportButton("Add a DNG", rextoneTag("add_reference_big"), stage.add, Modifier.width(200.dp))
-                    CaptureText("Up to 12.5 MP", color = MutedLabelColor, size = 10)
+                    CaptureText("Up to 12.5 MP", color = mutedLabelColor(), size = 10)
                 }
             } else {
-                CaptureText("Opening the picture…", color = MutedLabelColor)
+                CaptureText("Opening the picture…", color = mutedLabelColor())
             }
         }
     }
@@ -465,6 +492,12 @@ private fun RextoneStrip(stage: RextoneStageState) {
             dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Keep")) } }
         )
     }
+    val haptics = LocalCaptureHaptics.current
+    val chipShape = RoundedCornerShape(12.dp)
+    val tileBg = tileColor()
+    val tileBorder = outlineColor()
+    val primary = MaterialTheme.colorScheme.primary
+    val muted = mutedLabelColor()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
         .padding(horizontal = 12.dp, vertical = 8.dp).testTag(rextoneTag("strip")),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -473,9 +506,9 @@ private fun RextoneStrip(stage: RextoneStageState) {
             val present = ref.id in stage.available
             val picture by produceState<Bitmap?>(null, ref.id, present) { value = if (present) stage.session.thumbnail(ref.id) else null }
             Box(
-                Modifier.size(THUMB).clip(RoundedCornerShape(10.dp)).background(TileColor)
-                    .border(if (selected) 2.dp else 1.dp, if (selected) CaptureColors.Accent else Color(0xFF35383C), RoundedCornerShape(10.dp))
-                    .combinedClickable(onClick = { stage.select(ref.id) }, onLongClick = { removing = ref }).testTag(rextoneTag("reference_${ref.id}"))
+                Modifier.size(THUMB).clip(chipShape).background(tileBg)
+                    .border(if (selected) 2.dp else 1.dp, if (selected) primary else tileBorder, chipShape)
+                    .combinedClickable(onClick = { haptics.selection(); stage.select(ref.id) }, onLongClick = { haptics.longPress(); removing = ref }).testTag(rextoneTag("reference_${ref.id}"))
             ) {
                 picture?.let {
                     Image(it.asImageBitmap(), ref.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
@@ -484,10 +517,11 @@ private fun RextoneStrip(stage: RextoneStageState) {
             }
         }
         Box(
-            Modifier.size(THUMB).clip(RoundedCornerShape(10.dp)).background(TileColor).clickable(onClick = stage.add)
+            Modifier.size(THUMB).clip(chipShape).background(tileBg).border(1.dp, tileBorder, chipShape)
+                .clickable { haptics.selection(); stage.add() }
                 .testTag(rextoneTag("add_reference")),
             contentAlignment = Alignment.Center
-        ) { Icon(Icons.Rounded.Add, contentDescription = "Add a DNG", tint = MutedLabelColor) }
+        ) { Icon(Icons.Rounded.Add, contentDescription = "Add a DNG", tint = muted) }
     }
 }
 
@@ -565,8 +599,13 @@ private fun RextoneControls(state: SettingsUiState, dispatch: SettingsDispatch, 
     val look = state.values.effectiveLook()
     val luts = state.values.userLutProfiles
     val technicalLuts = luts.filterNot { it.isScreenLut() }.map { it.id }
+    val trayDivider = outlineColor()
     Column(
-        modifier.background(PanelColor).testTag(rextoneTag("tray"))
+        modifier.background(panelColor())
+            .drawBehind {
+                drawLine(trayDivider, Offset(0f, 0.5.dp.toPx()), Offset(size.width, 0.5.dp.toPx()), strokeWidth = 1.dp.toPx())
+            }
+            .testTag(rextoneTag("tray"))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(onDragEnd = { if (drag > 60f) hide(); drag = 0f }) { _, dy -> drag += dy }
             }
@@ -629,11 +668,14 @@ internal enum class ColourPart(val label: String, val subs: List<String> = empty
 @Composable
 private fun RextoneSubChoices(labels: List<String>, selected: Int, tagFor: (Int) -> String, marked: (Int) -> Boolean,
                               onSelect: (Int) -> Unit) {
+    val haptics = LocalCaptureHaptics.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = labelColor()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { i, label ->
-                Row(Modifier.height(36.dp).clickable { onSelect(i) }.padding(end = 16.dp).testTag(tagFor(i)), verticalAlignment = Alignment.CenterVertically) {
-                    CaptureText(label, color = if (i == selected) CaptureColors.Accent else com.rawr.camera.ui.LabelColor, size = 10, maxLines = 1)
+                Row(Modifier.height(36.dp).clickable { haptics.selection(); onSelect(i) }.padding(end = 16.dp).testTag(tagFor(i)), verticalAlignment = Alignment.CenterVertically) {
+                    CaptureText(label, color = if (i == selected) primary else onSurface, size = 10, maxLines = 1)
                     if (marked(i)) ChangedDot()
                 }
             }
@@ -644,23 +686,26 @@ private fun RextoneSubChoices(labels: List<String>, selected: Int, tagFor: (Int)
 /** A small accent dot after a choice: something inside it is not at its default. */
 @Composable
 private fun ChangedDot() {
-    Box(Modifier.padding(start = 4.dp).size(5.dp).background(CaptureColors.Accent, CircleShape))
+    Box(Modifier.padding(start = 4.dp).size(5.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
 }
 
 /** A full-width outlined button with a plus, for adding a file. */
 @Composable
 private fun RextoneImportButton(label: String, testTag: String, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), showPlus: Boolean = true) {
+    val haptics = LocalCaptureHaptics.current
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier.height(40.dp).clip(RoundedCornerShape(9.dp))
-            .border(1.dp, CaptureColors.Accent.copy(alpha = .6f), RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick).testTag(testTag),
+        modifier.height(40.dp).clip(shape)
+            .border(1.dp, primary.copy(alpha = .6f), shape)
+            .clickable { haptics.selection(); onClick() }.testTag(testTag),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
     ) {
         if (showPlus) {
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = CaptureColors.Accent, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = primary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        CaptureText(label, color = CaptureColors.Accent)
+        CaptureText(label, color = primary)
     }
 }
 
@@ -673,15 +718,18 @@ internal enum class SpatialPart(val label: String) { LocalTone("Local tone"), De
  */
 @Composable
 private fun RextoneChoices(labels: List<String>, selected: Int, tagFor: (Int) -> String, marked: (Int) -> Boolean = { false }, onSelect: (Int) -> Unit) {
+    val haptics = LocalCaptureHaptics.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = labelColor()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
             Row(
-                Modifier.height(44.dp).clickable { onSelect(i) }.padding(horizontal = 14.dp).testTag(tagFor(i)),
+                Modifier.height(44.dp).clickable { haptics.selection(); onSelect(i) }.padding(horizontal = 14.dp).testTag(tagFor(i)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CaptureText(label, color = if (on) CaptureColors.Accent else com.rawr.camera.ui.LabelColor, maxLines = 1)
+                CaptureText(label, color = if (on) primary else onSurface, maxLines = 1)
                 if (marked(i)) ChangedDot()
             }
         }
@@ -691,25 +739,29 @@ private fun RextoneChoices(labels: List<String>, selected: Int, tagFor: (Int) ->
 /** Tabs along the bottom; the open one is in the accent colour, a dot marks tabs with edits, and Reset (right end) clears the open tab. */
 @Composable
 private fun RextoneTabBar(open: RextoneTab?, changed: (RextoneTab) -> Boolean, onReset: () -> Unit, onTab: (RextoneTab) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(CaptureColors.Surface).navigationBarsPadding().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+    val haptics = LocalCaptureHaptics.current
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    val muted = mutedLabelColor()
+    Row(Modifier.fillMaxWidth().background(scheme.surfaceContainerLowest).navigationBarsPadding().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(rememberScrollState())) {
             RextoneTab.entries.filter { it != RextoneTab.Film }.forEach { t ->
                 val selected = t == open
                 Box(
-                    Modifier.widthIn(min = 56.dp).padding(horizontal = 9.dp).fillMaxHeight().clickable { onTab(t) }.testTag(rextoneTag("tab_${t.name.lowercase()}")),
+                    Modifier.widthIn(min = 56.dp).padding(horizontal = 9.dp).fillMaxHeight().clickable { haptics.selection(); onTab(t) }.testTag(rextoneTag("tab_${t.name.lowercase()}")),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CaptureText(t.label, color = if (selected) CaptureColors.Accent else MutedLabelColor, maxLines = 1)
+                        CaptureText(t.label, color = if (selected) primary else muted, maxLines = 1)
                         if (changed(t)) ChangedDot()
                     }
-                    if (selected) Box(Modifier.align(Alignment.TopCenter).width(24.dp).height(2.dp).background(CaptureColors.Accent))
+                    if (selected) Box(Modifier.align(Alignment.TopCenter).width(24.dp).height(2.dp).background(primary, RoundedCornerShape(1.dp)))
                 }
             }
         }
         if (open != null && changed(open)) {
-            Box(Modifier.fillMaxHeight().clickable(onClickLabel = "Reset ${open.label}", onClick = onReset).padding(horizontal = 16.dp).testTag(rextoneTag("reset_${open.name.lowercase()}")), contentAlignment = Alignment.Center) {
-                CaptureText("Reset", color = CaptureColors.Accent, size = 11, maxLines = 1)
+            Box(Modifier.fillMaxHeight().clickable(onClickLabel = "Reset ${open.label}") { haptics.selection(); onReset() }.padding(horizontal = 16.dp).testTag(rextoneTag("reset_${open.name.lowercase()}")), contentAlignment = Alignment.Center) {
+                CaptureText("Reset", color = primary, size = 11, maxLines = 1)
             }
         }
     }
