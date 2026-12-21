@@ -54,7 +54,7 @@ enum class SettingsSection(val title: String) {
     LookHub("Look"),
     RawHub("RAW development"),
     SystemHub("System"),
-    RedesignToggles("Redesign toggles"),
+    RedesignToggles("RAWR Material toggles"),
     RedesignCameraControls("Camera controls"),
 
     // Kept only for compatibility with older persisted/navigation tests; no longer exposed.

@@ -407,6 +407,21 @@ internal fun CaptureViewfinder(
         CombineLayer(state, Modifier.align(Alignment.TopCenter)
             .then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize()))
         ScopeLayer(state, dispatch, preview, scopeTopInset, scopeBottomInset)
+        if (!popupOpen && !quickPanelOpen && !PanelPlace.cleanRecording && FilmCompareOverlayState.hold == null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize())
+                    .zIndex(6f)
+            ) {
+                PreviewLookSwitcher(
+                    orientation = state.orientation,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 10.dp)
+                )
+            }
+        }
         // Rawr 17U fork: NIGHT's plan, TIME and run (from apos-fandango's rawr-xiaomi14u).
         // Dock layout: the VIEW sheet opens over the picture's foot too (above the Fn row); NIGHT's row sits above it.
         val dockSheetLift = if (DockLayout.rowActive && quickPanelOpen && !popupOpen && state.orientation != Orientation.Landscape)

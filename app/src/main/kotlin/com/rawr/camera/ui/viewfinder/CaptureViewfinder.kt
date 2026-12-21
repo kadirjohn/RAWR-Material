@@ -161,6 +161,15 @@ internal fun CaptureViewfinder(
             controlFrameModifier
                 .then(if (focusOnly) Modifier.zIndex(21f) else Modifier)
         ) {
+            if (!popupOpen) {
+                com.rawr.camera.ui.PreviewLookSwitcher(
+                    orientation = state.orientation,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 10.dp)
+                        .zIndex(6f)
+                )
+            }
             if (showControls || sliders != null || lenses != null || lookStrip != null) Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = CaptureDimens.ViewfinderBottomPadding)
             ) {

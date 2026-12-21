@@ -157,4 +157,8 @@ object CaptureTestTags {
     const val PARAM_FOCUS = "capture_param_focus"
     val MULTIFRAME_BUTTON = element(CaptureElement.Multiframe)
     val FILM_SIM_BUTTON = element(CaptureElement.FilmSim)
+    const val PREVIEW_LOOK_SWITCHER = "capture_preview_look_switcher"
+    const val PREVIEW_LOOK_PREV = "capture_preview_look_prev"
+    const val PREVIEW_LOOK_NEXT = "capture_preview_look_next"
+    const val PREVIEW_LOOK_LABEL = "capture_preview_look_label"
 }

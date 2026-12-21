@@ -73,6 +73,8 @@ internal enum class CameraControlGestureDemo {
 
 @Composable
 internal fun RedesignTogglesSettings(dispatch: SettingsDispatch) {
+    val context = LocalContext.current
+    LaunchedEffect(context) { RedesignControlSettings.load(context) }
     SettingsPageContainer(testTag = SettingsTestTags.sectionRoot("RedesignToggles")) {
         SettingsGroup {
             SettingsRow(
@@ -81,6 +83,14 @@ internal fun RedesignTogglesSettings(dispatch: SettingsDispatch) {
                 leadingIcon = Icons.Rounded.Tune,
                 testTag = SettingsTestTags.row("RedesignToggles", "camera_controls"),
                 onClick = { dispatch.invoke(OpenSection(SettingsSection.RedesignCameraControls)) }
+            )
+            SettingDivider()
+            SettingsSwitchRow(
+                title = "Preview layout switcher",
+                value = "Compact ‹ STD / MIN / CLSC / ORIG › pill at the top-left of the preview. Hold to open Layout settings.",
+                checked = RedesignControlSettings.previewLookSwitcher,
+                testTag = SettingsTestTags.row("RedesignToggles", "preview_look_switcher"),
+                onCheckedChange = { RedesignControlSettings.updatePreviewLookSwitcher(it) }
             )
         }
     }

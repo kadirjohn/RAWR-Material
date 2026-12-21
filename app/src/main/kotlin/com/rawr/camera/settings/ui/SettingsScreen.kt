@@ -431,7 +431,7 @@ private fun SettingsHome(
                 null
             }
         ) + listOf(
-            SettingsHomeEntry(SettingsSection.RedesignToggles, Icons.Rounded.Tune, "Redesign toggles", "Camera controls & gesture previews")
+            SettingsHomeEntry(SettingsSection.RedesignToggles, Icons.Rounded.Tune, "RAWR Material toggles", "Camera controls, layout switcher & gesture previews")
         )
     SettingsPageContainer(testTag = SettingsTestTags.SCREEN_HOME) {
         SettingsSearchField(searchQuery, onSearchQueryChange)
