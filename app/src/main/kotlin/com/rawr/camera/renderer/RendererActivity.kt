@@ -3,11 +3,14 @@ package com.rawr.camera.renderer
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.rawr.camera.ui.CaptureTheme
+import com.rawr.camera.ui.configurePeakDisplayMode
+import com.rawr.camera.ui.pokeTouchRefreshBoost
 
 class RendererActivity : ComponentActivity() {
     private val viewModel: RendererViewModel by viewModels()
@@ -19,13 +22,23 @@ class RendererActivity : ComponentActivity() {
         setContent { CaptureTheme { RendererRoute(viewModel, onExit = ::finish) } }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        configurePeakDisplayMode()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        pokeTouchRefreshBoost(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractIncomingDngUri(intent, contentResolver::getType)?.let(viewModel::import)
     }
 
-    override fun onStart() { super.onStart(); viewModel.onVisible() }
+    override fun onStart() { super.onStart(); configurePeakDisplayMode(); viewModel.onVisible() }
     override fun onStop() { viewModel.onHidden(); super.onStop() }
 }
 

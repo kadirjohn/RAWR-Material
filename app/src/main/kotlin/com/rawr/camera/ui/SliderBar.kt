@@ -59,6 +59,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -303,6 +304,7 @@ private fun SliderBarContent(
                         .widthIn(min = if (keptLandscape) 42.dp else 56.dp)
                         .height(if (keptLandscape) 56.dp else 42.dp)
                         .testTag("slider_bar_${spec.tag}_auto")
+                        .capturePressDim(autoInteraction, pressedScale = 0.92f)
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = autoInteraction,
@@ -453,12 +455,16 @@ private fun SliderRuler(
     val inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val baseTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = .40f)
     val stopColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val labelStyle = TextStyle(
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .85f),
-        fontSize = 9.5.sp,
-        fontFamily = CaptureMono,
-        fontFeatureSettings = "tnum"
-    )
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .85f)
+    val labelStyle = remember(labelColor) {
+        TextStyle(
+            color = labelColor,
+            fontSize = 9.5.sp,
+            fontFamily = CaptureMono,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    val layoutCache = remember(spec.labels, labelStyle) { HashMap<Int, TextLayoutResult>(32) }
 
     fun commitPosition(rawCenterPx: Float) {
         if (spec.labels.isEmpty()) return
@@ -637,7 +643,9 @@ private fun SliderRuler(
                 drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, trackCenterY))
             }
             if (major && distFromCenter > 22.dp.toPx()) {
-                val layout = measurer.measure(spec.labels[i], labelStyle, maxLines = 1)
+                val layout = layoutCache.getOrPut(i) {
+                    measurer.measure(spec.labels[i], labelStyle, maxLines = 1)
+                }
                 if (keptLandscape) {
                     val leftEdge = x - layout.size.height / 2f
                     if (leftEdge >= lastLabelRight + minLabelGapPx) {

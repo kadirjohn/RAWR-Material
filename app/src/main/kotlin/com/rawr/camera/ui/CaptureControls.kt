@@ -7,13 +7,18 @@ import com.rawr.camera.i18n.tr
 import android.net.Uri
 import android.util.Size
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -76,6 +82,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1227,10 +1234,12 @@ private fun Modifier.uprightMeter(): Modifier = this.then(
     }.graphicsLayer { rotationZ = -90f }
 )
 /** Rawr 17U fork, dock layout: Fn, beside the shutter - opens the options that are not in the row above the picture. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DockFnButton(modifier: Modifier = Modifier) {
     val haptics = LocalCaptureHaptics.current
-    val lookContext = androidx.compose.ui.platform.LocalContext.current
+    val lookContext = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
     val open = DockLayout.fnOpen
     val tap: () -> Unit = {
         haptics.selection()
@@ -1242,171 +1251,242 @@ internal fun DockFnButton(modifier: Modifier = Modifier) {
         return
     }
     if (DockLayout.relief) {
-        // Relief: a capsule - a disc in the tone and the look in use beside it (the disc alone when the phone is
-        // turned with the bottom layout kept: the capsule would not fit across the row).
+        // Relief: a sleek M3E tonal capsule containing the Fn disc and the Look shortcut beside it.
         val wide = !PanelPlace.keptLandscape && !PanelPlace.sideways
+        val capsuleBg by animateColorAsState(
+            targetValue = if (open) colorScheme.surfaceContainer else colorScheme.surfaceContainerHigh,
+            animationSpec = captureColorSpec(),
+            label = "dockFnCapsuleBg"
+        )
+        val capsuleBorder by animateColorAsState(
+            targetValue = if (open) colorScheme.primary.copy(alpha = 0.30f) else colorScheme.outlineVariant,
+            animationSpec = captureColorSpec(),
+            label = "dockFnCapsuleBorder"
+        )
         Row(
             modifier
                 .height(46.dp)
-                .drawBehind {
-                    val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
-                    drawRoundRect(Color(0xFF050505), androidx.compose.ui.geometry.Offset(-3.dp.toPx(), -3.dp.toPx()),
-                        androidx.compose.ui.geometry.Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
-                        androidx.compose.ui.geometry.CornerRadius(size.height / 2f + 3.dp.toPx(), size.height / 2f + 3.dp.toPx()))
-                    drawRoundRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            if (open) listOf(Color(0xFF111113), Color(0xFF1B1B1E)) else listOf(Color(0xFF28292D), Color(0xFF1A1A1D))
-                        ), cornerRadius = r
-                    )
-                    drawRoundRect(Color.White.copy(alpha = .09f), cornerRadius = r,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                }
+                .background(capsuleBg, CircleShape)
+                .border(0.75.dp, capsuleBorder, CircleShape)
                 .padding(horizontal = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Rawr 17U fork: the disc opens Fn; the look beside it is a key of its own (the LOOK / FILM sheet; held:
-            // its settings) - the capsule's only LOOK button (Paulo, Dec 8).
             FnKey(39.dp, open, 11.5.sp, tap)
-            if (wide) FnGroove(upright = true, Modifier.padding(start = 4.dp))
-            if (wide) Column(
-                Modifier
-                    .captureCombinedClickable(
-                        shape = RoundedCornerShape(10.dp),
-                        onLongClick = {
-                            val section = if (LookSheetState.film) com.rawr.camera.settings.model.SettingsSection.FilmSim
-                                else com.rawr.camera.settings.model.SettingsSection.LookHub
-                            lookContext.startActivity(com.rawr.camera.settings.SettingsActivity.openIntent(lookContext, section))
-                        }
-                    ) {
-                        haptics.selection()
-                        LookSheetState.open = !LookSheetState.open
-                    }
-                    .semantics { contentDescription = "Look" }
-                    .padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
-                    .widthIn(max = 62.dp)
-            ) {
-                Text("LOOK", color = if (LookSheetState.open) DockLayout.AccentText else DockLayout.Label, fontFamily = CaptureMono,
-                    fontWeight = FontWeight.SemiBold, fontSize = 7.5.sp, lineHeight = 9.sp, letterSpacing = .8.sp, maxLines = 1)
-                val look = LookSheetState.label.uppercase()
-                Text(look, color = Color(0xFFD5D7DB), fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
-                    fontSize = if (look.length > 8) 8.5.sp else 10.5.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
-                    modifier = Modifier.marqueeIfLong())  // a long look name scrolls (it was cut at 62 dp)
+            if (wide) FnGroove(upright = true, Modifier.padding(start = 5.dp, end = 2.dp))
+            if (wide) {
+                val lookOpen = LookSheetState.open
+                val lookInteraction = remember { MutableInteractionSource() }
+                val lookShape = RoundedCornerShape(16.dp)
+                val lookBg by animateColorAsState(
+                    targetValue = if (lookOpen) colorScheme.secondaryContainer else Color.Transparent,
+                    animationSpec = captureColorSpec(),
+                    label = "dockLookSegmentBg"
+                )
+                val lookLabelColor by animateColorAsState(
+                    targetValue = if (lookOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    animationSpec = captureColorSpec(),
+                    label = "dockLookLabelColor"
+                )
+                val lookNameColor by animateColorAsState(
+                    targetValue = if (lookOpen) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                    animationSpec = captureColorSpec(),
+                    label = "dockLookNameColor"
+                )
+                Column(
+                    Modifier
+                        .capturePressDim(lookInteraction, pressedScale = 0.93f)
+                        .clip(lookShape)
+                        .background(lookBg, lookShape)
+                        .combinedClickable(
+                            interactionSource = lookInteraction,
+                            indication = ripple(bounded = true),
+                            role = Role.Button,
+                            onLongClick = {
+                                haptics.longPress()
+                                val section = if (LookSheetState.film) com.rawr.camera.settings.model.SettingsSection.FilmSim
+                                    else com.rawr.camera.settings.model.SettingsSection.LookHub
+                                lookContext.startActivity(com.rawr.camera.settings.SettingsActivity.openIntent(lookContext, section))
+                            },
+                            onClick = {
+                                haptics.selection()
+                                LookSheetState.open = !LookSheetState.open
+                            }
+                        )
+                        .semantics { contentDescription = "Look" }
+                        .padding(start = 7.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                        .widthIn(max = 62.dp)
+                ) {
+                    Text(
+                        "LOOK",
+                        color = lookLabelColor,
+                        fontFamily = CaptureMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 7.5.sp,
+                        lineHeight = 9.sp,
+                        letterSpacing = .8.sp,
+                        maxLines = 1
+                    )
+                    val look = LookSheetState.label.uppercase()
+                    Text(
+                        look,
+                        color = lookNameColor,
+                        fontFamily = CaptureMono,
+                        style = TextStyle(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (look.length > 8) 8.5.sp else 10.5.sp,
+                            lineHeight = 13.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.marqueeIfLong()
+                    )
+                }
             }
         }
         return
     }
+    val flatInteraction = remember { MutableInteractionSource() }
+    val flatShape = RoundedCornerShape(14.dp)
+    val flatBg by animateColorAsState(
+        targetValue = if (open) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        animationSpec = captureColorSpec(),
+        label = "dockFnFlatBg"
+    )
+    val flatBorder by animateColorAsState(
+        targetValue = if (open) colorScheme.primary.copy(alpha = 0.50f) else colorScheme.outlineVariant,
+        animationSpec = captureColorSpec(),
+        label = "dockFnFlatBorder"
+    )
+    val flatFg by animateColorAsState(
+        targetValue = if (open) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        animationSpec = captureColorSpec(),
+        label = "dockFnFlatFg"
+    )
     Box(
         modifier
             .size(52.dp)
-            .border(1.dp, Color.White.copy(alpha = if (open) .6f else .22f), RoundedCornerShape(12.dp))
+            .capturePressDim(flatInteraction, pressedScale = 0.92f)
+            .clip(flatShape)
+            .background(flatBg, flatShape)
+            .border(0.75.dp, flatBorder, flatShape)
             .testTag("dock_fn")
-            .captureClickable(shape = CapturePillRippleShape, onClick = tap)
+            .clickable(
+                interactionSource = flatInteraction,
+                indication = ripple(bounded = true),
+                role = Role.Button,
+                onClick = tap
+            )
             .semantics { contentDescription = if (open) "Fn: close the options" else "Fn: more options" },
         contentAlignment = Alignment.Center
     ) {
-        Text("Fn", color = if (open) DockLayout.AccentText else DockLayout.Idle, fontFamily = CaptureMono,
-            fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.uprightWhenKept())
+        Text(
+            "Fn",
+            color = flatFg,
+            fontFamily = CaptureMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            modifier = Modifier.uprightWhenKept()
+        )
     }
 }
 
 /**
- * Rawr 17U fork (Paulo, Dec 17, mockup option B): Fn as a key of its own. People took the flat disc for a part of the
- * LOOK key beside it and did not know it opened the functions. The disc now sits in a dark well and stands out of it:
- * light from above, a shadow under it, a hairline rim. With Fn open the key is pressed in (no shadow, the light
- * turned over). [diameter] is the well's; the key is about four fifths of it. The colour is the theme's accent.
+ * M3 Expressive Fn disc inside the Fn + Look capsule: `primaryContainer` idle, `primary` when open,
+ * spring press squish via `expressiveFastSpring()`, and bounded circular ripple.
  */
 @Composable
-private fun FnKey(diameter: androidx.compose.ui.unit.Dp, open: Boolean, fontSize: androidx.compose.ui.unit.TextUnit,
-                  tap: () -> Unit) {
-    val accent = DockLayout.Accent
+private fun FnKey(
+    diameter: Dp,
+    open: Boolean,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    tap: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val discScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = expressiveFastSpring(),
+        label = "fnDiscScale"
+    )
+    val discBg by animateColorAsState(
+        targetValue = if (open) colorScheme.primary else colorScheme.primaryContainer,
+        animationSpec = captureColorSpec(),
+        label = "fnDiscBg"
+    )
+    val discFg by animateColorAsState(
+        targetValue = if (open) colorScheme.onPrimary else colorScheme.onPrimaryContainer,
+        animationSpec = captureColorSpec(),
+        label = "fnDiscFg"
+    )
+    val discBorder by animateColorAsState(
+        targetValue = if (open) Color.Transparent else colorScheme.primary.copy(alpha = 0.25f),
+        animationSpec = captureColorSpec(),
+        label = "fnDiscBorder"
+    )
     Box(
-        Modifier.size(diameter)
-            .drawBehind {
-                val c = center
-                val well = size.minDimension / 2f
-                val key = well * (15.5f / 19.5f)
-                drawCircle(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF050506), Color(0xFF141416))),
-                    well, c)
-                drawCircle(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = .9f), Color.White.copy(alpha = .16f))),
-                    well - .5.dp.toPx(), c, style = Stroke(1.dp.toPx()))
-                if (!open) {
-                    val spread = key + 2.5.dp.toPx()
-                    val under = c + Offset(0f, 1.6.dp.toPx())
-                    drawCircle(
-                        androidx.compose.ui.graphics.Brush.radialGradient(
-                            0f to Color.Black.copy(alpha = .8f), key / spread to Color.Black.copy(alpha = .8f),
-                            1f to Color.Transparent, center = under, radius = spread),
-                        spread, under)
-                }
-                val light = androidx.compose.ui.graphics.lerp(accent, Color.White, .22f)
-                val dark = androidx.compose.ui.graphics.lerp(accent, Color.Black, .28f)
-                drawCircle(
-                    if (open) androidx.compose.ui.graphics.Brush.verticalGradient(
-                        0f to dark, .6f to accent, 1f to accent, startY = c.y - key, endY = c.y + key)
-                    else androidx.compose.ui.graphics.Brush.verticalGradient(
-                        0f to light, .45f to accent, 1f to dark, startY = c.y - key, endY = c.y + key),
-                    key, c)
-                val rimTop = if (open) Color.Black.copy(alpha = .35f) else Color.White.copy(alpha = .55f)
-                val rimBottom = if (open) Color.White.copy(alpha = .3f) else Color.Black.copy(alpha = .35f)
-                drawCircle(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        0f to rimTop, .5f to Color.White.copy(alpha = .08f), 1f to rimBottom,
-                        startY = c.y - key, endY = c.y + key),
-                    key - .6.dp.toPx(), c, style = Stroke(1.2.dp.toPx()))
+        Modifier
+            .size(diameter)
+            .graphicsLayer {
+                scaleX = discScale
+                scaleY = discScale
             }
+            .clip(CircleShape)
+            .background(discBg, CircleShape)
+            .border(0.75.dp, discBorder, CircleShape)
             .testTag("dock_fn")
-            .captureClickable(shape = CircleShape, onClick = tap)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                role = Role.Button,
+                onClick = tap
+            )
             .semantics { contentDescription = if (open) "Fn: close the options" else "Fn: more options" },
         contentAlignment = Alignment.Center
     ) {
-        Text("Fn", color = DockLayout.OnAccent, fontFamily = CaptureMono, fontWeight = FontWeight.Bold,
-            fontSize = fontSize, modifier = Modifier.uprightWhenKept())
+        Text(
+            "Fn",
+            color = discFg,
+            fontFamily = CaptureMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSize,
+            modifier = Modifier.uprightWhenKept()
+        )
     }
 }
 
-/**
- * Rawr 17U fork (Paulo, Dec 17): a hairline groove between the Fn key and the LOOK key beside it, a dark line with a
- * faint light one after it, so the two read as two keys. [upright]: the groove stands (keys side by side); else it lies.
- */
+/** Subtle M3E tonal divider separating the Fn disc from the Look shortcut. */
 @Composable
 private fun FnGroove(upright: Boolean, modifier: Modifier = Modifier) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     Box(
         modifier
-            .then(if (upright) Modifier.size(width = 2.dp, height = 26.dp) else Modifier.size(width = 26.dp, height = 2.dp))
-            .drawBehind {
-                val dark = Color.Black.copy(alpha = .55f)
-                val lit = Color.White.copy(alpha = .07f)
-                if (upright) {
-                    drawRect(dark, Offset.Zero, androidx.compose.ui.geometry.Size(size.width / 2f, size.height))
-                    drawRect(lit, Offset(size.width / 2f, 0f), androidx.compose.ui.geometry.Size(size.width / 2f, size.height))
-                } else {
-                    drawRect(dark, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, size.height / 2f))
-                    drawRect(lit, Offset(0f, size.height / 2f), androidx.compose.ui.geometry.Size(size.width, size.height / 2f))
-                }
-            }
+            .then(if (upright) Modifier.size(width = 1.dp, height = 24.dp) else Modifier.size(width = 24.dp, height = 1.dp))
+            .background(dividerColor, CircleShape)
     )
 }
 
 /** The look's name as the turned key shows it: the "RAWR " prefix dropped (NTRL, AGX PUNCHY...). */
 private fun shortLookName(): String = LookSheetState.label.uppercase().removePrefix("RAWR ").trim()
 
-/** The relief capsule's look (as the upright Fn + LOOK key): a dark rim, a soft gradient, a hairline edge. */
-private fun Modifier.reliefCapsule(open: Boolean): Modifier = drawBehind {
-    val rad = minOf(size.width, size.height) / 2f
-    val r = androidx.compose.ui.geometry.CornerRadius(rad, rad)
-    val rim = 3.dp.toPx()
-    drawRoundRect(Color(0xFF050505), androidx.compose.ui.geometry.Offset(-rim, -rim),
-        androidx.compose.ui.geometry.Size(size.width + 2 * rim, size.height + 2 * rim),
-        androidx.compose.ui.geometry.CornerRadius(rad + rim, rad + rim))
-    drawRoundRect(
-        androidx.compose.ui.graphics.Brush.verticalGradient(
-            if (open) listOf(Color(0xFF111113), Color(0xFF1B1B1E)) else listOf(Color(0xFF28292D), Color(0xFF1A1A1D))
-        ), cornerRadius = r
+/** M3E tonal capsule backing for the turned Fn + LOOK key. */
+@Composable
+private fun Modifier.reliefCapsule(open: Boolean): Modifier {
+    val colorScheme = MaterialTheme.colorScheme
+    val capsuleBg by animateColorAsState(
+        targetValue = if (open) colorScheme.surfaceContainer else colorScheme.surfaceContainerHigh,
+        animationSpec = captureColorSpec(),
+        label = "turnedFnCapsuleBg"
     )
-    drawRoundRect(Color.White.copy(alpha = .09f), cornerRadius = r,
-        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+    val capsuleBorder by animateColorAsState(
+        targetValue = if (open) colorScheme.primary.copy(alpha = 0.30f) else colorScheme.outlineVariant,
+        animationSpec = captureColorSpec(),
+        label = "turnedFnCapsuleBorder"
+    )
+    return this
+        .background(capsuleBg, CircleShape)
+        .border(0.75.dp, capsuleBorder, CircleShape)
 }
 
 /**
@@ -1416,36 +1496,81 @@ private fun Modifier.reliefCapsule(open: Boolean): Modifier = drawBehind {
  * beside the disc on screen, on the side that is "under" as held. A tap on the name opens the LOOK / FILM sheet, a
  * long press its settings; the disc opens Fn.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TurnedFnWithLook(modifier: Modifier, open: Boolean, tap: () -> Unit) {
     val haptics = LocalCaptureHaptics.current
-    val lookContext = androidx.compose.ui.platform.LocalContext.current
+    val lookContext = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val lookOpen = LookSheetState.open
+    val lookInteraction = remember { MutableInteractionSource() }
+    val lookShape = RoundedCornerShape(16.dp)
+    val lookBg by animateColorAsState(
+        targetValue = if (lookOpen) colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = captureColorSpec(),
+        label = "turnedLookSegmentBg"
+    )
+    val lookLabelColor by animateColorAsState(
+        targetValue = if (lookOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+        animationSpec = captureColorSpec(),
+        label = "turnedLookLabelColor"
+    )
+    val lookNameColor by animateColorAsState(
+        targetValue = if (lookOpen) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+        animationSpec = captureColorSpec(),
+        label = "turnedLookNameColor"
+    )
     val disc: @Composable () -> Unit = {
         FnKey(42.dp, open, 12.5.sp, tap)
     }
     val name: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("LOOK", color = if (LookSheetState.open) DockLayout.AccentText else DockLayout.Label,
-                fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold, fontSize = 7.5.sp, lineHeight = 9.sp,
-                letterSpacing = .8.sp, maxLines = 1)
+            Text(
+                "LOOK",
+                color = lookLabelColor,
+                fontFamily = CaptureMono,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                letterSpacing = .8.sp,
+                maxLines = 1
+            )
             val look = shortLookName()
-            Text(look, color = Color(0xFFD5D7DB), fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
-                fontSize = if (look.length > 5) 8.5.sp else 11.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
-                modifier = Modifier.widthIn(max = 40.dp).marqueeIfLong())
+            Text(
+                look,
+                color = lookNameColor,
+                fontFamily = CaptureMono,
+                style = TextStyle(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (look.length > 5) 8.5.sp else 11.sp,
+                    lineHeight = 13.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.widthIn(max = 40.dp).marqueeIfLong()
+            )
         }
     }
     val keyModifier = Modifier
-        .captureCombinedClickable(
-            shape = RoundedCornerShape(10.dp),
+        .capturePressDim(lookInteraction, pressedScale = 0.93f)
+        .clip(lookShape)
+        .background(lookBg, lookShape)
+        .combinedClickable(
+            interactionSource = lookInteraction,
+            indication = ripple(bounded = true),
+            role = Role.Button,
             onLongClick = {
+                haptics.longPress()
                 val section = if (LookSheetState.film) com.rawr.camera.settings.model.SettingsSection.FilmSim
                     else com.rawr.camera.settings.model.SettingsSection.LookHub
                 lookContext.startActivity(com.rawr.camera.settings.SettingsActivity.openIntent(lookContext, section))
+            },
+            onClick = {
+                haptics.selection()
+                LookSheetState.open = !LookSheetState.open
             }
-        ) {
-            haptics.selection()
-            LookSheetState.open = !LookSheetState.open
-        }
+        )
         .semantics { contentDescription = "Look" }
     if (PanelPlace.keptLandscape) {
         val label: @Composable () -> Unit = {
@@ -1455,8 +1580,11 @@ private fun TurnedFnWithLook(modifier: Modifier, open: Boolean, tap: () -> Unit)
         }
         // A slim oval as held (Paulo, Dec 8): as thick as the disc and its rim, the name's room running on from it.
         val nameFirst = DeviceLandscapeSide.turnDegrees > 0f
-        Row(modifier.reliefCapsule(open).padding(5.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier.reliefCapsule(open).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
             if (nameFirst) { label(); FnGroove(upright = true) }
             disc()
             if (!nameFirst) { FnGroove(upright = true); label() }
@@ -1464,8 +1592,11 @@ private fun TurnedFnWithLook(modifier: Modifier, open: Boolean, tap: () -> Unit)
     } else {
         // Beside the picture there is room: a longer capsule, so the name is a fair target; only as wide as the disc and
         // its rim, like the upright capsule (Paulo, Dec 8).
-        Column(modifier.reliefCapsule(open).width(52.dp).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            modifier.reliefCapsule(open).width(52.dp).padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
             disc()
             FnGroove(upright = false)
             Box(keyModifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) { name() }

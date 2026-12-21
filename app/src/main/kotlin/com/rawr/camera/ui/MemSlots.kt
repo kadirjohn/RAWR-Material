@@ -3,21 +3,33 @@ package com.rawr.camera.ui
 import com.rawr.camera.i18n.tr
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,13 +39,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +71,10 @@ import com.rawr.camera.mem.MemApplier
 import com.rawr.camera.mem.MemSlot
 import com.rawr.camera.mem.MemStore
 import com.rawr.camera.ui.drawers.MemSession
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.automirrored.rounded.ArrowBack
+import com.rawr.camera.ui.icons.rounded.Check
+import com.rawr.camera.ui.icons.rounded.RestartAlt
 
 /**
  * Rawr 17U fork: MEM, saved sets of photo settings (an idea of iG0Lka_ru (Telegram), Dec 8: like a camera's custom
@@ -184,112 +202,164 @@ internal fun MemTrayView(
     onSelectProfile: (RenderProfileSelection) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!MemSlots.open) return
+    val active = MemSlots.open
+    val focus = DockLayout.focus
+    LaunchedEffect(active, focus) {
+        if (active && focus != "mem" && focus.isNotEmpty()) MemSlots.open = false
+    }
+    LaunchedEffect(active, state.captureMode) {
+        if (active && state.captureMode != com.rawr.camera.model.CaptureMode.Photo) MemSlots.open = false
+    }
+    AnimatedVisibility(
+        visible = active,
+        modifier = modifier,
+        enter = fadeIn(tween(110)) + slideInVertically(snappySpring()) { it / 4 },
+        exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { it / 3 }
+    ) {
+        MemTrayContent(
+            state = state,
+            dispatch = dispatch,
+            profiles = profiles,
+            active = active
+        )
+    }
+}
+
+@Composable
+private fun MemTrayContent(
+    state: CaptureUiState,
+    dispatch: CaptureDispatch,
+    profiles: RenderProfileQuickState,
+    active: Boolean
+) {
     val context = LocalContext.current
     val haptics = LocalCaptureHaptics.current
     val help = LocalControlHelp.current
+    val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     remember(MemSlots.session) { MemSlots.load(context) }
     var touched by remember { mutableIntStateOf(0) }
     var menuFor by remember { mutableStateOf<Int?>(null) }
     var renameFor by remember { mutableStateOf<Int?>(null) }
-    val latest = androidx.compose.runtime.rememberUpdatedState(state)
-    LaunchedEffect(touched, menuFor, renameFor) {
-        if (menuFor != null || renameFor != null) return@LaunchedEffect
+    val latest = rememberUpdatedState(state)
+    LaunchedEffect(active) {
+        if (!active) {
+            menuFor = null
+            renameFor = null
+        }
+    }
+    LaunchedEffect(active, touched, menuFor, renameFor) {
+        if (!active || menuFor != null || renameFor != null) return@LaunchedEffect
         delay(8_000)
         MemSlots.open = false
     }
-    val focus = DockLayout.focus
-    LaunchedEffect(focus) { if (focus != "mem" && focus.isNotEmpty()) MemSlots.open = false }
-    LaunchedEffect(state.captureMode) { if (state.captureMode != com.rawr.camera.model.CaptureMode.Photo) MemSlots.open = false }
     val inUse = MemSlots.matching(state, profiles)
 
     fun summary(slot: MemSlot) = (if (slot.name.isNotBlank()) slot.name + ": " else "") +
         MemSlots.exposureLine(slot, latest.value) + " · " + MemSlots.restLine(slot, profiles)
 
-    Column(
-        modifier
+    Surface(
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 4.dp)
-            .background(Color(0xF00E0E10), RoundedCornerShape(14.dp))
+            .swipeDownToDismiss(enabled = active) { MemSlots.open = false }
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-            .testTag("mem_tray")
-            .padding(6.dp)
+            .testTag("mem_tray"),
+        shape = RoundedCornerShape(22.dp),
+        color = colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.28f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(tr("MEM"), color = DockLayout.Label, fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
-                fontSize = 8.5.sp, letterSpacing = .8.sp, maxLines = 1)
-            Text(tr("TAP APPLIES · HOLD SAVES"), color = DockLayout.Label, fontFamily = CaptureMono, fontSize = 8.sp,
-                letterSpacing = .5.sp, maxLines = 1)
-        }
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MemSlots.before?.let { b ->
-                MemAction("↩ BACK", MemSlots.exposureLine(b, state), "mem_back", Modifier.weight(1f)) {
-                    haptics.selection()
-                    MemSlots.back(latest.value, profiles)?.let { s ->
-                        scope.launch { delay(500); MemSlots.reapplyExposure(s, latest.value, dispatch) }
+        Column(
+            Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tr("MEM"),
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1
+                )
+                Text(
+                    tr("TAP APPLIES · HOLD SAVES"),
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    letterSpacing = 0.5.sp,
+                    maxLines = 1
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MemSlots.before?.let { b ->
+                    MemAction(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        title = "BACK",
+                        detail = MemSlots.exposureLine(b, state),
+                        tag = "mem_back",
+                        emphasized = true,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        haptics.selection()
+                        MemSlots.back(latest.value, profiles)?.let { s ->
+                            scope.launch { delay(500); MemSlots.reapplyExposure(s, latest.value, dispatch) }
+                        }
+                        help?.show("MEM: back to the settings before")
+                        MemSlots.open = false
                     }
-                    help?.show("MEM: back to the settings before")
+                }
+                MemAction(
+                    icon = Icons.Rounded.RestartAlt,
+                    title = "RESET",
+                    detail = "AUTO · EV 0 · AWB · AF",
+                    tag = "mem_reset",
+                    emphasized = false,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    haptics.selection()
+                    MemSlots.reset(latest.value, dispatch)
+                    help?.show("MEM: auto exposure, EV 0, auto white balance, AF")
                     MemSlots.open = false
                 }
             }
-            MemAction("⟲ RESET", "AUTO · EV 0 · AWB · AF", "mem_reset", Modifier.weight(1f)) {
-                haptics.selection()
-                MemSlots.reset(latest.value, dispatch)
-                help?.show("MEM: auto exposure, EV 0, auto white balance, AF")
-                MemSlots.open = false
-            }
-        }
-        MemSlots.slots.forEachIndexed { i, slot ->
-            val current = inUse == i
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .06f)))
-            Row(
-                Modifier.fillMaxWidth().height(44.dp)
-                    .testTag("mem_slot_$i")
-                    .captureCombinedClickable(
-                        shape = RoundedCornerShape(8.dp),
-                        onLongClickLabel = "Save or edit MEM ${i + 1}",
-                        onLongClick = {
-                            haptics.longPress()
-                            touched++
-                            if (slot == null) {
-                                MemSlots.save(i, latest.value, profiles)
-                                help?.show("MEM ${i + 1} saved: " + summary(MemSlot.capture(latest.value, profiles, MemSlots.rawrAe, "")))
-                            } else menuFor = i
-                        }
-                    ) {
+            MemSlots.slots.forEachIndexed { i, slot ->
+                MemSlotRow(
+                    index = i,
+                    slot = slot,
+                    current = inUse == i,
+                    state = state,
+                    profiles = profiles,
+                    onTap = {
                         touched++
                         if (slot == null) {
                             help?.show("MEM ${i + 1} is empty: hold to save the settings in use.")
-                            return@captureCombinedClickable
+                            return@MemSlotRow
                         }
                         haptics.selection()
-                        if (!MemSlots.apply(i, slot, latest.value, profiles)) return@captureCombinedClickable
+                        if (!MemSlots.apply(i, slot, latest.value, profiles)) return@MemSlotRow
                         scope.launch { delay(500); MemSlots.reapplyExposure(slot, latest.value, dispatch) }
                         help?.show("MEM ${i + 1}: " + summary(slot))
                         MemSlots.open = false
+                    },
+                    onLongPress = {
+                        haptics.longPress()
+                        touched++
+                        if (slot == null) {
+                            MemSlots.save(i, latest.value, profiles)
+                            help?.show("MEM ${i + 1} saved: " + summary(MemSlot.capture(latest.value, profiles, MemSlots.rawrAe, "")))
+                        } else {
+                            menuFor = i
+                        }
                     }
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val numberColor = if (current) DockLayout.AccentText else DockLayout.Idle
-                Text(tr((i + 1).toString() + (slot?.name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")),
-                    color = numberColor, fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-                    maxLines = 1, softWrap = false, modifier = Modifier.width(if (slot?.name.isNullOrBlank()) 22.dp else 92.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    if (slot == null) {
-                        Text(tr("EMPTY"), color = Color(0xFF666666), fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp, maxLines = 1)
-                        Text(tr("HOLD TO SAVE"), color = DockLayout.Label, fontFamily = CaptureMono, fontSize = 9.sp, maxLines = 1)
-                    } else {
-                        Text(tr(MemSlots.exposureLine(slot, state)), color = if (current) DockLayout.AccentText else DockLayout.Idle,
-                            fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1,
-                            modifier = Modifier.marqueeIfLong())
-                        Text(tr(MemSlots.restLine(slot, profiles)), color = DockLayout.Label, fontFamily = CaptureMono, fontSize = 9.sp, maxLines = 1,
-                            modifier = Modifier.marqueeIfLong())
-                    }
-                }
+                )
             }
         }
     }
@@ -307,7 +377,7 @@ internal fun MemTrayView(
                     }) { Text(tr("Save here")) }
                     TextButton(onClick = { renameFor = i; menuFor = null }) { Text(tr("Rename")) }
                     TextButton(onClick = { MemSlots.delete(i); menuFor = null }) {
-                        Text(tr("Delete"), color = Color(0xFFFF7A5C))
+                        Text(tr("Delete"), color = colorScheme.error)
                     }
                 }
             },
@@ -338,17 +408,203 @@ internal fun MemTrayView(
 }
 
 @Composable
-private fun MemAction(title: String, detail: String, tag: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .background(Color(0xFF1D1D20), RoundedCornerShape(8.dp))
-            .testTag(tag)
-            .captureCombinedClickable(shape = RoundedCornerShape(8.dp), onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+private fun MemSlotRow(
+    index: Int,
+    slot: MemSlot?,
+    current: Boolean,
+    state: CaptureUiState,
+    profiles: RenderProfileQuickState,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val slotShape = RoundedCornerShape(14.dp)
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            current -> colorScheme.primaryContainer.copy(alpha = 0.85f)
+            slot != null -> colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+            else -> colorScheme.surfaceContainer.copy(alpha = 0.45f)
+        },
+        animationSpec = captureColorSpec(),
+        label = "memSlotBg"
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = when {
+            current -> colorScheme.primary
+            slot != null -> colorScheme.surfaceContainerHighest
+            else -> colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+        },
+        animationSpec = captureColorSpec(),
+        label = "memBadgeBg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = when {
+            current -> colorScheme.onPrimary
+            slot != null -> colorScheme.onSurface
+            else -> colorScheme.onSurfaceVariant.copy(alpha = 0.60f)
+        },
+        animationSpec = captureColorSpec(),
+        label = "memBadgeFg"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .testTag("mem_slot_$index")
+            .captureCombinedClickable(
+                shape = slotShape,
+                pressedScale = 0.97f,
+                onLongClickLabel = "Save or edit MEM ${index + 1}",
+                onLongClick = onLongPress,
+                onClick = onTap
+            )
+            .background(rowBg, slotShape)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(tr(title), color = DockLayout.Idle, fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
-            maxLines = 1)
-        Text(tr(detail), color = DockLayout.Label, fontFamily = CaptureMono, fontSize = 9.sp, maxLines = 1,
-            modifier = Modifier.marqueeIfLong())
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .background(badgeBg, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = (index + 1).toString(),
+                color = badgeFg,
+                style = TextStyle(
+                    fontFamily = CaptureMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
+            )
+        }
+        val slotName = slot?.name?.takeIf { it.isNotBlank() }
+        if (slotName != null) {
+            Text(
+                text = tr(slotName),
+                color = if (current) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                style = TextStyle(
+                    fontFamily = CaptureMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 76.dp)
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            if (slot == null) {
+                Text(
+                    text = "${tr("EMPTY")} · ${tr("HOLD TO SAVE")}",
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                    style = TextStyle(
+                        fontFamily = CaptureMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = tr(MemSlots.exposureLine(slot, state)),
+                    color = if (current) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    style = TextStyle(
+                        fontFamily = CaptureMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.marqueeIfLong()
+                )
+                Text(
+                    text = tr(MemSlots.restLine(slot, profiles)),
+                    color = if (current) colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else colorScheme.onSurfaceVariant,
+                    style = TextStyle(
+                        fontFamily = CaptureMono,
+                        fontSize = 9.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.marqueeIfLong()
+                )
+            }
+        }
+        if (current) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemAction(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    tag: String,
+    emphasized: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    val container = if (emphasized) colorScheme.secondaryContainer else colorScheme.surfaceContainerHigh
+    val contentColor = if (emphasized) colorScheme.onSecondaryContainer else colorScheme.onSurface
+    val detailColor = if (emphasized) colorScheme.onSecondaryContainer.copy(alpha = 0.76f) else colorScheme.onSurfaceVariant
+    Row(
+        modifier
+            .testTag(tag)
+            .captureClickable(shape = shape, pressedScale = 0.96f, onClick = onClick)
+            .background(container, shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                tr(title),
+                color = contentColor,
+                style = TextStyle(
+                    fontFamily = CaptureMono,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                tr(detail),
+                color = detailColor,
+                style = TextStyle(
+                    fontFamily = CaptureMono,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                modifier = Modifier.marqueeIfLong()
+            )
+        }
     }
 }

@@ -7,17 +7,22 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,14 +30,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,15 +58,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawr.camera.i18n.tr
 import com.rawr.camera.ui.CaptureTheme
+import com.rawr.camera.ui.captureClickable
+import com.rawr.camera.ui.captureColorSpec
+import com.rawr.camera.ui.configurePeakDisplayMode
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.automirrored.rounded.ArrowBack
+import com.rawr.camera.ui.icons.outlined.BurstMode
+import com.rawr.camera.ui.icons.rounded.Movie
+import com.rawr.camera.ui.pokeTouchRefreshBoost
 import com.rawr.camera.video.RawVideoConversion
 import com.rawr.camera.video.RawVideoConvertNative
-import java.util.concurrent.Executors
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
  * Rawr 17U fork: the burst viewer (DRIVE on BURST; burst/BurstDrive). Lists the bursts (the *_BURST.rraw files in
@@ -65,8 +90,13 @@ import org.json.JSONObject
  * not a development: levels, white balance, the camera's matrix and a brightness for the screen.
  */
 class BurstViewerActivity : ComponentActivity() {
-    private data class Open(val clip: RawVideoConversion.Clip, val handle: Long, val frames: Int, val rotation: Int,
-                            val fps: Int)
+    private data class Open(
+        val clip: RawVideoConversion.Clip,
+        val handle: Long,
+        val frames: Int,
+        val rotation: Int,
+        val fps: Int
+    )
 
     // One worker: the reader behind a handle is used by one thread at a time.
     private val worker = Executors.newSingleThreadExecutor()
@@ -87,8 +117,27 @@ class BurstViewerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent { CaptureTheme { Screen() } }
         refresh()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        configurePeakDisplayMode()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        pokeTouchRefreshBoost(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        configurePeakDisplayMode()
     }
 
     override fun onDestroy() {
@@ -253,8 +302,11 @@ class BurstViewerActivity : ComponentActivity() {
             android.util.Log.i("RawrBurst", "BURST_SAVE_DNG frame=${index + 1} name=$name error=$error")
             runOnUiThread {
                 busy = ""
-                Toast.makeText(this, if (error.isEmpty()) tr("Saved to DCIM/Camera") + ": $name" else tr("Could not save") + ": $error",
-                    Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this,
+                    if (error.isEmpty()) tr("Saved to DCIM/Camera") + ": $name" else tr("Could not save") + ": $error",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -299,12 +351,18 @@ class BurstViewerActivity : ComponentActivity() {
                 }
                 message
             }.getOrElse { it.message ?: "failed" }
-            android.util.Log.i("RawrBurst", "BURST_MERGE kind=$kind first=${first + 1} count=$count name=$name error=$error " +
-                "$report wallMs=${android.os.SystemClock.uptimeMillis() - began}")
+            android.util.Log.i(
+                "RawrBurst",
+                "BURST_MERGE kind=$kind first=${first + 1} count=$count name=$name error=$error " +
+                    "$report wallMs=${android.os.SystemClock.uptimeMillis() - began}"
+            )
             runOnUiThread {
                 busy = ""
-                Toast.makeText(this, if (error.isEmpty()) tr("Saved to DCIM/Camera") + ": $name" else tr("Could not save") + ": $error",
-                    Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this,
+                    if (error.isEmpty()) tr("Saved to DCIM/Camera") + ": $name" else tr("Could not save") + ": $error",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -333,51 +391,198 @@ class BurstViewerActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun Screen() {
         val current = open
         BackHandler(enabled = current != null) { closeBurst() }
-        Column(Modifier.fillMaxSize().background(Color(0xFF0C0C0E)).systemBarsPadding().padding(12.dp)) {
-            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Key(tr("BACK")) { if (current != null) closeBurst() else finish() }
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    if (current == null) tr("Bursts") else "${current.frames} ${tr("frames")} · ${current.fps} fps",
-                    color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            if (current == null) tr("Bursts") else "${current.frames} ${tr("frames")} · ${current.fps} fps",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        Box(
+                            Modifier
+                                .padding(start = 4.dp)
+                                .size(48.dp)
+                                .captureClickable(CircleShape, role = Role.Button, onClickLabel = tr("Back")) {
+                                    if (current != null) closeBurst() else finish()
+                                }
+                                .testTag("burst_back"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = tr("Back"),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    },
+                    actions = {
+                        if (busy.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier.padding(end = 12.dp)
+                            ) {
+                                Text(
+                                    tr(busy),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 )
-                Spacer(Modifier.weight(1f))
-                if (busy.isNotEmpty()) Text(tr(busy), color = Color(0xFFE56456), fontSize = 13.sp)
             }
-            if (current == null) BurstList() else BurstFrames(current)
+        ) { innerPadding ->
+            Box(Modifier.fillMaxSize().padding(innerPadding)) {
+                if (current == null) BurstList() else BurstFrames(current)
+            }
         }
     }
 
     @Composable
     private fun BurstList() {
         if (clips.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(tr("No bursts yet. In Photo, set DRIVE to BURST and tap the shutter."), color = Color(0xFF9A9AA0), fontSize = 14.sp)
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.BurstMode,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            tr("No bursts yet. In Photo, set DRIVE to BURST and tap the shutter."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
             return
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             items(clips, key = { it.name }) { clip ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B1B1E))
-                        .clickable { openBurst(clip) }.padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                val videoClip = isVideo(clip)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .captureClickable(RoundedCornerShape(20.dp), role = Role.Button) { openBurst(clip) }
+                        .testTag("burst_clip_${clip.name}")
                 ) {
-                    Box(Modifier.size(84.dp, 64.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black)) {
-                        covers[clip.name]?.let {
-                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(88.dp, 66.dp)
+                        ) {
+                            val cover = covers[clip.name]
+                            if (cover != null) {
+                                Image(
+                                    cover.asImageBitmap(),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (videoClip) Icons.Rounded.Movie else Icons.Outlined.BurstMode,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(clip.name.removeSuffix(".rraw").removeSuffix("_BURST").removePrefix("RAWR_"),
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text((if (isVideo(clip)) tr("RAW VIDEO") + " · " else "") +
-                            "%.0f MB".format(java.util.Locale.ROOT, clip.bytes / 1e6), color = Color(0xFF9A9AA0), fontSize = 12.sp)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                clip.name.removeSuffix(".rraw").removeSuffix("_BURST").removePrefix("RAWR_"),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (videoClip) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
+                                ) {
+                                    Text(
+                                        if (videoClip) tr("RAW VIDEO") else "BURST",
+                                        color = if (videoClip) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        "%.0f MB".format(java.util.Locale.ROOT, clip.bytes / 1e6),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -386,64 +591,202 @@ class BurstViewerActivity : ComponentActivity() {
 
     @Composable
     private fun BurstFrames(current: Open) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
-                contentAlignment = Alignment.Center) {
-                val picture = large ?: small[selected]
-                if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                Text("${selected + 1} / ${current.frames}", color = Color.White, fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                        .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+        val rangeFirst = minOf(rangeA, rangeB)
+        val rangeLast = maxOf(rangeA, rangeB)
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val picture = large ?: small[selected]
+                    if (picture != null) {
+                        Image(
+                            picture.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                    ) {
+                        Text(
+                            "${selected + 1} / ${current.frames}",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(8.dp))
             val strip = rememberLazyListState()
-            LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.height(72.dp)) {
+            LazyRow(
+                state = strip,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.height(74.dp)
+            ) {
                 items((0 until current.frames).toList(), key = { it }) { index ->
                     LaunchedEffect(index, current.handle) { askSmall(index) }
+                    val isSelected = index == selected
+                    val inRange = index in rangeFirst..rangeLast
+                    val borderColor by animateColorAsState(
+                        targetValue = when {
+                            isSelected -> MaterialTheme.colorScheme.primary
+                            inRange -> MaterialTheme.colorScheme.primaryContainer
+                            else -> Color.Transparent
+                        },
+                        animationSpec = captureColorSpec(),
+                        label = "thumbBorder_$index"
+                    )
+                    val placeholderColor by animateColorAsState(
+                        targetValue = if (inRange) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        animationSpec = captureColorSpec(),
+                        label = "thumbPlaceholder_$index"
+                    )
                     Box(
-                        Modifier.size(96.dp, 72.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1B1B1E))
-                            .border(2.dp, if (index == selected) Color(0xFFE56456)
-                                else if (index in minOf(rangeA, rangeB)..maxOf(rangeA, rangeB)) Color(0xFF6C8CD5)
-                                else Color.Transparent, RoundedCornerShape(6.dp))
-                            .clickable { select(index) }
+                        Modifier
+                            .size(96.dp, 72.dp)
+                            .captureClickable(RoundedCornerShape(12.dp)) { select(index) }
+                            .background(placeholderColor, RoundedCornerShape(12.dp))
+                            .border(
+                                width = if (isSelected) 2.5.dp else if (inRange) 1.5.dp else 0.dp,
+                                color = borderColor,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .testTag("burst_thumb_$index")
                     ) {
                         small[index]?.let {
-                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Image(
+                                it.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        if (inRange && !isSelected) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f))
+                            )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            // The merge: A and B mark the range on the chosen frame (blue in the strip); STACK and TRAILS merge it.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Key("A ${rangeA + 1}") { rangeA = selected }
-                Key("B ${rangeB + 1}") { rangeB = selected }
-                Spacer(Modifier.weight(1f))
-                Key(tr("TRAILS")) { merge(2) }
-                Key(tr("STACK"), accent = true) { merge(3) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key("‹") { if (selected > 0) select(selected - 1) }
-                Key("›") { if (selected < current.frames - 1) select(selected + 1) }
-                Spacer(Modifier.weight(1f))
-                Key(tr(if (isVideo(current.clip)) "DELETE VIDEO" else "DELETE BURST")) { deleteBurst() }
-                Key(tr("SAVE DNG"), accent = true) { saveDng(selected) }
+            // The merge: A and B mark the range on the chosen frame; STACK and TRAILS merge it.
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ActionPill("A ${rangeA + 1}", active = selected == rangeA, tag = "burst_range_a") { rangeA = selected }
+                        ActionPill("B ${rangeB + 1}", active = selected == rangeB, tag = "burst_range_b") { rangeB = selected }
+                        Spacer(Modifier.weight(1f))
+                        ActionPill(tr("TRAILS"), tag = "burst_trails") { merge(2) }
+                        ActionPill(tr("STACK"), accent = true, tag = "burst_stack") { merge(3) }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ActionPill("‹", tag = "burst_prev") { if (selected > 0) select(selected - 1) }
+                        ActionPill("›", tag = "burst_next") { if (selected < current.frames - 1) select(selected + 1) }
+                        Spacer(Modifier.weight(1f))
+                        ActionPill(
+                            tr(if (isVideo(current.clip)) "DELETE VIDEO" else "DELETE BURST"),
+                            destructive = true,
+                            tag = "burst_delete"
+                        ) { deleteBurst() }
+                        ActionPill(tr("SAVE DNG"), accent = true, tag = "burst_save_dng") { saveDng(selected) }
+                    }
+                }
             }
         }
     }
 
     @Composable
-    private fun Key(label: String, accent: Boolean = false, onClick: () -> Unit) {
-        Box(
-            Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (accent) Color(0xFF3C2826) else Color(0xFF212225))
-                .border(1.dp, if (accent) Color(0xFFE56456) else Color(0xFF34353A), RoundedCornerShape(10.dp))
-                .clickable(onClick = onClick).padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center
+    private fun ActionPill(
+        label: String,
+        accent: Boolean = false,
+        active: Boolean = false,
+        destructive: Boolean = false,
+        tag: String? = null,
+        onClick: () -> Unit
+    ) {
+        val containerColor by animateColorAsState(
+            targetValue = when {
+                accent -> MaterialTheme.colorScheme.primaryContainer
+                active -> MaterialTheme.colorScheme.secondaryContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            animationSpec = captureColorSpec(),
+            label = "pillContainer"
+        )
+        val contentColor by animateColorAsState(
+            targetValue = when {
+                accent -> MaterialTheme.colorScheme.onPrimaryContainer
+                destructive -> MaterialTheme.colorScheme.error
+                active -> MaterialTheme.colorScheme.onSecondaryContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            animationSpec = captureColorSpec(),
+            label = "pillContent"
+        )
+        val borderColor by animateColorAsState(
+            targetValue = when {
+                accent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+            animationSpec = captureColorSpec(),
+            label = "pillBorder"
+        )
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .height(40.dp)
+                .captureClickable(CircleShape, role = Role.Button, onClick = onClick)
+                .let { if (tag != null) it.testTag(tag) else it }
         ) {
-            Text(label, color = if (accent) Color(0xFFE56456) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier.padding(horizontal = 13.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = contentColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 

@@ -9,9 +9,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -554,7 +558,7 @@ internal fun X14uPanoOverlay(
             tween(600), androidx.compose.animation.core.RepeatMode.Reverse
         )
     )
-    val accent = CaptureColors.Accent
+    val accent = MaterialTheme.colorScheme.primary
     val green = Color(0xFF5BD16A)
     Box(modifier.fillMaxSize()) {
         val state = aim
@@ -598,11 +602,11 @@ internal fun X14uPanoOverlay(
             // left; landscape the top right as held (the screen's bottom right, above the lens row).
             if (landscape) {
                 Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 64.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("AE-L", "AF-L", "WB-L").forEach { PanoBadge(it, accent, orientation) }
+                    listOf("AE-L", "AF-L", "WB-L").forEach { PanoBadge(it, orientation) }
                 }
             } else {
                 Row(Modifier.align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("AE-L", "AF-L", "WB-L").forEach { PanoBadge(it, accent, orientation) }
+                    listOf("AE-L", "AF-L", "WB-L").forEach { PanoBadge(it, orientation) }
                 }
             }
             if (state?.fast == true) {
@@ -651,31 +655,55 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPanoArrow(at: O
 @Composable
 private fun PanoShapeChip(set: PanoSet, orientation: Orientation, modifier: Modifier) {
     val haptics = LocalCaptureHaptics.current
-    Row(
-        modifier
-            .uprightInLandscape(orientation)
-            .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(16.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.uprightInLandscape(orientation),
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.28f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp
     ) {
-        PanoShape.entries.forEach { shape ->
-            val on = set.shape == shape
-            Box(
-                Modifier
-                    .size(52.dp, 28.dp)
-                    .background(if (on) CaptureColors.Accent.copy(alpha = .25f) else Color.Transparent, RoundedCornerShape(14.dp))
-                    .captureClickable(shape = RoundedCornerShape(14.dp), enabled = !set.inSet) {
-                        if (!on) {
-                            haptics.selection()
-                            set.shape = shape
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PanoShape.entries.forEach { shape ->
+                val on = set.shape == shape
+                val chipBg by animateColorAsState(
+                    if (on) colorScheme.primaryContainer else Color.Transparent,
+                    captureColorSpec(),
+                    label = "panoShapeBg"
+                )
+                val chipFg by animateColorAsState(
+                    if (on) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                    captureColorSpec(),
+                    label = "panoShapeFg"
+                )
+                Box(
+                    Modifier
+                        .size(54.dp, 30.dp)
+                        .background(chipBg, RoundedCornerShape(16.dp))
+                        .captureClickable(shape = RoundedCornerShape(16.dp), enabled = !set.inSet, pressedScale = 0.92f) {
+                            if (!on) {
+                                haptics.selection()
+                                set.shape = shape
+                            }
                         }
-                    }
-                    .semantics { contentDescription = "Panorama ${shape.label}" },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(com.rawr.camera.i18n.tr(shape.label), fontFamily = CaptureMono, fontSize = 13.sp, maxLines = 1,
-                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                    color = if (on) CaptureColors.Accent else Color.White.copy(alpha = .9f))
+                        .semantics { contentDescription = "Panorama ${shape.label}" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = com.rawr.camera.i18n.tr(shape.label),
+                        fontFamily = CaptureMono,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = chipFg
+                    )
+                }
             }
         }
     }
@@ -711,85 +739,106 @@ internal fun X14uPanoStrip(set: PanoSet, orientation: Orientation, modifier: Mod
     fun screen(t: Pair<Float, Float>): Pair<Float, Float> = if (set.vertical) t.second to t.first else t.first to t.second
     val taken = set.targets.take(set.frames).map(::screen)
     val next = if (set.directionChosen) set.nextTarget?.let(::screen) else null
-    Box(modifier.background(Color.Black.copy(alpha = .78f))) {
-        Canvas(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            if (taken.isEmpty()) return@Canvas
-            val fx = set.fovX
-            val fy = set.fovY
-            val places = taken + listOfNotNull(next)
-            val minX = places.minOf { it.first } - fx / 2
-            val maxX = places.maxOf { it.first } + fx / 2
-            val minY = places.minOf { it.second } - fy / 2
-            val maxY = places.maxOf { it.second } + fy / 2
-            // Pixels per degree: everything when it fits, but a frame never smaller than half the strip's height
-            // (or width) nor taller than it.
-            val fitOne = minOf(size.width / fx, size.height / fy)
-            val ppd = minOf(size.width / (maxX - minX), size.height / (maxY - minY)).coerceIn(fitOne * .5f, fitOne * .95f)
-            // Centre the whole set; when it doesn't fit, slide so the next frame (else the last one) is in view.
-            var cx = (minX + maxX) / 2f
-            var cy = (minY + maxY) / 2f
-            val focus = next ?: taken.last()
-            val halfW = size.width / 2f / ppd
-            val halfH = size.height / 2f / ppd
-            cx = cx.coerceIn(focus.first + fx / 2 - halfW, focus.first - fx / 2 + halfW)
-            cy = cy.coerceIn(focus.second + fy / 2 - halfH, focus.second - fy / 2 + halfH)
-            fun at(x: Float, y: Float) = Offset(size.width / 2f + (x - cx) * ppd, size.height / 2f - (y - cy) * ppd)
-            val fw = fx * ppd
-            val fh = fy * ppd
-            taken.forEachIndexed { i, (x, y) ->
-                val o = at(x, y)
-                val topLeft = Offset(o.x - fw / 2, o.y - fh / 2)
-                val thumb = set.thumbs.getOrNull(i)
-                if (thumb != null) {
-                    drawImage(
-                        thumb,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(topLeft.x.toInt(), topLeft.y.toInt()),
-                        dstSize = androidx.compose.ui.unit.IntSize(fw.toInt(), fh.toInt())
-                    )
-                } else drawRect(Color.White.copy(alpha = .22f), topLeft, Size(fw, fh))
-            }
-            next?.let { (x, y) ->
-                val o = at(x, y)
-                val topLeft = Offset(o.x - fw / 2, o.y - fh / 2)
-                val hold = live?.hold ?: 0f
-                if (hold > 0f) {
-                    drawRect(green.copy(alpha = .35f), Offset(topLeft.x, topLeft.y + fh * (1 - hold)), Size(fw, fh * hold))
-                    drawRect(green, topLeft, Size(fw, fh), style = Stroke(1.6.dp.toPx()))
-                } else {
-                    drawRect(Color.White.copy(alpha = .9f), topLeft, Size(fw, fh), style = Stroke(
-                        1.4.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-                    ))
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.28f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                if (taken.isEmpty()) return@Canvas
+                val fx = set.fovX
+                val fy = set.fovY
+                val places = taken + listOfNotNull(next)
+                val minX = places.minOf { it.first } - fx / 2
+                val maxX = places.maxOf { it.first } + fx / 2
+                val minY = places.minOf { it.second } - fy / 2
+                val maxY = places.maxOf { it.second } + fy / 2
+                // Pixels per degree: everything when it fits, but a frame never smaller than half the strip's height
+                // (or width) nor taller than it.
+                val fitOne = minOf(size.width / fx, size.height / fy)
+                val ppd = minOf(size.width / (maxX - minX), size.height / (maxY - minY)).coerceIn(fitOne * .5f, fitOne * .95f)
+                // Centre the whole set; when it doesn't fit, slide so the next frame (else the last one) is in view.
+                var cx = (minX + maxX) / 2f
+                var cy = (minY + maxY) / 2f
+                val focus = next ?: taken.last()
+                val halfW = size.width / 2f / ppd
+                val halfH = size.height / 2f / ppd
+                cx = cx.coerceIn(focus.first + fx / 2 - halfW, focus.first - fx / 2 + halfW)
+                cy = cy.coerceIn(focus.second + fy / 2 - halfH, focus.second - fy / 2 + halfH)
+                fun at(x: Float, y: Float) = Offset(size.width / 2f + (x - cx) * ppd, size.height / 2f - (y - cy) * ppd)
+                val fw = fx * ppd
+                val fh = fy * ppd
+                taken.forEachIndexed { i, (x, y) ->
+                    val o = at(x, y)
+                    val topLeft = Offset(o.x - fw / 2, o.y - fh / 2)
+                    val thumb = set.thumbs.getOrNull(i)
+                    if (thumb != null) {
+                        drawImage(
+                            thumb,
+                            dstOffset = androidx.compose.ui.unit.IntOffset(topLeft.x.toInt(), topLeft.y.toInt()),
+                            dstSize = androidx.compose.ui.unit.IntSize(fw.toInt(), fh.toInt())
+                        )
+                    } else drawRect(Color.White.copy(alpha = .22f), topLeft, Size(fw, fh))
+                }
+                next?.let { (x, y) ->
+                    val o = at(x, y)
+                    val topLeft = Offset(o.x - fw / 2, o.y - fh / 2)
+                    val hold = live?.hold ?: 0f
+                    if (hold > 0f) {
+                        drawRect(green.copy(alpha = .35f), Offset(topLeft.x, topLeft.y + fh * (1 - hold)), Size(fw, fh * hold))
+                        drawRect(green, topLeft, Size(fw, fh), style = Stroke(1.6.dp.toPx()))
+                    } else {
+                        drawRect(Color.White.copy(alpha = .9f), topLeft, Size(fw, fh), style = Stroke(
+                            1.4.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                        ))
+                    }
+                }
+                live?.let { l ->
+                    val o = at(l.x, l.y)
+                    rotate(-l.roll, o) {
+                        drawRect(Color.Black.copy(alpha = .35f), Offset(o.x - fw / 2, o.y - fh / 2), Size(fw, fh), style = Stroke(4.dp.toPx()))
+                        drawRect(if (l.hold > 0f) green else Color.White, Offset(o.x - fw / 2, o.y - fh / 2), Size(fw, fh), style = Stroke(2.dp.toPx()))
+                    }
                 }
             }
-            live?.let { l ->
-                val o = at(l.x, l.y)
-                rotate(-l.roll, o) {
-                    drawRect(Color.Black.copy(alpha = .35f), Offset(o.x - fw / 2, o.y - fh / 2), Size(fw, fh), style = Stroke(4.dp.toPx()))
-                    drawRect(if (l.hold > 0f) green else Color.White, Offset(o.x - fw / 2, o.y - fh / 2), Size(fw, fh), style = Stroke(2.dp.toPx()))
-                }
-            }
+            Text(
+                if (set.finite) "${set.frames} of ${set.targets.size}" else if (set.frames == 1) "1 frame" else "${set.frames} frames",
+                fontFamily = CaptureMono,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 6.dp).uprightInLandscape(orientation)
+            )
         }
-        Text(
-            if (set.finite) "${set.frames} of ${set.targets.size}" else if (set.frames == 1) "1 frame" else "${set.frames} frames",
-            fontFamily = CaptureMono, fontSize = 11.sp, color = Color.White.copy(alpha = .7f),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 6.dp).uprightInLandscape(orientation)
-        )
     }
 }
 
 @Composable
-private fun PanoBadge(text: String, color: Color, orientation: Orientation) {
-    Text(
-        text,
-        fontFamily = CaptureMono,
-        fontSize = 11.5.sp,
-        color = color,
-        maxLines = 1,
-        modifier = Modifier
-            .uprightInLandscape(orientation)
-            .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    )
+private fun PanoBadge(text: String, orientation: Orientation) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.uprightInLandscape(orientation),
+        shape = RoundedCornerShape(10.dp),
+        color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+        contentColor = colorScheme.primary,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.28f))
+    ) {
+        Text(
+            text = text,
+            fontFamily = CaptureMono,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
 }
 
 /**
@@ -852,7 +901,11 @@ internal fun PanoLayer(state: CaptureUiState, dispatch: CaptureDispatch, modifie
     val status by com.rawr.camera.pano.PanoMode.status.collectAsState()
     if (!pano) {
         // A merge's result after leaving PANO still shows.
-        status?.let { PanoStatus(it, state.orientation, modifier.padding(bottom = bottomInset)) }
+        status?.let {
+            Box(modifier.padding(bottom = bottomInset)) {
+                PanoStatus(it, state.orientation, Modifier.align(Alignment.BottomCenter))
+            }
+        }
         return
     }
     Box(modifier) {
@@ -869,9 +922,24 @@ internal fun PanoLayer(state: CaptureUiState, dispatch: CaptureDispatch, modifie
 
 @Composable
 private fun PanoStatus(text: String, orientation: Orientation, modifier: Modifier) {
-    Text(
-        com.rawr.camera.i18n.tr(text), fontFamily = CaptureMono, fontSize = 12.sp, color = Color.White, maxLines = 2,
-        modifier = modifier.padding(8.dp).uprightInLandscape(orientation)
-            .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
-    )
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.padding(8.dp).uprightInLandscape(orientation),
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.28f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp
+    ) {
+        Text(
+            text = com.rawr.camera.i18n.tr(text),
+            fontFamily = CaptureMono,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = colorScheme.onSurface,
+            maxLines = 2,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,13 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -67,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -74,9 +69,11 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -873,15 +870,16 @@ private fun AspectTopBarChoice(
 
     Box {
         if (useDockFace) {
-            TextButton(
-                onClick = onOpenClick,
+            DockKeyButton(
+                label = "FORMAT",
+                value = aspect.shortLabel,
+                active = cropped || open,
                 enabled = enabled,
-                modifier = Modifier.size(48.dp).testTag(testPrefix)
-                    .semantics { contentDescription = "$kind aspect ratio ${aspect.label}. Tap to choose." },
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                DockFace("FORMAT", aspect.shortLabel, cropped, enabled, o)
-            }
+                orientation = o,
+                testTag = testPrefix,
+                description = "$kind aspect ratio ${aspect.label}. Tap to choose.",
+                onClick = onOpenClick
+            )
         } else {
             TopBarTonalPill(
                 label = aspect.shortLabel,
@@ -1035,19 +1033,21 @@ private fun SelfTimerTopBarChoice(
     Box {
         ShutterTimerMenu(menuOpen, { menuOpen = false }, state, dispatch)
         if (useDockFace) {
-            TextButton(
+            DockKeyButton(
+                label = "TIMER",
+                value = label,
+                active = armed || menuOpen,
+                enabled = true,
+                orientation = orientation,
+                testTag = CaptureTestTags.TOPBAR_SELF_TIMER,
+                description = description,
                 onClick = {
                     timerTick++
                     haptics.selection()
                     if (counting) dispatch(CancelSelfTimer)
                     else if (openShutterTimerMenu(state, dispatch)) menuOpen = true
-                },
-                modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_SELF_TIMER)
-                    .semantics { contentDescription = description },
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                DockFace("TIMER", label, armed, true, orientation)
-            }
+                }
+            )
         } else {
             TopBarTonalPill(
                 label = label,
@@ -1103,23 +1103,21 @@ private fun VideoFormatChoice(
     }
     Box {
         if (useDockFace) {
-            Box(
-                Modifier.size(48.dp).testTag("topbar_video_codec")
-                    .then(
-                        if (!videoLocked) Modifier.captureCombinedClickable(
-                            shape = CapturePalette.shape(),
-                            onLongClickLabel = "Video encoder settings",
-                            onLongClick = {
-                                haptics.selection()
-                                context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
-                            }
-                        ) { onOpenClick() } else Modifier
-                    )
-                    .semantics { contentDescription = "Video format ${format.label}. Tap to choose, long press for settings." },
-                contentAlignment = Alignment.Center
-            ) {
-                DockFace("CODEC", format.label, format != VideoCodecSettings.Format.Hevc, !videoLocked, orientation)
-            }
+            DockKeyButton(
+                label = "CODEC",
+                value = format.label,
+                active = (format != VideoCodecSettings.Format.Hevc || open) && !videoLocked,
+                enabled = !videoLocked,
+                orientation = orientation,
+                testTag = "topbar_video_codec",
+                description = "Video format ${format.label}. Tap to choose, long press for settings.",
+                onLongClickLabel = "Video encoder settings",
+                onLongClick = {
+                    haptics.selection()
+                    context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
+                },
+                onClick = onOpenClick
+            )
         } else {
             TopBarTonalPill(
                 label = format.label,
@@ -1315,10 +1313,12 @@ private fun DockCaptureTopBar(
             dispatch(com.rawr.camera.architecture.ToggleScope(com.rawr.camera.model.ScopeType.Waveform))
         }
     }
+    val colorScheme = MaterialTheme.colorScheme
+    val relief = DockLayout.relief
     val dockReversed = state.orientation == Orientation.Landscape && DeviceLandscapeSide.turnDegrees == 90f
     val resolvedBg = if (background != Color.Unspecified) background
-    else if (turned) CaptureColors.Surface.copy(alpha = .75f)
-    else CaptureColors.Surface
+    else if (turned) colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
+    else colorScheme.background
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (dockReversed) LayoutDirection.Rtl else LocalLayoutDirection.current
@@ -1327,8 +1327,12 @@ private fun DockCaptureTopBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(resolvedBg, if (turned) RoundedCornerShape(10.dp) else RectangleShape)
+                .background(
+                    resolvedBg,
+                    if (turned) RoundedCornerShape(if (relief) 16.dp else 10.dp) else RectangleShape
+                )
                 .height(CaptureDimens.TopBarHeight)
+                .then(if (relief) Modifier.padding(horizontal = 4.dp) else Modifier)
                 .dockRow()
                 .occupies(if (dockPart == 1) "top" else "fn"),
             verticalAlignment = Alignment.CenterVertically
@@ -1345,21 +1349,19 @@ private fun DockCaptureTopBar(
                             }
                         }
                     }
-                    Box {
-                        TextButton(
-                            onClick = {
-                                haptics.selection()
-                                if (openChoices("video_res", "RES", resChoices())) resOpen = true
-                            },
+                    Box(Modifier.fillMaxSize()) {
+                        DockKeyButton(
+                            label = "RES",
+                            value = shownResolution.topBarLabel(),
+                            active = resOpen,
                             enabled = !videoLocked && !rawCodec,
-                            modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_RESOLUTION)
-                                .semantics {
-                                    contentDescription = if (rawCodec) "RAW video records Open Gate."
-                                    else "Video resolution ${state.videoResolution.label}. Tap to choose."
-                                },
-                            contentPadding = PaddingValues(0.dp)
+                            orientation = o,
+                            testTag = CaptureTestTags.TOPBAR_VIDEO_RESOLUTION,
+                            description = if (rawCodec) "RAW video records Open Gate."
+                            else "Video resolution ${state.videoResolution.label}. Tap to choose."
                         ) {
-                            DockFace("RES", shownResolution.topBarLabel(), false, !videoLocked && !rawCodec, o)
+                            haptics.selection()
+                            if (openChoices("video_res", "RES", resChoices())) resOpen = true
                         }
                         ChoiceMenu(resOpen, { resOpen = false }, "RES", resChoices(), o)
                     }
@@ -1391,35 +1393,38 @@ private fun DockCaptureTopBar(
                             }
                         }
                     }
-                    Box {
-                        TextButton(
-                            onClick = {
-                                haptics.selection()
-                                if (openChoices("video_fps", "FPS", fpsChoices())) fpsOpen = true
-                            },
+                    Box(Modifier.fillMaxSize()) {
+                        DockKeyButton(
+                            label = "FPS",
+                            value = "${state.effectiveVideoFps()}",
+                            active = fpsOpen,
                             enabled = !videoLocked,
-                            modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_FPS)
-                                .semantics { contentDescription = "Video frame rate ${state.effectiveVideoFps()} fps. Tap to choose." },
-                            contentPadding = PaddingValues(0.dp)
+                            orientation = o,
+                            testTag = CaptureTestTags.TOPBAR_VIDEO_FPS,
+                            description = "Video frame rate ${state.effectiveVideoFps()} fps. Tap to choose."
                         ) {
-                            DockFace("FPS", "${state.effectiveVideoFps()}", false, !videoLocked, o)
+                            haptics.selection()
+                            if (openChoices("video_fps", "FPS", fpsChoices())) fpsOpen = true
                         }
                         ChoiceMenu(fpsOpen, { fpsOpen = false }, "FPS", fpsChoices(), o)
                     }
                 }
                 cell("log") {
-                    TextButton(
-                        onClick = { haptics.selection(); dispatch(ToggleVideoLog) },
+                    DockKeyButton(
+                        label = "LOG",
+                        value = if (state.videoLogEnabled) "ON" else "OFF",
+                        active = state.videoLogEnabled,
                         enabled = !videoLocked,
-                        modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_LOG)
-                            .semantics {
-                                contentDescription = "LOG recording"
-                                role = Role.Switch
-                                toggleableState = ToggleableState(state.videoLogEnabled)
-                            },
-                        contentPadding = PaddingValues(0.dp)
+                        orientation = o,
+                        testTag = CaptureTestTags.TOPBAR_VIDEO_LOG,
+                        description = "LOG recording",
+                        role = Role.Switch,
+                        extraSemantics = {
+                            toggleableState = ToggleableState(state.videoLogEnabled)
+                        }
                     ) {
-                        DockFace("LOG", if (state.videoLogEnabled) "ON" else "OFF", state.videoLogEnabled, !videoLocked, o)
+                        haptics.selection()
+                        dispatch(ToggleVideoLog)
                     }
                 }
                 cell("codec") { VideoFormatChoice(videoLocked, o, useDockFace = true) }
@@ -1480,29 +1485,25 @@ private fun DockCaptureTopBar(
                                 "file_${f.name}") { dispatch(SetOutputFormat(f)) }
                         }
                     }
-                    if (fileOpen) ChoiceMenu(true, { fileOpen = false }, "FILE", fileChoices(), o)
-                    TextButton(
-                        onClick = {
-                            haptics.selection()
-                            if (openChoices("file_format", "FILE", fileChoices())) fileOpen = true
-                        },
-                        enabled = !dngOnly,
-                        modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_JPEG)
-                            .semantics {
-                                contentDescription = if (dngOnly) "Output format: DNG only on this lens"
-                                else "Output format: ${format.label}. Tap to choose"
-                            },
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        DockFace(
-                            "FILE",
-                            when (format) {
+                    Box(Modifier.fillMaxSize()) {
+                        if (fileOpen) ChoiceMenu(true, { fileOpen = false }, "FILE", fileChoices(), o)
+                        DockKeyButton(
+                            label = "FILE",
+                            value = when (format) {
                                 CaptureOutputFormat.Dng -> "DNG"
                                 CaptureOutputFormat.DngAndJpeg -> "DNG+JPG"
                                 CaptureOutputFormat.Jpeg -> "JPEG"
                             },
-                            false, !dngOnly, o
-                        )
+                            active = fileOpen,
+                            enabled = !dngOnly,
+                            orientation = o,
+                            testTag = CaptureTestTags.TOPBAR_JPEG,
+                            description = if (dngOnly) "Output format: DNG only on this lens"
+                            else "Output format: ${format.label}. Tap to choose"
+                        ) {
+                            haptics.selection()
+                            if (openChoices("file_format", "FILE", fileChoices())) fileOpen = true
+                        }
                     }
                 }
                 cell("format") {
@@ -1619,40 +1620,46 @@ private fun DockCaptureTopBar(
             cell("peaking") { dockPeaking() }
             cell("scope") { dockWave() }
             cell("view") {
-                IconToggleButton(
-                    checked = state.monitorPanelOpen || state.armedOverlays.isNotEmpty() ||
-                        state.falseColorManual || state.activeScopes.isNotEmpty() || vfControlsHidden,
-                    onCheckedChange = {
-                        haptics.selection()
-                        dispatch(ToggleMonitorPanel)
-                    },
-                    modifier = Modifier.testTag(CaptureTestTags.TOPBAR_MONITOR)
-                        .semantics { contentDescription = "Monitoring and overlays" },
-                    colors = IconButtonDefaults.iconToggleButtonColors(
-                        contentColor = CaptureColors.Muted,
-                        checkedContentColor = CaptureColors.Accent
-                    )
+                val viewActive = state.monitorPanelOpen || state.armedOverlays.isNotEmpty() ||
+                    state.falseColorManual || state.activeScopes.isNotEmpty() || vfControlsHidden
+                DockKeyButton(
+                    label = "VIEW",
+                    value = "\u00B7\u00B7\u00B7",
+                    active = viewActive,
+                    enabled = true,
+                    orientation = o,
+                    testTag = CaptureTestTags.TOPBAR_MONITOR,
+                    description = "Monitoring and overlays",
+                    role = Role.Switch,
+                    extraSemantics = {
+                        toggleableState = ToggleableState(viewActive)
+                    }
                 ) {
-                    DockFace("VIEW", "\u00B7\u00B7\u00B7", LocalContentColor.current == CaptureColors.Accent, true, o)
+                    haptics.selection()
+                    dispatch(ToggleMonitorPanel)
                 }
             }
             cell("setup") {
-                IconButton(
-                    onClick = { haptics.selection(); onOpenSettings() },
+                DockKeyButton(
+                    label = "SETUP",
+                    value = "\u00B7\u00B7\u00B7",
+                    active = false,
                     enabled = !videoLocked,
-                    modifier = Modifier.testTag(CaptureTestTags.TOPBAR_SETTINGS)
-                        .semantics { contentDescription = "Open Settings" },
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = CaptureColors.Muted.copy(alpha = .82f))
+                    orientation = o,
+                    testTag = CaptureTestTags.TOPBAR_SETTINGS,
+                    description = "Open Settings"
                 ) {
-                    DockFace("SETUP", "\u00B7\u00B7\u00B7", false, !videoLocked, o)
+                    haptics.selection()
+                    onOpenSettings()
                 }
             }
+            val slotModifier = if (relief) Modifier else Modifier.dockCell(false)
             val shownCells = DockLayout.ordered(dockMode, dockRow, cells) { it.first }
             val shownIds = shownCells.map { it.first }
             shownCells.forEach { (id, content) ->
                 androidx.compose.runtime.key(id) {
                     DockEditable(dockMode, dockRow, id, shownIds,
-                        Modifier.weight(1f).fillMaxHeight().dockCell(false),
+                        Modifier.weight(1f).fillMaxHeight().then(slotModifier),
                         hideable = id != "setup",
                         onTap = { haptics.selection(); DockLayout.togglePin(dockContext, dockVideo, id) }
                     ) { content() }
@@ -1677,7 +1684,7 @@ private fun DockCaptureTopBar(
 @Composable
 private fun RowScope.TopBarSlot(content: @Composable () -> Unit) {
     Box(
-        Modifier.weight(1f).fillMaxHeight().dockCell(false),
+        Modifier.weight(1f).fillMaxHeight().then(if (DockLayout.relief) Modifier else Modifier.dockCell(false)),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -1685,8 +1692,116 @@ private fun RowScope.TopBarSlot(content: @Composable () -> Unit) {
 }
 
 /**
- * Rawr 17U fork, dock layout: an option's face - its name over its value, white with a dot when it is on, grey
- * otherwise (no icons, no theme colour).
+ * M3 Expressive tonal key container for Studio / Minimal Dock top-bar & Fn cells.
+ * Relief mode renders smooth tonal key surfaces (`surfaceContainerHigh` idle, `primaryContainer` + `onPrimaryContainer`
+ * active) with bounded ripple and `0.93f` spring press squish; Flat mode keeps the bare hairline/dot language.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DockKeyButton(
+    label: String,
+    value: String,
+    active: Boolean,
+    enabled: Boolean,
+    orientation: Orientation,
+    testTag: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    role: Role = Role.Button,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    extraSemantics: (SemanticsPropertyReceiver.() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val relief = DockLayout.relief
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by rememberExpressiveCornerRadius(
+        active = active,
+        pressed = pressed && enabled,
+        inactiveRadius = 11.dp,
+        activeRadius = 14.dp,
+        pressedRadius = 8.dp
+    )
+    val shape = if (relief) RoundedCornerShape(cornerRadius) else CaptureTextRippleShape
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            !relief -> Color.Transparent
+            !enabled -> colorScheme.surfaceContainer.copy(alpha = 0.55f)
+            active -> colorScheme.primaryContainer
+            else -> colorScheme.surfaceContainerHigh
+        },
+        animationSpec = captureColorSpec(),
+        label = "dockKeyBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            !relief -> Color.Transparent
+            !enabled -> colorScheme.outlineVariant.copy(alpha = 0.45f)
+            active -> colorScheme.primary.copy(alpha = 0.35f)
+            else -> colorScheme.outlineVariant
+        },
+        animationSpec = captureColorSpec(),
+        label = "dockKeyBorder"
+    )
+    val indicatorProgress by animateFloatAsState(
+        targetValue = if (relief && active && enabled) 1f else 0f,
+        animationSpec = expressiveSpatialSpring(),
+        label = "dockKeyIndicator"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (relief) Modifier.padding(horizontal = 2.dp, vertical = 3.dp) else Modifier)
+            .capturePressDim(interactionSource, pressedScale = if (enabled) 0.93f else 1f)
+            .clip(shape)
+            .then(
+                if (relief) {
+                    Modifier
+                        .background(bgColor, shape)
+                        .border(0.75.dp, borderColor, shape)
+                } else {
+                    Modifier
+                }
+            )
+            .testTag(testTag)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                enabled = enabled,
+                role = role,
+                onLongClickLabel = onLongClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick
+            )
+            .semantics {
+                contentDescription = description
+                extraSemantics?.invoke(this)
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (indicatorProgress > 0.01f) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 3.5.dp)
+                    .size(width = 14.dp, height = 2.dp)
+                    .graphicsLayer {
+                        scaleX = indicatorProgress
+                        alpha = indicatorProgress.coerceIn(0f, 1f)
+                    }
+                    .background(colorScheme.primary, CircleShape)
+            )
+        }
+        DockFace(label, value, active, enabled, orientation)
+    }
+}
+
+/**
+ * Rawr 17U fork, dock layout: an option's face - its name over its value, with M3E tonal colors in Relief mode
+ * and classic accent dot/text in Flat mode.
  */
 @Composable
 private fun DockFace(
@@ -1696,44 +1811,82 @@ private fun DockFace(
     enabled: Boolean,
     orientation: Orientation
 ) {
+    val relief = DockLayout.relief
+    val colorScheme = MaterialTheme.colorScheme
     val turned = orientation == Orientation.Landscape
+    val labelColor by animateColorAsState(
+        targetValue = when {
+            relief && !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            relief && active -> colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+            relief -> colorScheme.onSurfaceVariant
+            active -> colorScheme.onSurface.copy(alpha = 0.80f)
+            else -> DockLayout.Label
+        },
+        animationSpec = captureColorSpec(),
+        label = "dockFaceLabel"
+    )
+    val valueColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> if (relief) colorScheme.onSurfaceVariant.copy(alpha = 0.42f) else colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            relief && active -> colorScheme.onPrimaryContainer
+            relief -> colorScheme.onSurface
+            active -> DockLayout.AccentText
+            else -> DockLayout.Idle
+        },
+        animationSpec = captureColorSpec(),
+        label = "dockFaceValue"
+    )
     Column(
-        Modifier.uprightInLandscape(orientation).dockDot(active),
+        Modifier
+            .uprightInLandscape(orientation)
+            .then(if (!relief) Modifier.dockDot(active) else Modifier)
+            .padding(horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             tr(label),
-            color = if (active) Color(0xFFC9CCD1) else DockLayout.Label,
+            color = labelColor,
             fontFamily = CaptureMono,
             fontSize = 7.5.sp,
             lineHeight = 9.sp,
             letterSpacing = .8.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Clip
         )
         val joined = !turned && value.count { it == '+' } == 1 && value.length > 5
+        val valueFontSize = if (turned) {
+            if (value.split(' ').maxOf { it.length } > 5) 8.5.sp else 10.5.sp
+        } else if (joined) {
+            9.5.sp
+        } else if (value.length > 8) {
+            9.sp
+        } else if (value.length > 5) {
+            10.sp
+        } else {
+            11.5.sp
+        }
+        val valueLineHeight = if (turned) 11.sp else 14.sp
         Text(
             if (joined) buildAnnotatedString {
                 val (left, right) = value.split('+')
                 append(left)
-                withStyle(SpanStyle(fontSize = 7.sp, color = DockLayout.Label)) { append("+") }
+                withStyle(SpanStyle(fontSize = 7.sp, color = labelColor)) { append("+") }
                 append(right)
             } else AnnotatedString(if (turned) tr(value).replace(' ', '\n') else tr(value)),
-            color = when {
-                !enabled -> Color(0xFF5A5C61)
-                active -> DockLayout.AccentText
-                else -> DockLayout.Idle
-            },
+            color = valueColor,
             fontFamily = CaptureMono,
-            fontSize = if (turned) (if (value.split(' ').maxOf { it.length } > 5) 8.5.sp else 10.5.sp)
-            else if (joined) 9.5.sp
-            else if (value.length > 8) 9.sp else if (value.length > 5) 10.sp else 11.5.sp,
-            lineHeight = if (turned) 11.sp else 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
+            style = TextStyle(
+                fontSize = valueFontSize,
+                lineHeight = valueLineHeight,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                fontFeatureSettings = "tnum"
+            ),
             maxLines = if (turned) 2 else 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Clip
         )
     }
 }
@@ -1749,24 +1902,24 @@ private fun DockToggleCell(
     onClick: () -> Unit
 ) {
     val haptics = LocalCaptureHaptics.current
-    Box(
-        Modifier.fillMaxSize().testTag("dock_cell_$label")
-            .captureCombinedClickable(
-                shape = CapturePalette.shape(),
-                onLongClickLabel = "$label settings",
-                onLongClick = {
-                    haptics.longPress()
-                    onLongClick()
-                }
-            ) {
-                haptics.selection()
-                onClick()
-            }
-            .semantics { contentDescription = "$label $value. Tap to switch, long press for settings." },
-        contentAlignment = Alignment.Center
-    ) {
-        DockFace(label, value, active, true, o)
-    }
+    DockKeyButton(
+        label = label,
+        value = value,
+        active = active,
+        enabled = true,
+        orientation = o,
+        testTag = "dock_cell_$label",
+        description = "$label $value. Tap to switch, long press for settings.",
+        onLongClickLabel = "$label settings",
+        onLongClick = {
+            haptics.longPress()
+            onLongClick()
+        },
+        onClick = {
+            haptics.selection()
+            onClick()
+        }
+    )
 }
 
 /** Dock layout: the look in use; a tap opens the look sheet (the film sheet with Film on), a long press its settings. */

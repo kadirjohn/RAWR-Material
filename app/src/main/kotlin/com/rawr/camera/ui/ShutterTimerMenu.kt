@@ -1,16 +1,22 @@
 package com.rawr.camera.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,11 +24,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.SetCaptureSelfTimer
 import com.rawr.camera.i18n.tr
@@ -31,6 +42,8 @@ import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.Orientation
 import com.rawr.camera.settings.model.SelfTimer
+import com.rawr.camera.ui.icons.Icons
+import com.rawr.camera.ui.icons.rounded.Check
 
 /**
  * Rawr 17U fork: the TIMER button's menu - the two ways the photo takes itself, side by side: the self-timer and
@@ -102,71 +115,140 @@ private fun autoTray(): DockTray.Spec {
 @Composable
 internal fun ShutterTimerMenu(open: Boolean, onDismiss: () -> Unit, state: CaptureUiState, dispatch: CaptureDispatch) {
     val haptics = LocalCaptureHaptics.current
+    val colorScheme = MaterialTheme.colorScheme
     val groups = menuGroups(state, dispatch)
     if (state.orientation == Orientation.Landscape) {
         // The Activity stays portrait: a drop-down would read sideways, so the app's own turned panel opens instead.
         if (!open) return
-        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.roundToPx() }
-        androidx.compose.ui.window.Popup(
+        val gap = with(LocalDensity.current) { 52.dp.roundToPx() }
+        Popup(
             alignment = Alignment.TopStart,
-            offset = androidx.compose.ui.unit.IntOffset(0, gap),
+            offset = IntOffset(0, gap),
             onDismissRequest = onDismiss,
-            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+            properties = PopupProperties(focusable = true)
         ) {
-            val shape = RoundedCornerShape(12.dp)
-            androidx.compose.foundation.layout.Row(
-                Modifier
-                    .uprightPanelInLandscape(state.orientation)
-                    .background(Color.Black.copy(alpha = .85f), shape)
-                    .border(1.dp, CaptureColors.Outline, shape)
-                    .padding(vertical = 4.dp)
+            Surface(
+                modifier = Modifier.uprightPanelInLandscape(state.orientation),
+                shape = RoundedCornerShape(18.dp),
+                color = colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+                contentColor = colorScheme.onSurface,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.30f)),
+                shadowElevation = 6.dp
             ) {
-                groups.forEach { (group, options) ->
-                    Column(Modifier.width(IntrinsicSize.Max)) {
-                        Text(tr(group), color = CaptureColors.Muted, fontSize = 10.sp,
-                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp))
-                        options.forEach { o ->
+                Row(
+                    Modifier.padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    groups.forEach { (group, options) ->
+                        Column(
+                            Modifier.width(IntrinsicSize.Max),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
-                                tr(o.label),
-                                color = if (o.selected) CaptureColors.Accent else Color.White,
-                                fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        haptics.selection()
-                                        onDismiss()
-                                        o.pick()
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    .testTag(o.tag)
+                                tr(group),
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp)
                             )
+                            options.forEach { o ->
+                                val itemShape = RoundedCornerShape(12.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag(o.tag)
+                                        .captureClickable(shape = itemShape, pressedScale = 0.96f) {
+                                            haptics.selection()
+                                            onDismiss()
+                                            o.pick()
+                                        }
+                                        .background(
+                                            if (o.selected) colorScheme.primaryContainer else Color.Transparent,
+                                            itemShape
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        tr(o.label),
+                                        color = if (o.selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                        fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(end = if (o.selected) 8.dp else 0.dp)
+                                    )
+                                    if (o.selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    } else DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
-        groups.forEach { (group, options) ->
-            Text(tr(group), color = CaptureColors.Muted, fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            options.forEach { o ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            tr(o.label),
-                            color = if (o.selected) CaptureColors.Accent else Color.Unspecified,
-                            fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    onClick = {
-                        haptics.selection()
-                        onDismiss()
-                        o.pick()
-                    },
-                    modifier = Modifier.testTag(o.tag)
+    } else {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(18.dp),
+            containerColor = colorScheme.surfaceContainerHigh
+        ) {
+            groups.forEachIndexed { idx, (group, options) ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                }
+                Text(
+                    tr(group),
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
+                options.forEach { o ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                tr(o.label),
+                                color = if (o.selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        },
+                        trailingIcon = if (o.selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        onClick = {
+                            haptics.selection()
+                            onDismiss()
+                            o.pick()
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (o.selected) colorScheme.primaryContainer else Color.Transparent)
+                            .testTag(o.tag)
+                    )
+                }
             }
         }
     }

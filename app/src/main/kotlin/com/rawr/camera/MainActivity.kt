@@ -27,6 +27,8 @@ import com.rawr.camera.model.effectiveVideoFps
 import com.rawr.camera.settings.SettingsActivity
 import com.rawr.camera.ui.CaptureRoute
 import com.rawr.camera.ui.CaptureTheme
+import com.rawr.camera.ui.configurePeakDisplayMode
+import com.rawr.camera.ui.pokeTouchRefreshBoost
 import com.rawr.camera.ui.controls.VideoControlState
 import com.rawr.camera.video.AvSyncProbe
 import com.rawr.camera.video.P010WriterProbe
@@ -464,37 +466,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun configurePeakDisplayMode() {
-        val currentDisplay = display ?: return
-        val active = currentDisplay.mode
-        val best = currentDisplay.supportedModes
-            .filter { it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight }
-            // Prefer exact non-downswitching peak modes (alternativeRefreshRates empty) on HyperOS/Android 15+
-            // so active camera SurfaceView streams do not drag the viewfinder UI down to 60 Hz.
-            .maxWithOrNull(
-                compareBy<android.view.Display.Mode> { it.refreshRate }
-                    .thenBy { it.alternativeRefreshRates.isEmpty() }
-            ) ?: return
-        val lp = window.attributes
-        if (lp.preferredDisplayModeId != best.modeId || lp.preferredRefreshRate != best.refreshRate) {
-            lp.preferredDisplayModeId = best.modeId
-            lp.preferredRefreshRate = best.refreshRate
-            window.attributes = lp
-        }
-    }
-
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         configurePeakDisplayMode()
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN,
-            android.view.MotionEvent.ACTION_POINTER_DOWN,
-            android.view.MotionEvent.ACTION_MOVE,
-            android.view.MotionEvent.ACTION_UP -> com.rawr.camera.ui.TouchRefreshBoost.poke()
-        }
+        pokeTouchRefreshBoost(ev)
         return super.dispatchTouchEvent(ev)
     }
 

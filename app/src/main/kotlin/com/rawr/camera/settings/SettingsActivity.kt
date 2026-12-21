@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.view.MotionEvent
 import android.widget.Toast
 import android.graphics.Color
 import androidx.activity.ComponentActivity
@@ -41,6 +42,8 @@ import com.rawr.camera.settings.ui.SettingsRoute
 import com.rawr.camera.settings.ui.SettingsTheme
 import com.rawr.camera.storage.PickFile
 import com.rawr.camera.storage.launchPicker
+import com.rawr.camera.ui.configurePeakDisplayMode
+import com.rawr.camera.ui.pokeTouchRefreshBoost
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -189,8 +192,19 @@ class SettingsActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        configurePeakDisplayMode()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        pokeTouchRefreshBoost(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
+        configurePeakDisplayMode()
         validateSaveLocationGrant()
     }
 
