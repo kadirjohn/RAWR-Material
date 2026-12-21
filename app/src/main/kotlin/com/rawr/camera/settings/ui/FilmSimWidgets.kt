@@ -7,11 +7,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.graphicsLayer
+import com.rawr.camera.i18n.tr
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.rounded.ChevronRight
 import com.rawr.camera.ui.panelSpring
 import com.rawr.camera.ui.snappySpring
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -40,7 +40,7 @@ import com.rawr.camera.settings.model.FilmPreset
 @Composable
 internal fun FilmOptionLabel(text: String) {
     Text(
-        text.uppercase(),
+        tr(text.uppercase()),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.SemiBold,
@@ -132,7 +132,7 @@ private fun FilmStockGridPart(
     }
 }
 
-/** One-tap preset chips, grouped Factory / Yours. Same action as the preset list rows. */
+/** One-tap preset chips, grouped Yours / Factory (your own looks first). Same action as the preset list rows. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FilmSimPresetChips(
@@ -142,20 +142,6 @@ internal fun FilmSimPresetChips(
     onSelect: (String) -> Unit
 ) {
     Column {
-        FilmOptionLabel("Factory")
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = SettingsSliderVerticalPadding)
-        ) {
-            factory.forEach { preset ->
-                CompactFilterChip(
-                    selected = selectedId == preset.id,
-                    onClick = { onSelect(preset.id) },
-                    label = preset.name
-                )
-            }
-        }
         if (user.isNotEmpty()) {
             FilmOptionLabel("Yours")
             FlowRow(
@@ -170,6 +156,20 @@ internal fun FilmSimPresetChips(
                         label = preset.name
                     )
                 }
+            }
+        }
+        FilmOptionLabel("Factory")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = SettingsSliderVerticalPadding)
+        ) {
+            factory.forEach { preset ->
+                CompactFilterChip(
+                    selected = selectedId == preset.id,
+                    onClick = { onSelect(preset.id) },
+                    label = preset.name
+                )
             }
         }
     }
@@ -191,6 +191,7 @@ internal fun CollapsibleSettingsCard(
     title: String,
     summary: String? = null,
     initiallyExpanded: Boolean = false,
+    testTag: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
@@ -201,6 +202,7 @@ internal fun CollapsibleSettingsCard(
         SettingsRow(
             title = title,
             value = summary,
+            testTag = testTag,
             trailing = {
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = rotation })
             },

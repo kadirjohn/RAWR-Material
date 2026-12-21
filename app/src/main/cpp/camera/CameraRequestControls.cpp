@@ -1,3 +1,4 @@
+#include <sys/system_properties.h>
 #include "camera/CameraRequestControls.h"
 
 #include <camera/NdkCameraMetadataTags.h>
@@ -12,8 +13,11 @@
 #include "camera/CameraWorkarounds.h"
 #include "camera/CameraRequestCadence.h"
 #include "camera/StillFocus.h"
+#include "geometry/Stabilizer.h"
+#include "geometry/StabilizerTuning.h"
 #include "camera/ViewfinderExposure.h"
 #include "camera/WhiteBalanceMath.h"
+#include "color/WbDisplayEstimate.h"
 
 namespace rawrcam::camera {
 namespace {
@@ -60,6 +64,11 @@ CameraSessionCadenceApplyResult applyCameraSessionCadence(CameraRequest* request
     return result;
 }
 
+uint8_t continuousAfMode(const CameraControlState& state) {
+    return state.videoMode && state.capabilities.continuousVideoAfSupported ? ACAMERA_CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                                                                            : ACAMERA_CONTROL_AF_MODE_CONTINUOUS_PICTURE;
+}
+
 CameraControlApplyResult applyCameraControlState(CameraRequest* request, const CameraControlState& state,
                                                  const CameraMeteringRequest& metering) {
     CameraControlApplyResult result{};
@@ -85,6 +94,11 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
     // Torch (video) or off; the still's single flash is set on the still request itself.
     const uint8_t flash = state.flashMode == 3 ? ACAMERA_FLASH_MODE_TORCH : ACAMERA_FLASH_MODE_OFF;
     (void)request->setU8(ACAMERA_FLASH_MODE, 1, &flash);
+    // The torch at its brightest (a merged flash burst wants all the light it can get).
+    if (state.flashMode == 3 && state.flashTorchLevel > 1) {
+        const int32_t level = state.flashTorchLevel;
+        (void)request->setI32(ACAMERA_FLASH_STRENGTH_LEVEL, 1, &level);
+    }
 
     // AE priority is a distinct Camera2 mode (API 36). Explicitly write OFF for
     // ordinary Auto/Manual requests because this ACaptureRequest object is reused.
@@ -129,8 +143,12 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
                                   : rawrAe && state.videoMode && cameraVideoPreviewFps(state) > 0
                                       ? 1'000'000'000LL / cameraVideoPreviewFps(state)
                                       : 0;
+    // Rawr 17U fork (Dec 7): a shutter as long as the frame stretches the sensor's frame by its blanking. In the dark
+    // at 4K60 rawr AE asked 1/60 s and the sensor ran 16.78 ms frames (59.6 fps): one frame lost every 2.5 s (v60a).
+    // 300 us short of the period (-0.03 EV at 60 fps) keeps the frame at the period.
+    constexpr int64_t kFrameBlankingMarginNs = 300'000;
     const int64_t exposureMaximum = framePeriodNs > 0
-        ? std::min(state.capabilities.exposureTimeMaxNs, framePeriodNs)
+        ? std::min(state.capabilities.exposureTimeMaxNs, framePeriodNs - kFrameBlankingMarginNs)
         : state.capabilities.exposureTimeMaxNs;
     // M: shutters past the viewfinder cap run only on capture (ViewfinderExposure.h).
     const auto manualPair = viewfinderManualPair(state);
@@ -241,6 +259,15 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
                          clampGain(entryB * fwdNew[3] / fwdEntry[3])};
             }
         }
+        // Rawr 17U fork: through the device calibration when it has one, the temperature and tint give the same
+        // white on every lens and in every session (the inverse of the readout's estimate, so entering Manual from
+        // AWB keeps the picture). The relative gains above hang on the baseline the session's AWB saw: a MEM
+        // restored on the tele, or the app reopened, came out green or just different (Dec 12).
+        if (const auto neutral = color::cameraNeutralForWbTempTint(state.requestedWhiteBalanceTemperatureK,
+                                                                  state.requestedWhiteBalanceTint,
+                                                                  state.capabilities.wbDisplayCalibration)) {
+            gains = {clampGain(1.0f / (*neutral)[0]), 1.0f, 1.0f, clampGain(1.0f / (*neutral)[2])};
+        }
         (void)request->setFloat(ACAMERA_COLOR_CORRECTION_GAINS, 4, gains.data());
         // COLOR_CORRECTION_TRANSFORM is rational[9]; carry the HAL seed at
         // 1e-4 precision (magnitude stays within [-1.5, 3.0], fitting int32).
@@ -265,7 +292,7 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
         }
     }
 
-    uint8_t af = ACAMERA_CONTROL_AF_MODE_CONTINUOUS_PICTURE;
+    uint8_t af = continuousAfMode(state);
     const bool focusHold = state.viewfinderFocusHold && std::isfinite(*state.viewfinderFocusHold) &&
                            state.focusMode == FocusControlMode::Continuous && !state.tapAfActive &&
                            state.capabilities.manualFocusSupported;
@@ -292,7 +319,13 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
     else
         (void)request->setU8(ACAMERA_STATISTICS_FACE_DETECT_MODE, 1, &faceDetect);
 
-    const uint8_t ois = (state.capabilities.oisSupported && state.oisEnabled)
+    // The app turns OIS off while the gyro stabilisation is applied to recorded frames (OIS + full EIS doubled the
+    // fine jitter): CaptureSettingsSync, StabilizerState.applied.
+    // Optical + image stabilisation (geometry/ImagePath.h) keeps OIS on: the app's setting does that through
+    // oisEnabled (CaptureSettingsSync, respecting the OIS setting); debug.rawr.img_stab=1 forces it for tests.
+    char imgStabValue[PROP_VALUE_MAX] = {};
+    const bool imgStab = __system_property_get("debug.rawr.img_stab", imgStabValue) > 0 && imgStabValue[0] == '1';
+    const uint8_t ois = (state.capabilities.oisSupported && (state.oisEnabled || imgStab))
                             ? ACAMERA_LENS_OPTICAL_STABILIZATION_MODE_ON
                             : ACAMERA_LENS_OPTICAL_STABILIZATION_MODE_OFF;
     (void)request->setU8(ACAMERA_LENS_OPTICAL_STABILIZATION_MODE, 1, &ois);

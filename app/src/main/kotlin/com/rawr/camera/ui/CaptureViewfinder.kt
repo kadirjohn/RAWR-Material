@@ -74,6 +74,8 @@ internal fun CaptureViewfinder(
     onQuickEvent: (CaptureQuickEvent) -> Unit = {}
 ) {
     val haptics = LocalCaptureHaptics.current
+    val spotMeter = SpotMeterFollowsFocus(state, quick, dispatch)
+    val latestSpotMeter by androidx.compose.runtime.rememberUpdatedState(spotMeter)
     Box(
         modifier
             .background(Color(0xFF1E1E1E))
@@ -131,7 +133,7 @@ internal fun CaptureViewfinder(
         }
         val popupOpen = focusOnly || modalOpen
         val canShowRuler = quick.showExposure && !popupOpen && !lookSheetOpen &&
-            !state.focus.selectorOpen && (forceCompact || state.captureLayout == CaptureControlLayout.Compact)
+            !state.focus.selectorOpen && (forceCompact || DockLayout.effectiveLayout(state.captureLayout) == CaptureControlLayout.Compact)
         val showTeleRuler = canShowRuler && SliderBar.spec == null && !TeleZoomSheetState.alwaysOnNow &&
             TeleZoomSheetState.barShown && TeleZoomSheetState.shownStyle.aboveRow && state.teleZoomAvailable()
         LaunchedEffect(canShowRuler, state.selectedLensId, state.captureMode) { SliderBar.close() }
@@ -352,6 +354,13 @@ internal fun CaptureViewfinder(
                                         } while (event.changes.any { it.pressed })
                                     } else if (up != null) {
                                         up.consume()
+                                        // Rawr 17U fork (Dec 19, vlook2: a Spot tap that did not move the AE circle): each
+                                        // tap logged, so a test round shows what it did.
+                                        android.util.Log.i(
+                                            "RawrTap",
+                                            "VIEWFINDER_TAP x=${up.position.x.toInt()} y=${up.position.y.toInt()} " +
+                                                "panelOpen=$quickPanelOpen spot=$latestSpotMeter wbPick=${state.whiteBalancePickArmed}"
+                                        )
                                         val tapped = up.position.toNormalized(size).unzoomed(latestZoom)
                                         when {
                                             quickPanelOpen -> quickPanelOpen = false
@@ -362,6 +371,7 @@ internal fun CaptureViewfinder(
                                             else -> {
                                                 haptics.focusStart()
                                                 dispatch(FocusAt(tapped))
+                                                if (latestSpotMeter) dispatch(ActivateSpotAe(tapped))
                                             }
                                         }
                                     }
@@ -390,9 +400,42 @@ internal fun CaptureViewfinder(
             else if (PanelPlace.below) (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + 10.dp
             else (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + bottomStackPx.toDp() + 6.dp
         }
+        // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): the trails so far over the picture during a run.
+        NightTrailsLayer(Modifier.align(Alignment.TopCenter)
+            .then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize()))
+        // Rawr 17U fork: DRIVE on DOUBLE / DIPTYCH - the first photo's ghost, or the half frame's bounds.
+        CombineLayer(state, Modifier.align(Alignment.TopCenter)
+            .then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize()))
         ScopeLayer(state, dispatch, preview, scopeTopInset, scopeBottomInset)
         // Rawr 17U fork: NIGHT's plan, TIME and run (from apos-fandango's rawr-xiaomi14u).
-        NightPanel(state, dispatch, Modifier.align(Alignment.BottomCenter).padding(bottom = scopeBottomInset))
+        // Dock layout: the VIEW sheet opens over the picture's foot too (above the Fn row); NIGHT's row sits above it.
+        val dockSheetLift = if (DockLayout.rowActive && quickPanelOpen && !popupOpen && state.orientation != Orientation.Landscape)
+            with(density) { sheetHeightPx.toDp() } + 6.dp else 0.dp
+        if (DockLayout.side && state.orientation == Orientation.Landscape) {
+            // Dock, panel beside the picture: the NIGHT row along the picture's foot as held, laid out upright (its cells
+            // stood one above the other on the picture's side); above what opens there (Fn row, tape, tray).
+            val sideLift = (if (DockLayout.fnOpen) CaptureDimens.TopBarHeight else 0.dp) +
+                (if (SliderBar.spec != null) 60.dp else 0.dp) + (if (DockTray.spec != null) DockTray.Height else 0.dp)
+            Box(Modifier.align(Alignment.TopCenter).then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize())) {
+                Box(Modifier.fillMaxSize().turnedPanel()) {
+                    NightPanel(state.copy(orientation = Orientation.Portrait), dispatch,
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp + sideLift))
+                    BurstPanel(state.copy(orientation = Orientation.Portrait),
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp + sideLift), dispatch = dispatch)
+                }
+            }
+        } else {
+            // Under the picture the row sits where the FILM sheet sits (6 dp off the picture's foot, not the scope's
+            // 10 dp) and spans its width (Paulo, Dec 13).
+            val rowLift = if (PanelPlace.below && !PanelPlace.cleanRecording) 4.dp else 0.dp
+            val rowFill = state.orientation != Orientation.Landscape
+            NightPanel(state, dispatch, Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = (scopeBottomInset + dockSheetLift - rowLift).coerceAtLeast(0.dp)), fill = rowFill)
+            BurstPanel(state, Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = (scopeBottomInset + dockSheetLift - rowLift).coerceAtLeast(0.dp)), fill = rowFill, dispatch = dispatch)
+        }
+        // Rawr 17U fork: PANO's aiming overlay over the picture, its strip and the merge's progress at the foot.
+        PanoLayer(state, dispatch, Modifier.matchParentSize(), bottomInset = scopeBottomInset + dockSheetLift)
         if (state.whiteBalancePickArmed) {
             androidx.compose.material3.Text(
                 text = "Tap something truly white or grey (not a cream wall)",
@@ -411,6 +454,9 @@ internal fun CaptureViewfinder(
                 SpotAeTarget(state, dispatch)
                 holdingFocusAt?.let { FocusHoldRing(it) }
             }
+            // Rawr 17U fork: above the tap layer, so their keys take taps (the rest passes through).
+            AutoTriggerBadge(Modifier.matchParentSize())  // AUTO TRIGGER armed (a tap turns it off)
+            RackFocusBar(state, dispatch, Modifier.matchParentSize())  // RACK FOCUS (video, MF)
         }
 
         // Wrapper stays a direct child so the focus-only zIndex still lifts the
@@ -627,7 +673,23 @@ internal fun CaptureViewfinder(
         if (TeleZoomSheetState.edgeShown && !TeleZoomSheetState.shownStyle.aboveRow &&
             state.teleZoomAvailable() && !state.whiteBalancePanelOpen
         ) {
-            Box(controlFrameModifier.zIndex(4f), contentAlignment = Alignment.CenterEnd) {
+            // Whatever opens over the picture's foot there (the Fn row, a tape, a tray, LOOK, VIEW) takes the place:
+            // the control gives way until it closes (tele1: the Fn row covered it).
+            val footBusy = DockLayout.fnOpen || SliderBar.spec != null || DockTray.spec != null ||
+                LookSheetState.open || quickPanelOpen
+            if (PanelPlace.keptLandscape) {
+                if (!footBusy) {
+                // Held sideways with the bottom layout kept (Paulo, Dec 7): turned upright, at the picture's foot on
+                // the right as the phone is held, by the thumb, above the exposure values (it used to give way to the
+                // TELE cell's tape).
+                Box(controlFrameModifier.zIndex(4f)) {
+                    TeleEdgeControl(state, dispatch, Modifier
+                        .align(if (DeviceLandscapeSide.turnDegrees > 0f) Alignment.BottomStart else Alignment.TopEnd)
+                        .padding(6.dp)
+                        .uprightPanelInLandscape(Orientation.Landscape))
+                }
+                }
+            } else Box(controlFrameModifier.zIndex(4f), contentAlignment = Alignment.CenterEnd) {
                 TeleEdgeControl(state, dispatch, Modifier.padding(end = 6.dp))
             }
         }
@@ -683,6 +745,17 @@ internal fun CaptureViewfinder(
             } else if (state.capabilities.profileError.isNotEmpty()) {
                 ProfileErrorNotice(state.capabilities.profileError, state.orientation, Modifier.align(Alignment.Center))
             }
+            // Rawr 17U fork: FILM on, but this video's settings leave it out of the recording.
+            FilmNotRecordedNotice(
+                text = if (state.captureMode != com.rawr.camera.model.CaptureMode.Video || !state.filmSimEnabled) null
+                else if (state.videoLogEnabled) FilmVideoLimits.LOG_NOTICE
+                else if (state.videoFps > 30) FilmVideoLimits.FPS_NOTICE
+                else if (quick.dcps.firstOrNull { it.lensId == state.selectedLensId }?.selectedFile != null)
+                    FilmVideoLimits.DCP_NOTICE
+                else null,
+                orientation = state.orientation,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+            )
             HdrBracketedNotice(
                 active = state.hdrPlusBracketedActive,
                 orientation = state.orientation,
@@ -769,7 +842,7 @@ internal fun ViewfinderBottomSlot(
                     dispatch,
                     Modifier.fillMaxWidth().swipeDownToDismiss { dispatch(CloseFocusSelector) }
                 )
-            } else if (forceCompact || state.captureLayout == CaptureControlLayout.Compact) {
+            } else if (forceCompact || DockLayout.effectiveLayout(state.captureLayout) == CaptureControlLayout.Compact) {
                 // V2: bare WB/SS/ISO/EV strip floats over the preview bottom
                 // (scrimmed for legibility). Focus selector still swaps in
                 // FocusBottomControls; scopes/overlays/targets are untouched.
@@ -787,8 +860,10 @@ internal fun ViewfinderBottomSlot(
                     railTopLimit = railTopLimit
                 )
             } else {
-                QuickControlsRow(state, dispatch)
-                ExposureArea(state, dispatch)
+                Column(verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
+                    QuickControlsRow(state, dispatch)
+                    ExposureArea(state, dispatch)
+                }
             }
         }
     }

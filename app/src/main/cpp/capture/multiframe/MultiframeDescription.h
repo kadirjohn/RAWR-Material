@@ -69,6 +69,8 @@ struct MultiframeStageTimings {
     // Wall time of the merge run against its GPU-timestamped stages: the stage times below are GPU intervals, the merge
     // also waits on the queue and the GPU idles between its submissions. 0 = not measured.
     double mergeWallMs = 0.0, mergeGpuMs = 0.0, mergeWaitMs = 0.0;
+    // The merge blocked on frames loading from the journal (journal-backed bursts only). 0 = none.
+    double frameLoadWaitMs = 0.0;
     // CPU alignment (trial): -1 = not used for this shot, else the companions aligned on the CPU and on the GPU.
     int cpuAlignedFrames = -1, gpuAlignedFrames = 0;
     std::string initNote = "cold";
@@ -87,8 +89,8 @@ struct MultiframeStageTimings {
 }
 
 // "Captured with Rawr v<version>\nMultiframe GPU merge\n" header.
-// From apos-fandango's rawr-xiaomi14u (Dec 5): torch: the frames were lit by the LED torch ("Multiframe GPU merge, torch on").
-std::string buildExifHeader(bool torch = false);
+// torch: the frames were lit by the LED torch ("Multiframe GPU merge, torch on").
+std::string buildExifHeader(bool torch = false, bool flashFired = false);
 
 // Header + PARAMETERS (three subgroups) + Tonemap/Film section. Shared by
 // merged DNG and JPEG; timings are appended separately per file horizon.

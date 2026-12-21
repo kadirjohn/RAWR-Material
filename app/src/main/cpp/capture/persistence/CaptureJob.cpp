@@ -67,8 +67,13 @@ constexpr uint64_t acquisitionMagicV16 = 0x524157524a4f4210ull;
 // v17/v18 append the lens profile's mirror (geometry::LensMirror bits).
 constexpr uint64_t magicV17 = 0x524157524a4f4211ull;
 constexpr uint64_t acquisitionMagicV18 = 0x524157524a4f4212ull;
-constexpr uint64_t magic = 0x524157524a4f4213ull;
-constexpr uint64_t acquisitionMagic = 0x524157524a4f4214ull;
+// v19/v20 append the GPS fix.
+constexpr uint64_t magicV19 = 0x524157524a4f4213ull;
+constexpr uint64_t acquisitionMagicV20 = 0x524157524a4f4214ull;
+// Rawr 17U fork, v21/v22: append the photo aspect (FORMAT) and the digital zoom at the shutter. Without them a
+// journalled burst (the full-size 50 MP lenses) came back as the whole frame: XPan, 2.39 and the zoom were lost.
+constexpr uint64_t magic = 0x524157524a4f4215ull;
+constexpr uint64_t acquisitionMagic = 0x524157524a4f4216ull;
 constexpr uint64_t acquisitionPrefixBytes = 2 * (sizeof(uint32_t) + sizeof(uint64_t));
 std::mutex acquisitionMutex;
 constexpr uint64_t footer = 0x434f4d4d49545445ull;
@@ -257,7 +262,7 @@ struct Reader {
         }
     }
     // Merge algorithm, HDR+ strength, tile size, the bracket fields and the
-    // long-frame/headroom fields and the Rexture detail-restoration flag and the CPU-alignment mode were appended to MultiframeTuning without a
+    // long-frame/headroom fields and the Rexture detail-restoration flag, the CPU-alignment mode and the quad merge were appended to MultiframeTuning without a
     // journal bump; older jobs carry a shorter prefix (88 bytes: before the merge algorithm,
     // 96: before the tile size, 100: before the bracket fields, 108: before
     // the long-frame fields, read as legacy dark-frame captures; 124: before the detail restoration, read as on; 128: before
@@ -291,7 +296,10 @@ struct Reader {
         constexpr uint32_t kBeforeCpuAlignBytes = kBeforeUnderBytes + sizeof(uint32_t) + sizeof(float);
         static_assert(offsetof(multiframe::MultiframeTuning, cpuAlignMode) == kBeforeCpuAlignBytes,
                       "MultiframeTuning journal CPU-alignment layout");
-        if (n != sizeof(v) && n != kPrefixBytes && n != kBeforeTileBytes && n != kBeforeBracketBytes &&
+        constexpr uint32_t kBeforeQuadBytes = kBeforeCpuAlignBytes + sizeof(uint32_t);
+        static_assert(offsetof(multiframe::MultiframeTuning, quadMerge) == kBeforeQuadBytes,
+                      "MultiframeTuning journal quad-merge layout");
+        if (n != sizeof(v) && n != kBeforeQuadBytes && n != kPrefixBytes && n != kBeforeTileBytes && n != kBeforeBracketBytes &&
             n != kBeforeLongFrameBytes && n != kBeforeCurveShareBytes && n != kBeforeDetailRestoreBytes &&
             n != kBeforeUnderBytes && n != kBeforeCpuAlignBytes)
             throw std::runtime_error("capture_job_tuning_schema_mismatch");
@@ -489,7 +497,10 @@ void writeHeader(Writer& w, CaptureJob& job) {
       job.jpeg.develop.highlightCompression, job.jpeg.develop.multiframeChromaDenoise, job.dng.compression,
       job.mergedDng.compression);
     w(job.dng.deviceDisplayModel, job.mergedDng.deviceDisplayModel);
-    w(job.jpeg.develop.captureSharpenIterations);
+    // One word: the iterations, bit 31 = fine detail (older journals read as Richardson-Lucy).
+    std::uint32_t sharpening = job.jpeg.develop.captureSharpenIterations |
+                               (job.jpeg.develop.captureSharpenFineDetail ? develop::kCaptureSharpenFineDetailBit : 0u);
+    w(sharpening);
     const auto& context = job.frame.metadata.cameraContext
                               ? job.frame.metadata.cameraContext
                               : (job.metadata.empty() ? nullptr : job.metadata.front().cameraContext);
@@ -502,6 +513,7 @@ void writeHeader(Writer& w, CaptureJob& job) {
     uint32_t mirror = context ? context->profileMirror : 0u;
     w(mirror);
     w(job.dng.gps);
+    w(job.jpeg.output.aspectNum, job.jpeg.output.aspectDen, job.jpeg.output.digitalZoom);
 }
 // The context fields predate the lens profile ones; put the job's back on every frame.
 void attachLensProfile(CaptureJob& job, const std::optional<geometry::LensDistortionModel>& distortion,
@@ -555,24 +567,53 @@ AcquiredRawJournal::AcquiredRawJournal(const std::string& filesDir, uint64_t fra
 AcquiredRawJournal::~AcquiredRawJournal() {
     if (!path_.empty()) unlink(path_.c_str());
 }
-void AcquiredRawJournal::append(const std::vector<uint8_t>& pixels) {
+void AcquiredRawJournal::append(const uint8_t* pixels, size_t size) {
     uint32_t index = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (path_.empty() || count_ >= expected_ || pixels.size() != bytes_)
+        if (path_.empty() || count_ >= expected_ || !pixels || size != bytes_)
             throw std::runtime_error("capture_job_acquisition_frame_invalid");
         index = count_;
     }
     size_t done = 0;
     while (done < bytes_) {
         const auto n =
-            pwrite(fd_.get(), pixels.data() + done, bytes_ - done, acquisitionPrefixBytes + index * bytes_ + done);
+            pwrite(fd_.get(), pixels + done, bytes_ - done, acquisitionPrefixBytes + index * bytes_ + done);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) throw std::runtime_error("capture_job_acquisition_write_failed");
         done += size_t(n);
     }
     std::lock_guard<std::mutex> lock(mutex_);
     ++count_;
+}
+void AcquiredRawJournal::readAt(uint32_t index, uint64_t offset, void* out, size_t size) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (path_.empty() || index >= count_ || offset + size > bytes_)
+            throw std::runtime_error("capture_job_acquisition_read_invalid");
+    }
+    auto* bytes = static_cast<uint8_t*>(out);
+    for (size_t done = 0; done < size;) {
+        const auto n = pread(fd_.get(), bytes + done, size - done, acquisitionPrefixBytes + index * bytes_ + offset + done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("capture_job_acquisition_read_failed");
+        done += size_t(n);
+    }
+}
+void AcquiredRawJournal::writeAt(uint32_t index, uint64_t offset, const void* in, size_t size) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (path_.empty() || index >= count_ || offset + size > bytes_)
+            throw std::runtime_error("capture_job_acquisition_write_invalid");
+    }
+    const auto* bytes = static_cast<const uint8_t*>(in);
+    for (size_t done = 0; done < size;) {
+        const auto n =
+            pwrite(fd_.get(), bytes + done, size - done, acquisitionPrefixBytes + index * bytes_ + offset + done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("capture_job_acquisition_write_failed");
+        done += size_t(n);
+    }
 }
 void AcquiredRawJournal::commit(const std::string& path, CaptureJob& job) {
     if (path_.empty() || !job.multiframe || payloadSize(job) != bytes_ || count_ != expected_ ||
@@ -606,13 +647,12 @@ void AcquiredRawJournal::commit(const std::string& path, CaptureJob& job) {
 namespace {
 void save(const std::string& path, CaptureJob& job, const std::function<std::vector<uint8_t>(size_t)>& readFrame,
           const std::function<void(size_t, std::vector<uint8_t>&)>* fillFrame, std::vector<uint8_t>* buffer,
-          bool overlapWrites = false);
+          bool overlapWrites = false, const FrameSlotFill* fillSlot = nullptr);
 
-// Journal payload with the read of frame i+1 overlapping the write of frame i: two buffers, one being filled by the
-// caller's thread while the writer thread stores the other. A buffer goes back to the reader only once it is written.
-void writeFramesOverlapped(std::ostream& stream, size_t count, uint64_t frameBytes,
-                           const std::function<void(size_t, std::vector<uint8_t>&)>& fillFrame) {
-    std::array<std::vector<uint8_t>, 2> buffers;
+// Journal payload with the read of frame i+1 overlapping the write of frame i: two slots, one being filled by the
+// caller's thread while the writer thread stores the other. A slot goes back to the reader only once it is written.
+void writeFramesOverlapped(std::ostream& stream, size_t count, uint64_t frameBytes, const FrameSlotFill& fillSlot) {
+    std::array<const uint8_t*, 2> slots{};
     std::mutex mutex;
     std::condition_variable changed;
     int ready = -1;  // the buffer handed to the writer, -1 once it is stored
@@ -623,11 +663,11 @@ void writeFramesOverlapped(std::ostream& stream, size_t count, uint64_t frameByt
         for (;;) {
             changed.wait(lock, [&] { return ready >= 0 || finished; });
             if (ready < 0) return;
-            const auto& pixels = buffers[static_cast<size_t>(ready)];
+            const uint8_t* pixels = slots[static_cast<size_t>(ready)];
             lock.unlock();
             std::exception_ptr error;
             try {
-                stream.write(reinterpret_cast<const char*>(pixels.data()), std::streamsize(pixels.size()));
+                stream.write(reinterpret_cast<const char*>(pixels), std::streamsize(frameBytes));
                 if (!stream) throw std::runtime_error("capture_job_write_failed");
             } catch (...) {
                 error = std::current_exception();
@@ -656,9 +696,8 @@ void writeFramesOverlapped(std::ostream& stream, size_t count, uint64_t frameByt
     {
         Join join{writer, mutex, changed, finished};
         for (size_t i = 0; i < count; ++i) {
-            auto& pixels = buffers[i & 1u];
-            fillFrame(i, pixels);
-            if (pixels.size() != frameBytes) throw std::runtime_error("capture_job_raw_size");
+            slots[i & 1u] = fillSlot(i, static_cast<unsigned>(i & 1u));
+            if (!slots[i & 1u]) throw std::runtime_error("capture_job_raw_size");
             std::unique_lock<std::mutex> lock(mutex);
             changed.wait(lock, [&] { return ready < 0; });
             if (writeError) break;
@@ -680,13 +719,16 @@ void saveOverlapped(const std::string& path, CaptureJob& job,
                     const std::function<void(size_t, std::vector<uint8_t>&)>& fillFrame) {
     save(path, job, std::function<std::vector<uint8_t>(size_t)>{}, &fillFrame, nullptr, true);
 }
+void saveOverlappedSlots(const std::string& path, CaptureJob& job, const FrameSlotFill& fillSlot) {
+    save(path, job, std::function<std::vector<uint8_t>(size_t)>{}, nullptr, nullptr, true, &fillSlot);
+}
 void save(const std::string& path, CaptureJob& job, const std::function<std::vector<uint8_t>(size_t)>& readFrame) {
     save(path, job, readFrame, nullptr, nullptr);
 }
 namespace {
 void save(const std::string& path, CaptureJob& job, const std::function<std::vector<uint8_t>(size_t)>& readFrame,
           const std::function<void(size_t, std::vector<uint8_t>&)>* fillFrame, std::vector<uint8_t>* buffer,
-          bool overlapWrites) {
+          bool overlapWrites, const FrameSlotFill* fillSlot) {
     const uint64_t n = payloadSize(job);
     const auto dir = std::filesystem::path(path).parent_path();
     std::filesystem::create_directories(dir);
@@ -698,7 +740,17 @@ void save(const std::string& path, CaptureJob& job, const std::function<std::vec
         w(version);
         writeHeader(w, job);
         const size_t count = job.multiframe ? job.metadata.size() : 1;
-        if (overlapWrites && fillFrame) writeFramesOverlapped(stream, count, n, *fillFrame);
+        if (overlapWrites && fillSlot) {
+            writeFramesOverlapped(stream, count, n, *fillSlot);
+        } else if (overlapWrites && fillFrame) {
+            // The caller fills vectors: two of them stand for the slots.
+            std::array<std::vector<uint8_t>, 2> buffers;
+            writeFramesOverlapped(stream, count, n, [&](size_t i, unsigned slot) -> const uint8_t* {
+                auto& pixels = buffers[slot];
+                (*fillFrame)(i, pixels);
+                return pixels.size() == n ? pixels.data() : nullptr;
+            });
+        }
         for (size_t i = 0; i < count && !overlapWrites; ++i) {
             if (fillFrame) {
                 buffer->resize(n);
@@ -738,6 +790,34 @@ CaptureJob load(const std::string& path,
     return loadImpl(path, consume, nullptr);
 }
 CaptureJob loadHeader(const std::string& path, uint64_t& framesOffset) { return loadImpl(path, {}, &framesOffset); }
+std::function<void(std::size_t, std::vector<uint8_t>&)> journalFrameReader(const std::string& path) {
+    struct State {
+        std::string path;
+        std::mutex mutex;
+        std::ifstream file;
+        uint64_t offset = 0, bytes = 0;
+        std::size_t frames = 0;
+        bool opened = false;
+    };
+    auto state = std::make_shared<State>();
+    state->path = path;
+    return [state](std::size_t i, std::vector<uint8_t>& pixels) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->opened) {
+            const auto header = loadHeader(state->path, state->offset);
+            state->bytes = uint64_t(header.frame.width) * header.frame.height * sizeof(uint16_t);
+            state->frames = header.multiframe ? header.metadata.size() : 1;
+            state->file.open(state->path, std::ios::binary);
+            if (!state->file) throw std::runtime_error("capture_job_open_failed");
+            state->opened = true;
+        }
+        if (i >= state->frames) throw std::out_of_range("capture_job_frame_index");
+        pixels.resize(static_cast<std::size_t>(state->bytes));
+        state->file.seekg(std::streamoff(state->offset + i * state->bytes));
+        state->file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(state->bytes));
+        if (!state->file) throw std::runtime_error("capture_job_frame_read_failed");
+    };
+}
 namespace {
 CaptureJob loadImpl(const std::string& path,
                     const std::function<void(CaptureJob&, size_t, const std::vector<uint8_t>&)>& consume,
@@ -747,10 +827,12 @@ CaptureJob loadImpl(const std::string& path,
     RetiredDenoise retired{};
     uint64_t version = 0;
     r(version);
-    const bool acquisition = version == acquisitionMagic || version == acquisitionMagicV18 || version == acquisitionMagicV16 ||
+    const bool acquisition = version == acquisitionMagic || version == acquisitionMagicV20 ||
+                             version == acquisitionMagicV18 || version == acquisitionMagicV16 ||
                              version == acquisitionMagicV14 || version == acquisitionMagicV12 ||
                              version == acquisitionMagicV10;
-    const bool hasGps = version == magic || version == acquisitionMagic;
+    const bool hasFraming = version == magic || version == acquisitionMagic;
+    const bool hasGps = hasFraming || version == magicV19 || version == acquisitionMagicV20;
     const bool hasMirror = hasGps || version == magicV17 || version == acquisitionMagicV18;
     const bool hasDcp = hasMirror || version == magicV15 || version == acquisitionMagicV16;
     const bool hasDistortion = hasDcp || version == magicV13 || version == acquisitionMagicV14;
@@ -790,8 +872,12 @@ CaptureJob loadImpl(const std::string& path,
             r(job.dng.compression, job.mergedDng.compression);
         if (hasDisplayModel)
             r(job.dng.deviceDisplayModel, job.mergedDng.deviceDisplayModel);
-        if (hasSharpening)
-            r(job.jpeg.develop.captureSharpenIterations);
+        if (hasSharpening) {
+            std::uint32_t sharpening = 0;
+            r(sharpening);
+            job.jpeg.develop.captureSharpenFineDetail = (sharpening & develop::kCaptureSharpenFineDetailBit) != 0;
+            job.jpeg.develop.captureSharpenIterations = sharpening & ~develop::kCaptureSharpenFineDetailBit;
+        }
         if (hasDistortion) {
             std::optional<geometry::LensDistortionModel> distortion;
             r(distortion);
@@ -814,6 +900,8 @@ CaptureJob loadImpl(const std::string& path,
             job.mergedDng.gps = job.dng.gps;
             job.jpeg.output.gps = job.dng.gps;
         }
+        if (hasFraming)
+            r(job.jpeg.output.aspectNum, job.jpeg.output.aspectDen, job.jpeg.output.digitalZoom);
     } else {
         readLegacyJob(r, job);
         if (version == magicV4 || version == magicV3 || version == magicV2)

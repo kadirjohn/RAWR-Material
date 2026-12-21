@@ -13,6 +13,7 @@
 #include "encoding/dng/DngCaptureContext.h"
 #include "encoding/jpeg/JpegCaptureContext.h"
 #include "monitoring/MonitoringState.h"
+#include "tonemap/LookSpec.h"
 #include "video_pipeline/VideoProcessingConfig.h"
 
 namespace rawrcam::session {
@@ -22,12 +23,17 @@ EngineHandle createEngine(std::string filesDir) noexcept;
 void destroyEngine(EngineHandle handle) noexcept;
 bool setSurface(EngineHandle handle, JNIEnv* env, jobject surface, int rotation) noexcept;
 bool setVideoSurface(EngineHandle handle, JNIEnv* env, jobject surface, uint32_t width, uint32_t height,
-                     uint32_t bitDepth) noexcept;
+                     uint32_t bitDepth,
+                     uint32_t fps) noexcept;
 void setVideoPreviewCropOut(EngineHandle handle, uint32_t width, uint32_t height, uint32_t aspectNum = 0,
                             uint32_t aspectDen = 0, bool halve = false) noexcept;
 void requestVideoPrewarm(EngineHandle handle, uint32_t width, uint32_t height, uint32_t bitDepth) noexcept;
+// Rawr 17U fork: Open Gate's stabilisation crop, sixty-fourths a side kept (0 = none).
+void setVideoStabCrop(EngineHandle handle, uint32_t sixtyFourths) noexcept;
 void releaseVideoProcessing(EngineHandle handle) noexcept;
 std::string videoStats(EngineHandle handle);
+std::string nightProbe(EngineHandle handle);
+void setNightProbeActive(EngineHandle handle, bool on);
 void setVideoImageSettings(EngineHandle handle, const rawrcam::video::VideoProcessingConfig& config) noexcept;
 void setScopeDeviceRotationDegrees(EngineHandle handle, int rotation) noexcept;
 void setCameraActive(EngineHandle handle, bool active) noexcept;
@@ -49,7 +55,7 @@ void setPipelineDiagnostic(EngineHandle handle, uint32_t mode) noexcept;
 void setPersistentDiagnosticsEnabled(EngineHandle handle, bool enabled) noexcept;
 void setPersistZslRingEnabled(EngineHandle handle, bool enabled) noexcept;
 uint32_t prepareExperimentalMultiframe(EngineHandle handle, uint32_t maxFrames, uint32_t longFrames,
-                                       bool rextureLongFrame) noexcept;
+                                       bool rextureLongFrame, bool quadMerge = false) noexcept;
 void setFlashMode(EngineHandle handle, int mode) noexcept;
 bool stopLongExposureBurst(EngineHandle handle) noexcept;
 uint64_t startPreparedMultiframeCapture(EngineHandle handle, rawrcam::encoding::dng::DngCaptureContext baseDng,
@@ -123,6 +129,8 @@ void clearTapAf(EngineHandle handle, uint64_t requestId) noexcept;
 void setManualFocusNormalized(EngineHandle handle, float value, uint64_t requestId) noexcept;
 void setQuickToneNativeValue(EngineHandle handle, int target, float value) noexcept;
 void setColorRenderProfile(EngineHandle handle, uint32_t profile, std::string importedProfileId) noexcept;
+void setLookEngineEnabled(EngineHandle handle, bool enabled) noexcept;
+void setLook(EngineHandle handle, rawrcam::tonemap_integration::LookSpec spec) noexcept;
 void setTonemapParameters(EngineHandle handle, float exposureEV, float blackPointEV, float shadowLiftEV,
                           float midtoneLiftEV, float contrast, float whitePointEV, float highlightBiasEV,
                           float saturation, float vibrance) noexcept;

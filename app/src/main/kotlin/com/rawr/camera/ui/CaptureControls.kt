@@ -134,17 +134,26 @@ internal fun CaptureControls(
     val lensLock = recordingLock && !lensSwitchWhileRecording
     // Rawr 17U fork: the front lens in use as the main camera leaves no front camera for the box (FrontPip).
     val frontMainLens = state.capabilities.lenses.firstOrNull { it.id == state.selectedLensId }?.isFrontLens() == true
-    if (isVideo || state.captureLayout == CaptureControlLayout.Compact) {
+    if (isVideo || DockLayout.effectiveLayout(state.captureLayout) == CaptureControlLayout.Compact) {
         // Shared bottom cluster: identical heights and element positions in
         // both modes. The center swaps photo shutter <-> 70dp record button;
         // video sides stay empty (same row height); the mode strip is always
         // below. No thumbnail, MERGED, or FILM in video mode.
         Column(
             modifier
-                .background(if (overlay) Color.Transparent else CaptureColors.Surface)
+                // Dock layout: over a 16:9 picture the lens line and the shutter row get the dock's translucent backing
+                // (gone with the controls in a clean recording).
+                .background(
+                    if (!overlay) CaptureColors.Surface
+                    else if (DockLayout.rowActive) Color.Black.copy(alpha = DockLayout.backingAlpha(.55f) * selectorsAlpha)
+                    else Color.Transparent
+                )
                 // U6: the panel beside the picture is narrow; its rows keep 4 dp from its sides.
                 .padding(horizontal = if (PanelPlace.sideways) 4.dp else 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            // The row above the picture gone: the lenses, the shutter row and the modes share the room it left.
+            verticalArrangement = if (DockLayout.spreadControls && tight && !PanelPlace.sideways) Arrangement.SpaceEvenly
+                else Arrangement.Top
         ) {
             val lensAlpha by animateFloatAsState(
                 if (panelOpen) 0f else 1f, indicatorSpring(), label = "lens visibility"
@@ -194,12 +203,24 @@ internal fun CaptureControls(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!isVideo || !openGateVideo) {
-                        Thumbnail(state = state, imageUri = latestImageUri, onClick = onOpenLatestImage,
-                            onLongClick = onOpenRenderer, modifier = Modifier, size = 48.dp, showCaption = false)
+                    if (isVideo && !openGateVideo && recordingLock) {
+                        // Not while recording: keep its room so the shutter stays steady.
+                        Spacer(Modifier.size(48.dp))
+                    } else if (!isVideo || !openGateVideo) {
+                        Thumbnail(
+                            state = state,
+                            imageUri = latestImageUri,
+                            onClick = onOpenLatestImage,
+                            onLongClick = onOpenRenderer,
+                            modifier = Modifier.graphicsLayer { alpha = if (isVideo) selectorsAlpha else 1f },
+                            size = 48.dp,
+                            showCaption = false
+                        )
                     } else {
+                        // While recording the sound meter is in the figures under the shutter (RecordingGrid): its
+                        // room kept, so the shutter stays where it was.
                         Box(Modifier.width(52.dp).height(100.dp), contentAlignment = Alignment.Center) {
-                            AudioMeter(videoControls.audio, recording = videoControls.recording,
+                            if (!videoControls.recording) AudioMeter(videoControls.audio, recording = false,
                                 modifier = Modifier.uprightMeter())
                         }
                     }
@@ -231,7 +252,11 @@ internal fun CaptureControls(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                ModeSelectorStrip(
+                // Open Gate, recording: the recording's figures in the strip's place (it does nothing while one runs)
+                // and the read-out line's under it (Paulo's pick, Dec 13).
+                if (openGateVideo && videoControls.recording) RecordingGrid(
+                    videoControls, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)
+                ) else ModeSelectorStrip(
                     state = state,
                     dispatch = dispatch,
                     enabled = !recordingLock,
@@ -260,15 +285,17 @@ internal fun CaptureControls(
                         horizontalArrangement = Arrangement.spacedBy(if (PanelPlace.keptLandscape) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Thumbnail(
-                            state = state,
-                            imageUri = latestImageUri,
-                            onClick = onOpenLatestImage,
-                            onLongClick = onOpenRenderer,
-                            modifier = Modifier,
-                            size = 48.dp,
-                            showCaption = true
-                        )
+                        if (!isVideo || !recordingLock) {
+                            Thumbnail(
+                                state = state,
+                                imageUri = latestImageUri,
+                                onClick = onOpenLatestImage,
+                                onLongClick = onOpenRenderer,
+                                modifier = Modifier.graphicsLayer { alpha = if (isVideo) selectorsAlpha else 1f },
+                                size = 48.dp,
+                                showCaption = true
+                            )
+                        }
                         LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
                     }
                 }
@@ -538,17 +565,33 @@ internal fun ModeSelectorStrip(
     val colorScheme = MaterialTheme.colorScheme
     val indicator = remember { CaptureSelectionIndicator() }
     val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val nightFamily by com.rawr.camera.night.NightSettings.family.collectAsState()
     val nightRun by com.rawr.camera.night.NightRun.run.collectAsState()
-    val canSwitch = enabled && nightRun == null
+    val panoOn by com.rawr.camera.pano.PanoMode.on.collectAsState()
+    val burstRun by com.rawr.camera.burst.BurstDrive.run.collectAsState()
+    val canSwitch = enabled && nightRun == null && !com.rawr.camera.pano.PanoMode.set.inSet && burstRun == null
+    data class ModeTab(
+        val key: String,
+        val mode: CaptureMode,
+        val nightTab: Boolean,
+        val family: com.rawr.camera.night.NightFamily,
+        val pano: Boolean = false
+    )
+    val sky = com.rawr.camera.night.NightFamily.Sky
+    val motion = com.rawr.camera.night.NightFamily.Motion
     val entries = remember {
         listOf(
-            Triple("Photo", CaptureMode.Photo, false),
-            Triple("Video", CaptureMode.Video, false),
-            Triple("Night", CaptureMode.Photo, true)
+            ModeTab("Photo", CaptureMode.Photo, false, sky),
+            ModeTab("Video", CaptureMode.Video, false, sky),
+            ModeTab("Night", CaptureMode.Photo, true, sky),
+            ModeTab("Long", CaptureMode.Photo, true, motion),
+            ModeTab("Pano", CaptureMode.Photo, false, sky, pano = true)
         )
     }
     val selectedKey = when {
         state.captureMode == CaptureMode.Video -> "Video"
+        panoOn -> "Pano"
+        nightOn && nightFamily == motion -> "Long"
         nightOn -> "Night"
         else -> "Photo"
     }
@@ -561,124 +604,163 @@ internal fun ModeSelectorStrip(
         colorScheme.surfaceContainer
     }
     val sideways = PanelPlace.sideways
-    val selectEntry: (Triple<String, CaptureMode, Boolean>) -> Unit = { (_, targetMode, targetNight) ->
+    val selectEntry: (ModeTab) -> Unit = { entry ->
+        com.rawr.camera.pano.PanoMode.setOn(entry.pano)
         haptics.selection()
-        com.rawr.camera.night.NightSettings.setMode(targetNight)
-        if (state.captureMode != targetMode) dispatch(SetCaptureMode(targetMode))
+        if (entry.nightTab) com.rawr.camera.night.NightSettings.setFamily(entry.family)
+        com.rawr.camera.night.NightSettings.setMode(entry.nightTab)
+        if (state.captureMode != entry.mode) dispatch(SetCaptureMode(entry.mode))
     }
-    Surface(
-        modifier = modifier
-            .testTag(CaptureTestTags.MODE_SELECTOR)
-            .then(
-                if (canSwitch) {
-                    Modifier.pointerInput(selectedKey) {
-                        var dragX = 0f
-                        var switched = false
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                dragX = 0f
-                                switched = false
-                            },
-                            onHorizontalDrag = { change, amount ->
-                                dragX += amount
-                                if (!switched) {
-                                    val threshold = 22.dp.toPx()
-                                    val idx = entries.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
-                                    val targetIdx = when {
-                                        dragX <= -threshold -> (idx + 1).coerceAtMost(entries.lastIndex)
-                                        dragX >= threshold -> (idx - 1).coerceAtLeast(0)
-                                        else -> idx
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val compact = sideways || (constraints.hasBoundedWidth && maxWidth < 330.dp)
+        Surface(
+            modifier = Modifier
+                .testTag(CaptureTestTags.MODE_SELECTOR)
+                .then(
+                    if (canSwitch) {
+                        Modifier.pointerInput(selectedKey) {
+                            var dragX = 0f
+                            var switched = false
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    dragX = 0f
+                                    switched = false
+                                },
+                                onHorizontalDrag = { change, amount ->
+                                    dragX += amount
+                                    if (!switched) {
+                                        val threshold = 22.dp.toPx()
+                                        val idx = entries.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
+                                        val targetIdx = when {
+                                            dragX <= -threshold -> (idx + 1).coerceAtMost(entries.lastIndex)
+                                            dragX >= threshold -> (idx - 1).coerceAtLeast(0)
+                                            else -> idx
+                                        }
+                                        if (targetIdx != idx) {
+                                            switched = true
+                                            selectEntry(entries[targetIdx])
+                                        }
                                     }
-                                    if (targetIdx != idx) {
-                                        switched = true
-                                        selectEntry(entries[targetIdx])
-                                    }
+                                    change.consume()
                                 }
-                                change.consume()
-                            }
-                        )
-                    }
-                } else Modifier
-            ),
-        shape = pillShape,
-        color = trackColor,
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            Modifier
-                .padding(if (sideways) 3.dp else 4.dp)
-                .captureSelectionTrack(
-                    indicator,
-                    entries.map { it.first },
-                    selectedKey,
-                    pillShape,
-                    activePillColor
+                            )
+                        }
+                    } else Modifier
                 ),
-            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
+            shape = pillShape,
+            color = trackColor,
+            tonalElevation = 0.dp
         ) {
-            entries.forEach { entry ->
-                val (key, mode, nightTab) = entry
-                val isSelected = key == selectedKey
-                val label = tr(key)
-                val iconTint by animateColorAsState(
-                    if (isSelected) activeIconColor.copy(alpha = if (canSwitch) 1f else .6f)
-                    else colorScheme.onSurfaceVariant.copy(alpha = if (canSwitch) 1f else .4f),
-                    captureColorSpec(),
-                    label = "mode icon"
-                )
-                Box(
-                    Modifier
-                        .height(if (sideways) 34.dp else 38.dp)
-                        .widthIn(min = if (sideways) 56.dp else 68.dp)
-                        .captureSelectionOption(indicator, key)
-                        .testTag(CaptureTestTags.captureMode(key))
-                        .then(
-                            if (canSwitch) {
-                                Modifier.captureClickable(shape = pillShape, pressedScale = .95f) {
-                                    if (!isSelected) selectEntry(entry)
+            Row(
+                Modifier
+                    .padding(if (compact) 3.dp else 4.dp)
+                    .captureSelectionTrack(
+                        indicator,
+                        entries.map { it.key },
+                        selectedKey,
+                        pillShape,
+                        activePillColor
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                entries.forEach { entry ->
+                    val isSelected = entry.key == selectedKey
+                    val label = tr(entry.key)
+                    val iconTint by animateColorAsState(
+                        if (isSelected) activeIconColor.copy(alpha = if (canSwitch) 1f else .6f)
+                        else colorScheme.onSurfaceVariant.copy(alpha = if (canSwitch) 1f else .4f),
+                        captureColorSpec(),
+                        label = "mode icon"
+                    )
+                    Box(
+                        Modifier
+                            .height(if (compact) 32.dp else 36.dp)
+                            .widthIn(min = if (compact) 44.dp else 54.dp)
+                            .captureSelectionOption(indicator, entry.key)
+                            .testTag(CaptureTestTags.captureMode(entry.key))
+                            .then(
+                                if (canSwitch) {
+                                    Modifier.captureClickable(shape = pillShape, pressedScale = .95f) {
+                                        if (!isSelected) selectEntry(entry)
+                                    }
+                                } else {
+                                    Modifier
                                 }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .semantics {
-                            contentDescription = "$label mode" +
-                                (if (isSelected) ", active" else "") +
-                                (if (canSwitch) "" else " (unavailable while active)")
-                            role = Role.Tab
-                            selected = isSelected
-                            if (!canSwitch) disabled()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (sideways) 6.dp else 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (sideways) 3.dp else 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                nightTab -> NightModeIcon
-                                mode == CaptureMode.Photo -> Icons.Rounded.CameraAlt
-                                else -> Icons.Rounded.Videocam
+                            )
+                            .semantics {
+                                contentDescription = "$label mode" +
+                                    (if (isSelected) ", active" else "") +
+                                    (if (canSwitch) "" else " (unavailable while active)")
+                                role = Role.Tab
+                                selected = isSelected
+                                if (!canSwitch) disabled()
                             },
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(if (sideways) 14.dp else 16.dp)
-                        )
-                        Text(
-                            text = label,
-                            color = iconTint,
-                            style = if (sideways) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSelected && !compact) {
+                                Icon(
+                                    imageVector = when (entry.key) {
+                                        "Video" -> Icons.Rounded.Videocam
+                                        "Night" -> NightModeIcon
+                                        "Long" -> LongModeIcon
+                                        "Pano" -> PanoModeIcon
+                                        else -> Icons.Rounded.CameraAlt
+                                    },
+                                    contentDescription = null,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = label,
+                                color = iconTint,
+                                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private val LongModeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LongMode",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).addPath(
+        pathData = addPathNodes(
+            "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z"
+        ),
+        fill = SolidColor(Color.Black)
+    ).build()
+}
+
+private val PanoModeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PanoMode",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).addPath(
+        pathData = addPathNodes(
+            "M21,4H3C1.9,4 1,4.9 1,6v12c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V6C23,4.9 22.1,4 21,4zM21,18H3V6h18V18zM6.5,15.5l2.5,-3.01 1.79,2.15 2.5,-3.22L17.5,15.5H6.5z"
+        ),
+        fill = SolidColor(Color.Black)
+    ).build()
 }
 
 private val NightModeIcon: ImageVector by lazy {
@@ -707,7 +789,12 @@ internal fun Shutter(
     // Rawr 17U fork, NIGHT (from apos-fandango's rawr-xiaomi14u): the shutter plans and takes the Night shot; during a
     // run it is a stop square (the frames in are merged).
     val night by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    // Rawr 17U fork: DRIVE on BURST (Photo): the shutter starts / stops a burst (burst/BurstDrive).
+    val burstDrive by com.rawr.camera.burst.BurstDrive.on.collectAsState()
     val nightRun by com.rawr.camera.night.NightRun.run.collectAsState()
+    val burstRun by com.rawr.camera.burst.BurstDrive.run.collectAsState()
+    val panoOnNow by com.rawr.camera.pano.PanoMode.on.collectAsState()
+    val panoInSet = panoOnNow && com.rawr.camera.pano.PanoMode.set.inSet
     // The ring runs from the press over queue + exposure + readout: the HAL
     // can report capture start a full exposure late, so waiting for it would
     // show a spinner through the whole exposure and flash the ring.
@@ -748,10 +835,12 @@ internal fun Shutter(
                 }
                 onClick {
                     haptics.capture()
-                    dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
+                    if (com.rawr.camera.pano.PanoMode.press()) Unit
+                    else if (burstDrive && !night) com.rawr.camera.burst.BurstDrive.shutterAction()?.let(dispatch) ?: com.rawr.camera.burst.BurstDrive.press()
+                    else dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
                     true
                 }
-            }.pointerInput(night) {
+            }.pointerInput(night, burstDrive) {
                 detectTapGestures(onPress = {
                     pressed = true
                     haptics.shutterTouch()
@@ -762,13 +851,15 @@ internal fun Shutter(
                     }
                     if (released) {
                         haptics.capture()
-                        dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
+                        if (com.rawr.camera.pano.PanoMode.press()) Unit
+                        else if (burstDrive && !night) com.rawr.camera.burst.BurstDrive.shutterAction()?.let(dispatch) ?: com.rawr.camera.burst.BurstDrive.press()
+                        else dispatch(if (night) com.rawr.camera.night.NightControl.pressAction() else TriggerCapture)
                     }
                 })
             },
         contentAlignment = Alignment.Center
     ) {
-        if (night && nightRun != null) {
+        if ((night && nightRun != null) || (!night && burstRun != null) || panoInSet) {  // a stop square while a burst runs too
             Box(Modifier.size(28.dp).background(CaptureColors.Danger, RoundedCornerShape(6.dp)))
         } else Box(
             Modifier.size(CaptureDimens.ShutterInner)
@@ -1135,3 +1226,249 @@ private fun Modifier.uprightMeter(): Modifier = this.then(
         layout(p.height, p.width) { p.place((p.height - p.width) / 2, (p.width - p.height) / 2) }
     }.graphicsLayer { rotationZ = -90f }
 )
+/** Rawr 17U fork, dock layout: Fn, beside the shutter - opens the options that are not in the row above the picture. */
+@Composable
+internal fun DockFnButton(modifier: Modifier = Modifier) {
+    val haptics = LocalCaptureHaptics.current
+    val lookContext = androidx.compose.ui.platform.LocalContext.current
+    val open = DockLayout.fnOpen
+    val tap: () -> Unit = {
+        haptics.selection()
+        DockLayout.fnOpen = !open
+        if (open) DockLayout.editing = false
+    }
+    if (DockLayout.relief && DockLayout.lookUnderFn) {
+        TurnedFnWithLook(modifier, open, tap)
+        return
+    }
+    if (DockLayout.relief) {
+        // Relief: a capsule - a disc in the tone and the look in use beside it (the disc alone when the phone is
+        // turned with the bottom layout kept: the capsule would not fit across the row).
+        val wide = !PanelPlace.keptLandscape && !PanelPlace.sideways
+        Row(
+            modifier
+                .height(46.dp)
+                .drawBehind {
+                    val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(Color(0xFF050505), androidx.compose.ui.geometry.Offset(-3.dp.toPx(), -3.dp.toPx()),
+                        androidx.compose.ui.geometry.Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
+                        androidx.compose.ui.geometry.CornerRadius(size.height / 2f + 3.dp.toPx(), size.height / 2f + 3.dp.toPx()))
+                    drawRoundRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            if (open) listOf(Color(0xFF111113), Color(0xFF1B1B1E)) else listOf(Color(0xFF28292D), Color(0xFF1A1A1D))
+                        ), cornerRadius = r
+                    )
+                    drawRoundRect(Color.White.copy(alpha = .09f), cornerRadius = r,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                }
+                .padding(horizontal = 3.5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Rawr 17U fork: the disc opens Fn; the look beside it is a key of its own (the LOOK / FILM sheet; held:
+            // its settings) - the capsule's only LOOK button (Paulo, Dec 8).
+            FnKey(39.dp, open, 11.5.sp, tap)
+            if (wide) FnGroove(upright = true, Modifier.padding(start = 4.dp))
+            if (wide) Column(
+                Modifier
+                    .captureCombinedClickable(
+                        shape = RoundedCornerShape(10.dp),
+                        onLongClick = {
+                            val section = if (LookSheetState.film) com.rawr.camera.settings.model.SettingsSection.FilmSim
+                                else com.rawr.camera.settings.model.SettingsSection.LookHub
+                            lookContext.startActivity(com.rawr.camera.settings.SettingsActivity.openIntent(lookContext, section))
+                        }
+                    ) {
+                        haptics.selection()
+                        LookSheetState.open = !LookSheetState.open
+                    }
+                    .semantics { contentDescription = "Look" }
+                    .padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                    .widthIn(max = 62.dp)
+            ) {
+                Text("LOOK", color = if (LookSheetState.open) DockLayout.AccentText else DockLayout.Label, fontFamily = CaptureMono,
+                    fontWeight = FontWeight.SemiBold, fontSize = 7.5.sp, lineHeight = 9.sp, letterSpacing = .8.sp, maxLines = 1)
+                val look = LookSheetState.label.uppercase()
+                Text(look, color = Color(0xFFD5D7DB), fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
+                    fontSize = if (look.length > 8) 8.5.sp else 10.5.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
+                    modifier = Modifier.marqueeIfLong())  // a long look name scrolls (it was cut at 62 dp)
+            }
+        }
+        return
+    }
+    Box(
+        modifier
+            .size(52.dp)
+            .border(1.dp, Color.White.copy(alpha = if (open) .6f else .22f), RoundedCornerShape(12.dp))
+            .testTag("dock_fn")
+            .captureClickable(shape = CapturePillRippleShape, onClick = tap)
+            .semantics { contentDescription = if (open) "Fn: close the options" else "Fn: more options" },
+        contentAlignment = Alignment.Center
+    ) {
+        Text("Fn", color = if (open) DockLayout.AccentText else DockLayout.Idle, fontFamily = CaptureMono,
+            fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.uprightWhenKept())
+    }
+}
+
+/**
+ * Rawr 17U fork (Paulo, Dec 17, mockup option B): Fn as a key of its own. People took the flat disc for a part of the
+ * LOOK key beside it and did not know it opened the functions. The disc now sits in a dark well and stands out of it:
+ * light from above, a shadow under it, a hairline rim. With Fn open the key is pressed in (no shadow, the light
+ * turned over). [diameter] is the well's; the key is about four fifths of it. The colour is the theme's accent.
+ */
+@Composable
+private fun FnKey(diameter: androidx.compose.ui.unit.Dp, open: Boolean, fontSize: androidx.compose.ui.unit.TextUnit,
+                  tap: () -> Unit) {
+    val accent = DockLayout.Accent
+    Box(
+        Modifier.size(diameter)
+            .drawBehind {
+                val c = center
+                val well = size.minDimension / 2f
+                val key = well * (15.5f / 19.5f)
+                drawCircle(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF050506), Color(0xFF141416))),
+                    well, c)
+                drawCircle(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = .9f), Color.White.copy(alpha = .16f))),
+                    well - .5.dp.toPx(), c, style = Stroke(1.dp.toPx()))
+                if (!open) {
+                    val spread = key + 2.5.dp.toPx()
+                    val under = c + Offset(0f, 1.6.dp.toPx())
+                    drawCircle(
+                        androidx.compose.ui.graphics.Brush.radialGradient(
+                            0f to Color.Black.copy(alpha = .8f), key / spread to Color.Black.copy(alpha = .8f),
+                            1f to Color.Transparent, center = under, radius = spread),
+                        spread, under)
+                }
+                val light = androidx.compose.ui.graphics.lerp(accent, Color.White, .22f)
+                val dark = androidx.compose.ui.graphics.lerp(accent, Color.Black, .28f)
+                drawCircle(
+                    if (open) androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to dark, .6f to accent, 1f to accent, startY = c.y - key, endY = c.y + key)
+                    else androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to light, .45f to accent, 1f to dark, startY = c.y - key, endY = c.y + key),
+                    key, c)
+                val rimTop = if (open) Color.Black.copy(alpha = .35f) else Color.White.copy(alpha = .55f)
+                val rimBottom = if (open) Color.White.copy(alpha = .3f) else Color.Black.copy(alpha = .35f)
+                drawCircle(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to rimTop, .5f to Color.White.copy(alpha = .08f), 1f to rimBottom,
+                        startY = c.y - key, endY = c.y + key),
+                    key - .6.dp.toPx(), c, style = Stroke(1.2.dp.toPx()))
+            }
+            .testTag("dock_fn")
+            .captureClickable(shape = CircleShape, onClick = tap)
+            .semantics { contentDescription = if (open) "Fn: close the options" else "Fn: more options" },
+        contentAlignment = Alignment.Center
+    ) {
+        Text("Fn", color = DockLayout.OnAccent, fontFamily = CaptureMono, fontWeight = FontWeight.Bold,
+            fontSize = fontSize, modifier = Modifier.uprightWhenKept())
+    }
+}
+
+/**
+ * Rawr 17U fork (Paulo, Dec 17): a hairline groove between the Fn key and the LOOK key beside it, a dark line with a
+ * faint light one after it, so the two read as two keys. [upright]: the groove stands (keys side by side); else it lies.
+ */
+@Composable
+private fun FnGroove(upright: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .then(if (upright) Modifier.size(width = 2.dp, height = 26.dp) else Modifier.size(width = 26.dp, height = 2.dp))
+            .drawBehind {
+                val dark = Color.Black.copy(alpha = .55f)
+                val lit = Color.White.copy(alpha = .07f)
+                if (upright) {
+                    drawRect(dark, Offset.Zero, androidx.compose.ui.geometry.Size(size.width / 2f, size.height))
+                    drawRect(lit, Offset(size.width / 2f, 0f), androidx.compose.ui.geometry.Size(size.width / 2f, size.height))
+                } else {
+                    drawRect(dark, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, size.height / 2f))
+                    drawRect(lit, Offset(0f, size.height / 2f), androidx.compose.ui.geometry.Size(size.width, size.height / 2f))
+                }
+            }
+    )
+}
+
+/** The look's name as the turned key shows it: the "RAWR " prefix dropped (NTRL, AGX PUNCHY...). */
+private fun shortLookName(): String = LookSheetState.label.uppercase().removePrefix("RAWR ").trim()
+
+/** The relief capsule's look (as the upright Fn + LOOK key): a dark rim, a soft gradient, a hairline edge. */
+private fun Modifier.reliefCapsule(open: Boolean): Modifier = drawBehind {
+    val rad = minOf(size.width, size.height) / 2f
+    val r = androidx.compose.ui.geometry.CornerRadius(rad, rad)
+    val rim = 3.dp.toPx()
+    drawRoundRect(Color(0xFF050505), androidx.compose.ui.geometry.Offset(-rim, -rim),
+        androidx.compose.ui.geometry.Size(size.width + 2 * rim, size.height + 2 * rim),
+        androidx.compose.ui.geometry.CornerRadius(rad + rim, rad + rim))
+    drawRoundRect(
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            if (open) listOf(Color(0xFF111113), Color(0xFF1B1B1E)) else listOf(Color(0xFF28292D), Color(0xFF1A1A1D))
+        ), cornerRadius = r
+    )
+    drawRoundRect(Color.White.copy(alpha = .09f), cornerRadius = r,
+        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+}
+
+/**
+ * Rawr 17U fork (Paulo, Dec 8, option A): relief keys with the phone turned. The wide capsule would not fit, so the
+ * disc and the look's name share a capsule laid out as the phone is held: the name under the disc in the panel beside
+ * the picture (sideways, which turns as a whole); with the bottom layout kept (only the labels turn) the name sits
+ * beside the disc on screen, on the side that is "under" as held. A tap on the name opens the LOOK / FILM sheet, a
+ * long press its settings; the disc opens Fn.
+ */
+@Composable
+private fun TurnedFnWithLook(modifier: Modifier, open: Boolean, tap: () -> Unit) {
+    val haptics = LocalCaptureHaptics.current
+    val lookContext = androidx.compose.ui.platform.LocalContext.current
+    val disc: @Composable () -> Unit = {
+        FnKey(42.dp, open, 12.5.sp, tap)
+    }
+    val name: @Composable () -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("LOOK", color = if (LookSheetState.open) DockLayout.AccentText else DockLayout.Label,
+                fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold, fontSize = 7.5.sp, lineHeight = 9.sp,
+                letterSpacing = .8.sp, maxLines = 1)
+            val look = shortLookName()
+            Text(look, color = Color(0xFFD5D7DB), fontFamily = CaptureMono, fontWeight = FontWeight.SemiBold,
+                fontSize = if (look.length > 5) 8.5.sp else 11.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
+                modifier = Modifier.widthIn(max = 40.dp).marqueeIfLong())
+        }
+    }
+    val keyModifier = Modifier
+        .captureCombinedClickable(
+            shape = RoundedCornerShape(10.dp),
+            onLongClick = {
+                val section = if (LookSheetState.film) com.rawr.camera.settings.model.SettingsSection.FilmSim
+                    else com.rawr.camera.settings.model.SettingsSection.LookHub
+                lookContext.startActivity(com.rawr.camera.settings.SettingsActivity.openIntent(lookContext, section))
+            }
+        ) {
+            haptics.selection()
+            LookSheetState.open = !LookSheetState.open
+        }
+        .semantics { contentDescription = "Look" }
+    if (PanelPlace.keptLandscape) {
+        val label: @Composable () -> Unit = {
+            Box(keyModifier.size(width = 48.dp, height = 40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.wrapContentSize(unbounded = true).uprightWhenKept()) { name() }
+            }
+        }
+        // A slim oval as held (Paulo, Dec 8): as thick as the disc and its rim, the name's room running on from it.
+        val nameFirst = DeviceLandscapeSide.turnDegrees > 0f
+        Row(modifier.reliefCapsule(open).padding(5.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (nameFirst) { label(); FnGroove(upright = true) }
+            disc()
+            if (!nameFirst) { FnGroove(upright = true); label() }
+        }
+    } else {
+        // Beside the picture there is room: a longer capsule, so the name is a fair target; only as wide as the disc and
+        // its rim, like the upright capsule (Paulo, Dec 8).
+        Column(modifier.reliefCapsule(open).width(52.dp).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            disc()
+            FnGroove(upright = false)
+            Box(keyModifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) { name() }
+        }
+    }
+}

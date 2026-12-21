@@ -21,6 +21,12 @@ enum class ChromaSubsampling : std::uint8_t {
     Yuv420 = 2,
 };
 
+// Primaries the JPEG pixels are encoded in (transfer is always sRGB). Set only when the render really produced them.
+enum class OutputGamut : std::uint8_t {
+    SRgb = 0,
+    DisplayP3 = 1,
+};
+
 // UltraHDR (JPEG_R) output intent. Disabled by default; the file stays a
 // legacy SDR JPEG. When enabled, StillImageRenderer records a full-res
 // recovery map on GPU (multi-channel RGB by default, preserving hue) and
@@ -52,6 +58,8 @@ struct JpegCaptureContext {
     // scaled back to the size the aspect left.
     float digitalZoom = 1.0f;
     ChromaSubsampling subsampling = ChromaSubsampling::Yuv420;
+    // Requested by the app; the capture job resolves it (film/log renders stay sRGB) before rendering.
+    OutputGamut outputGamut = OutputGamut::SRgb;
     rawrcam::color::UltraHdrParams ultraHdr;
     std::string rendererDisplayName;
     // Rawr 17U fork: the processing recipe JSON (CaptureRecipe.kt, or the Renderer's draft), written into the EXIF
@@ -75,6 +83,8 @@ struct JpegCaptureContext {
     std::optional<std::array<float, 2>> captureSensorSizeMm;
     LensIdentityOptics captureLensOptics;
     std::int32_t captureLensFacing = -1;
+    // Rawr 17U fork: the profile lens the frame came from ("1x ISZ", "Tele DCG"), for the lens as used in the EXIF.
+    std::string captureLensId;
     // Re-rendered DNGs preserve source lens metadata instead of generating names.
     std::optional<std::uint16_t> focalLength35mm;
     std::optional<std::array<double, 4>> lensSpecification;
@@ -103,6 +113,7 @@ struct JpegCaptureContext {
     double highlightReconstructionMs = 0.0;
     double refinementMs = 0.0;
     double tonemapMs = 0.0;
+    double lookStageMs = 0.0;  // look engine: Local tone + Dehaze
     double denoiseMs = 0.0;
     double gainmapMs = 0.0;
     // Filled after rendering (not persisted): defringe + Inpaint Opposed tone
@@ -142,6 +153,9 @@ struct JpegCaptureContext {
     bool mfDirectRgb = false;
     // Multiframe: when the capture was accepted (burst save and queue wait happen between this and the stages above).
     std::chrono::steady_clock::time_point acceptedAt{};
+    // Multiframe: the shutter press on CLOCK_BOOTTIME (Android elapsedRealtimeNanos); 0 = unknown (e.g. a recovered
+    // job). The capture itself (burst acquisition and journal writes) happens between this and acceptedAt.
+    int64_t pressedAtBoottimeNs = 0;
 };
 
 }  // namespace rawrcam::encoding::jpeg

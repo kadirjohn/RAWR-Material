@@ -488,6 +488,26 @@ struct SpektraFilmRecordInfo {
     uint32_t tileFirst = 0u;
     uint32_t tileCount = 0xFFFFFFFFu;
     bool tileFinalize = true;
+    // Later chunks of the same frame may set this: the full-frame input
+    // staging is skipped because an earlier chunk of this frame (same slot,
+    // same input) already recorded it and was submitted first. Leaves
+    // results identical; saves a full-frame pass per chunk. Tile-memory
+    // engines only (ignored otherwise). Default false keeps every chunk
+    // self-contained (any order).
+    bool tileReuseInput = false;
+    // Untiled records only (the live preview): diffusion components move to
+    // the reduced-resolution blur at sigma thresholds divided by this factor
+    // (1 = exact, the still path). The preview's pixels are large, so most of
+    // its diffusion blurs would otherwise run at full resolution; >1 trades a
+    // slightly coarser glow for far fewer full-resolution blur taps.
+    float diffusionDownsampleBias = 1.0f;
+    // Untiled records only (realtime video): >1 blurs every diffusion component on one image reduced by this
+    // factor (2..8) and accumulates them there, then resolves in a single full-resolution pass - instead of two
+    // full-resolution passes per component group. 0 = the exact path.
+    uint32_t diffusionReducedScale = 0;
+    // Untiled records only: >0.10 merges diffusion components whose sigmas are within this ratio (the solver
+    // already merges at 0.10). 0.3 halves the component count for about 1% error in the glow's profile.
+    float diffusionClusterRatio = 0.0f;
     // Optional hook run after every tiled pass (after its barrier). The caller
     // may submit what is recorded so far and re-begin the same command buffer
     // before returning, bounding one GPU submission well below a whole tile

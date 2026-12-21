@@ -161,7 +161,7 @@ class SettingsPredictiveBackAndPaletteTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag(SettingsTestTags.row("Home", "search"))
-            .performTextInput("Control style")
+            .performTextInput("Follow system colors")
         compose.waitForIdle()
         compose.onNodeWithTag(SettingsTestTags.row("Search", "result_0"))
             .performScrollTo()

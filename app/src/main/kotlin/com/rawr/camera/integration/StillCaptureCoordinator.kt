@@ -98,7 +98,8 @@ class StillCaptureCoordinator(
         val requestedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_PRESS token=$requestedAtNs monoMs=${System.nanoTime() / 1e6} format=$format")
         StillProcessingService.acquire(application, this)
-        val snapshot = settings().copy(dngEnabled = format.dng, jpegEnabled = format.jpeg)
+        // lookResolved: with the look engine on, the profile fields carry the look's tonemap.
+        val snapshot = settings().copy(dngEnabled = format.dng, jpegEnabled = format.jpeg).lookResolved()
         val releaseAssets = com.rawr.camera.settings.preferences.CaptureLutPins.acquire(
             snapshot.userLutProfiles.firstOrNull { it.id == snapshot.selectedUserLutProfileId })
         val ambient = ambientSnapshot()
@@ -161,7 +162,7 @@ class StillCaptureCoordinator(
             // app's own still path is left out (it would read the packed Long as RAW16).
             if (com.rawr.camera.lofic.LoficSaver.handles()) {
                 com.rawr.camera.lofic.LoficSaver.capture(application, autoExposure(),
-                    preview.captureDeviceRotationDegrees) { message ->
+                    preview.captureDeviceRotationDegrees, com.rawr.camera.lofic.LoficToneSettings(input.settings)) { message ->
                     Log.i(TAG, message)
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         android.widget.Toast.makeText(application, message, android.widget.Toast.LENGTH_LONG).show()
@@ -190,7 +191,8 @@ class StillCaptureCoordinator(
             "clickElapsedMs=${(workerStartedNs - input.requestedAtNs) / 1e6} monoMs=${System.nanoTime() / 1e6}")
         // Night (from apos-fandango's rawr-xiaomi14u): an armed Night run takes its planned frame count, merged whatever
         // the merge setting (HDR+ Bracketed's darker after-shutter frames and Rexture's long frames sit it out).
-        val nightFrames = com.rawr.camera.night.NightRun.takeFrames()
+        val nightShot = com.rawr.camera.night.NightRun.takeShot()
+        val nightFrames = nightShot?.frames
         val current = try { CaptureRecipe.freezeAssets(application, input.settings) }
             finally { input.releaseAssets() }
             .let { v ->
@@ -204,14 +206,26 @@ class StillCaptureCoordinator(
                         multiframeTuning = t.copy(
                             maxFrames = nightFrames.coerceIn(2, 30),
                             mergeAlgorithm = if (t.mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed)
-                                MultiframeMergeAlgorithm.HdrPlusQuality else t.mergeAlgorithm
+                                MultiframeMergeAlgorithm.HdrPlusQuality else t.mergeAlgorithm,
+                            // LONG (from apos-fandango's rawr-xiaomi14u): Smooth / Light trails go to his CPU stacker;
+                            // daylight's short Smooth frames are handheld, lined up before averaging.
+                            stackerMerge = when (nightShot?.plan) {
+                                com.rawr.camera.night.NightPlan.Smooth -> if (nightShot?.handheld == true) 11 else 9
+                                com.rawr.camera.night.NightPlan.Trails -> 10
+                                else -> 0
+                            }
                         )
                     )
                 }
             }
-            // Flash (from apos-fandango's rawr-xiaomi14u): a flash shot is one fresh frame; frames with and without flash
-            // can't merge.
-            .let { v -> if (nightFrames == null && com.rawr.camera.flash.FlashSettings.stillFlash) v.copy(experimentalMultiframeEnabled = false) else v }
+            // Flash (from apos-fandango's rawr-xiaomi14u): with multiframe on, native takes a burst of flash-lit frames
+            // and merges them (Ed's #202, prepareFlashBurst).
+            // Rawr 17U fork, DRIVE on BRACKET: each photo of a set is one frame at its own exposure, never a merge.
+            // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): its frames and its result are single frames too.
+            // DRIVE on DOUBLE / DIPTYCH: the set's photos and its result are single frames too (native keeps their RAW).
+            .let { v -> if (com.rawr.camera.burst.BurstDrive.bracketShooting || com.rawr.camera.night.NightRun.trailsFrames ||
+                    com.rawr.camera.burst.CombineDrive.shooting)
+                v.copy(experimentalMultiframeEnabled = false) else v }
         input.frozenAssetId = current.selectedUserLutProfileId
         val filmDescription =
             if (current.filmSimEnabled) current.filmSimLook.describeFilm() else null
@@ -226,7 +240,8 @@ class StillCaptureCoordinator(
                 val tuning = current.activeMultiframeTuning
                 preview.prepareExperimentalMultiframe(
                     tuning.zslFrames(), tuning.allPostShutterFrames(),
-                    current.multiframeRextureLongFrame && tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture
+                    current.multiframeRextureLongFrame && tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture,
+                    current.multiframeQuadMerge && tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture
                 ).also { frames ->
                     check(frames >= 0) { "Full-resolution acquisition failed; no replacement capture was submitted" }
                 }.coerceAtMost(30)
@@ -240,6 +255,7 @@ class StillCaptureCoordinator(
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=acquire event=end token=${input.requestedAtNs} frames=$multiframeFrames " +
             "wallMs=${(android.os.SystemClock.elapsedRealtimeNanos() - acquireStartedNs) / 1e6}")
         val multiframe = multiframeFrames >= 2
+        Log.i(TAG, "CAPTURE_MULTIFRAME enabled=${current.experimentalMultiframeEnabled} frames=$multiframeFrames")
         // File names count every merged frame, including HDR+ Bracketed's post-shutter dark frames.
         // A burst longer than requested already holds the long frames' slots (skipped).
         val postShutterFrames =
@@ -304,6 +320,7 @@ class StillCaptureCoordinator(
         val singleDenoise = current.photoDenoise.resolve(StillPath.SINGLE)
         val submitStartedNs = if (BuildConfig.DEBUG) android.os.SystemClock.elapsedRealtimeNanos() else 0L
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=submit_job event=begin token=${input.requestedAtNs}")
+        preview.setPhotoDisplayP3(current.imageTone.outputColorSpaceId == com.rawr.camera.settings.model.SettingsCatalog.OUTPUT_DISPLAY_P3_ID)
         val requestId =
             if (multiframe) {
                 val mfDenoise = current.photoDenoise.resolve(StillPath.MULTIFRAME)
@@ -357,9 +374,12 @@ class StillCaptureCoordinator(
                     dumpRzslRequested = zslPersistRequested,
                     multiframeTuning = current.activeMultiframeTuning,
                     multiframeBaseFrameMode = current.multiframeBaseFrameMode,
-                    multiframeChromaDenoise = current.multiframeChromaDenoise,
+                    // One denoise switch (Image > Denoise) covers single frames, merges and video.
+                    multiframeChromaDenoise = current.photoDenoise is com.rawr.camera.settings.model.DenoiseConfig.Wavelet,
                     multiframeDetailRestore = current.multiframeRextureDetailRestore,
-                    multiframeCpuAlign = current.multiframeCpuAlign.nativeId
+                    multiframeRextureFullStep = current.multiframeRextureGrain == com.rawr.camera.settings.model.MultiframeRextureGrain.Full,
+                    multiframeCpuAlign = current.multiframeCpuAlign.nativeId,
+                    pressedAtNs = input.requestedAtNs
                 )
             } else {
                 preview.requestRawStillCapture(

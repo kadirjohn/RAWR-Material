@@ -33,6 +33,8 @@ internal object PanelPlace {
     var keptLandscape by mutableStateOf(false)
     /** Rawr 17U fork: recording with the controls hidden (CaptureLayout): the scopes drop to the picture's corner. */
     var cleanRecording by mutableStateOf(false)
+    /** Rawr 17U fork: top edge of the side panel in window pixels (held sideways). */
+    var sideTopPx by mutableStateOf(0)
 }
 
 /** Rawr 17U fork: smoothly turns a control's content upright when the bottom layout is kept held sideways (PanelPlace). */

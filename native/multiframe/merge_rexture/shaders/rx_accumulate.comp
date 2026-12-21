@@ -70,6 +70,9 @@ const float FRAME_NORM_FLOOR = 0.1;
 // Exponent of the normalisation: 1 = every frame carries the same weight whatever its sample offsets (sharpness falls as frames are
 // added), 0 = plain kernel weights (base ~3x over-weighted). 0.5 keeps the grain of 1 and the detail of 0 (tmp/rxsoft).
 const float FRAME_NORM_GAMMA = 0.5;
+#ifndef RX_QUAD_NORM_FLOOR
+#define RX_QUAD_NORM_FLOOR 0.1
+#endif
 
 uint loadRaw(int f, ivec2 q) { return f == 0 ? imageLoad(rawU16, q).x : imageLoad(rawU16B, q).x; }
 vec2 loadFlow(int f, ivec2 q) { return f == 0 ? imageLoad(flowI, q).xy : imageLoad(flowB, q).xy; }
@@ -198,7 +201,10 @@ void accumulateFrame(int f, ivec2 o, float fitBase, inout PixelAccumulation acc)
     vec3 sc;
     {
         const float rw = max(r * p.frameWeight, 1e-30);
-        sc = pow(vec3(1.0) / max(normalizationWeight / rw, vec3(FRAME_NORM_FLOOR)), vec3(FRAME_NORM_GAMMA));
+        // Quad: a colour's taps can be one far corner sample (its block is 2 px away); boosting that sample to a full frame's
+        // weight lets it set the colour where few frames merged (coloured dots at moving edges), so the floor is higher.
+        const float normFloor = rxIsQuad(p.cfa) ? RX_QUAD_NORM_FLOOR : FRAME_NORM_FLOOR;
+        sc = pow(vec3(1.0) / max(normalizationWeight / rw, vec3(normFloor)), vec3(FRAME_NORM_GAMMA));
         fs *= sc;
         fw *= sc;
         f2 *= sc * sc;
@@ -226,8 +232,11 @@ void main() {
     if (o.x >= p.w || o.y >= p.h) return;
     PixelAccumulation acc = PixelAccumulation(vec3(0), vec3(0), vec3(0), vec3(0), vec4(0), vec2(0), false, vec3(0));
     const float fitBase = FIT_ON ? imageLoad(fitBgI, clamp(o, ivec2(0), imageSize(fitBgI) - 1)).x : 0.0;
-#ifdef RX_LEAN_FIT
-    // Constant frame indices let the compiler resolve the RAW, flow and weight images for each gather.
+#if defined(RX_LEAN_FIT) || defined(RX_LEAN)
+    // Constant frame indices let the compiler resolve the RAW, flow and weight images for each gather. Without
+    // Rexturation this took accumulate from 370 to 290 ms on Adreno 840 (30 frames, 12 MP, slow clock). Hoisting the
+    // covariance or the frame setup loads and masking taps instead of returning made the fit variant 10-20% slower
+    // there (tmp/rxacc), so the lazy order stays.
     accumulateFrame(0, o, fitBase, acc);
     if (p.frames == 2) accumulateFrame(1, o, fitBase, acc);
 #else

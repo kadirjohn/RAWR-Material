@@ -18,6 +18,29 @@ object NightSettings {
     /** Rawr 17U fork: NIGHT is the mode on screen (Photo underneath); not kept across launches. */
     val modeOn: StateFlow<Boolean> = modeFlow.asStateFlow()
     fun setMode(on: Boolean) { modeFlow.value = on }
+    private val familyFlow = MutableStateFlow(NightFamily.Sky)
+    /**
+     * Rawr 17U fork: which of the two tabs [modeOn] stands for: NIGHT (Sky) or LONG (Motion: Smooth / Light trails,
+     * from apos-fandango's rawr-xiaomi14u). Each keeps its own plan and time.
+     */
+    val family: StateFlow<NightFamily> = familyFlow.asStateFlow()
+    fun setFamily(f: NightFamily) {
+        if (familyFlow.value == f) return
+        familyFlow.value = f
+        val p = prefs
+        val plan = p?.getString(planKey(f), null)?.let { n -> NightPlan.of(f).firstOrNull { it.name == n } } ?: NightPlan.of(f).first()
+        planFlow.value = plan
+        timeFlow.value = savedTime(plan)
+    }
+    private fun planKey(f: NightFamily) = if (f == NightFamily.Sky) "plan" else "long_plan"
+    private fun timeKey(plan: NightPlan) = when {
+        plan == NightPlan.StarTrails -> "time_${plan.name}"  // its own TIME choices
+        plan.family == NightFamily.Sky -> "time"
+        else -> "long_time_${plan.name}"
+    }
+    private fun savedTime(plan: NightPlan): Int =
+        (prefs?.getInt(timeKey(plan), NightPlanner.defaultTime(plan)) ?: NightPlanner.defaultTime(plan))
+            .takeIf { it in NightPlanner.times(plan) } ?: NightPlanner.defaultTime(plan)
     private val maxShutterFlow = MutableStateFlow(Double.MAX_VALUE)
     /** Rawr 17U fork: the longest shutter the lens in use takes (seconds), for the plan (NightPlanner.plan). */
     val maxShutterS: StateFlow<Double> = maxShutterFlow.asStateFlow()
@@ -40,26 +63,61 @@ object NightSettings {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("rawr_night", Context.MODE_PRIVATE)
         prefs = p
-        planFlow.value = p.getString("plan", null)?.let { n -> NightPlan.entries.firstOrNull { it.name == n } } ?: NightPlan.Auto
-        timeFlow.value = p.getInt("time", 0).takeIf { it in NightPlanner.TIMES } ?: 0
+        val f = familyFlow.value
+        val plan = p.getString(planKey(f), null)?.let { n -> NightPlan.of(f).firstOrNull { it.name == n } } ?: NightPlan.of(f).first()
+        planFlow.value = plan
+        timeFlow.value = savedTime(plan)
+    }
+
+    /** Rawr 17U fork: PLAN / EFFECT picked from its list. */
+    fun setPlan(plan: NightPlan) {
+        if (plan !in NightPlan.of(familyFlow.value)) return
+        planFlow.value = plan
+        timeFlow.value = savedTime(plan)
+        prefs?.edit()?.putString(planKey(familyFlow.value), plan.name)?.apply()
+    }
+
+    /** Rawr 17U fork: TIME / LENGTH picked from its list. */
+    fun setTime(seconds: Int) {
+        timeFlow.value = seconds
+        prefs?.edit()?.putInt(timeKey(planFlow.value), seconds)?.apply()
     }
 
     fun cyclePlan() {
-        val next = NightPlan.entries[(planFlow.value.ordinal + 1) % NightPlan.entries.size]
+        val plans = NightPlan.of(familyFlow.value)
+        val next = plans[(plans.indexOf(planFlow.value).coerceAtLeast(0) + 1) % plans.size]
         planFlow.value = next
-        prefs?.edit()?.putString("plan", next.name)?.apply()
+        timeFlow.value = savedTime(next)
+        prefs?.edit()?.putString(planKey(familyFlow.value), next.name)?.apply()
     }
 
     fun cycleTime() {
-        val t = NightPlanner.TIMES
+        val t = NightPlanner.times(planFlow.value)
         val next = t[(t.indexOf(timeFlow.value).coerceAtLeast(0) + 1) % t.size]
         timeFlow.value = next
-        prefs?.edit()?.putInt("time", next)?.apply()
+        prefs?.edit()?.putInt(timeKey(planFlow.value), next)?.apply()
     }
 
-    /** "AUTO", "30 S", "4 MIN" as on the TIME button. */
+    /** A double tap on PLAN / EFFECT: back to the family's first plan (AUTO, SMOOTH). */
+    fun resetPlan() {
+        val first = NightPlan.of(familyFlow.value).first()
+        planFlow.value = first
+        timeFlow.value = savedTime(first)
+        prefs?.edit()?.putString(planKey(familyFlow.value), first.name)?.apply()
+    }
+
+    /** A double tap on TIME / LENGTH: back to the plan's default. */
+    fun resetTime() {
+        val d = NightPlanner.defaultTime(planFlow.value)
+        timeFlow.value = d
+        prefs?.edit()?.putInt(timeKey(planFlow.value), d)?.apply()
+    }
+
+    /** "AUTO", "30 S", "4 MIN" as on the TIME button; STAR TRAILS' 0 is "∞" (until stopped). */
     fun timeLabel(s: Int): String = when {
+        s <= 0 && planFlow.value == NightPlan.StarTrails -> "∞"
         s <= 0 -> "AUTO"
+        s >= 3600 && s % 3600 == 0 -> "${s / 3600} H"
         s < 60 -> "$s S"
         s % 60 == 0 -> "${s / 60} MIN"
         else -> "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
@@ -81,14 +139,19 @@ object NightRun {
     private val runFlow = MutableStateFlow<Run?>(null)
     val run: StateFlow<Run?> = runFlow.asStateFlow()
     @Volatile private var pendingFrames: Int? = null
+    @Volatile private var pendingShot: NightShot? = null
 
     fun arm(shot: NightShot, nowMs: Long) {
+        pendingShot = shot
         pendingFrames = shot.frames
         runFlow.value = Run(shot, nowMs)
     }
 
     /** The frame count for the next still, once; null when no Night run is armed. */
     fun takeFrames(): Int? = pendingFrames.also { pendingFrames = null }
+
+    /** Rawr 17U fork: the armed shot for the next still, once (LONG picks its stacker merge from the plan). */
+    fun takeShot(): NightShot? = pendingShot.also { pendingShot = null; pendingFrames = null }
 
     /** The frames are in; [single]: none came, so the press falls back to one frame at the Night exposure. */
     fun acquired(single: Boolean = false) {
@@ -103,8 +166,32 @@ object NightRun {
 
     fun clear() {
         pendingFrames = null
+        pendingShot = null
         runFlow.value = null
+        trailsFlow.value = null
+        trailsFrames = false
     }
+
+    /**
+     * STAR TRAILS (from apos-fandango's Rawr X14U, Dec 17): the live build-up after each frame (an ARGB image, the
+     * sensor's way up), the frames in and the time since the first. Null outside a STAR TRAILS run.
+     */
+    data class Trails(val frames: Int, val elapsedMs: Long, val width: Int = 0, val height: Int = 0,
+                      val argb: IntArray? = null, val version: Int = 0, val finishing: Boolean = false,
+                      val stopReason: String? = null) {
+        override fun equals(other: Any?) = other is Trails && other.version == version && other.frames == frames &&
+            other.elapsedMs == elapsedMs && other.finishing == finishing && other.stopReason == stopReason
+        override fun hashCode() = version * 31 + frames
+    }
+    private val trailsFlow = MutableStateFlow<Trails?>(null)
+    val trails: StateFlow<Trails?> = trailsFlow.asStateFlow()
+    fun trails(t: Trails?) { trailsFlow.value = t }
+
+    /** A STAR TRAILS run's stills are single frames (no merge), whatever the merge setting. */
+    @Volatile var trailsFrames = false
+
+    /** The phone's (battery) temperature as the Night row last read it, °C; NaN before. */
+    @Volatile var phoneTempC = Float.NaN
 }
 
 /**

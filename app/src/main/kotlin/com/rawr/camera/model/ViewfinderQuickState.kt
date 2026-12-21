@@ -1,7 +1,10 @@
 package com.rawr.camera.model
 
+import com.rawr.camera.settings.model.AntiFlicker
 import com.rawr.camera.settings.model.CaptureSharpeningLevel
 import com.rawr.camera.settings.model.DenoiseConfig
+import com.rawr.camera.settings.model.HighlightProtection
+import com.rawr.camera.settings.model.RawrAeSettings
 import com.rawr.camera.settings.model.RawrMaxShutter
 import com.rawr.camera.settings.model.RawrMetering
 import com.rawr.camera.settings.model.SettingsValues
@@ -27,17 +30,50 @@ data class DcpQuickState(
     val selectedFile: String?
 )
 
-/** Capture-screen projection of the settings the compact viewfinder rail edits. */
+/** The camera's own auto exposure settings, as Settings > Auto Exposure edits them. */
+data class DeviceAeQuickState(
+    /** Lowest frame rate the camera's AE may drop to; a [com.rawr.camera.settings.model.SettingsCapabilities.autoMinFpsChoices] id. */
+    val autoMinFpsId: String = "fps.12",
+    /** Brightness boost limit; a [com.rawr.camera.settings.model.SettingsCapabilities.maxPostGainChoices] id. */
+    val maxPostGainId: String = "gain.200",
+    val highlightProtection: HighlightProtection = HighlightProtection.High,
+    /** True: locking shutter or ISO enters full Manual instead of shutter/ISO priority. */
+    val aePriorityDisabled: Boolean = false
+) {
+    /** The roll-off above the limit only exists when the boost is limited below 1x. */
+    val boostLimited: Boolean get() = maxPostGainId != "gain.100"
+}
+
+/** The look engine's Local tone on the capture screen: whether the look's Local tone runs. */
+data class LocalToneQuick(val on: Boolean)
+
+/** Capture-screen projection of the settings the elements and drawers edit, and of the user's arrangement. */
 data class ViewfinderQuickState(
-    val rawrAeEnabled: Boolean = false,
-    val metering: RawrMetering = RawrMetering.Matrix,
+    /** Every rawr AE setting; [RawrAeSettings.enabled] false means the camera's own AE runs. */
+    val rawrAe: RawrAeSettings = RawrAeSettings(enabled = false),
+    val deviceAe: DeviceAeQuickState = DeviceAeQuickState(),
+    /** Applies to both auto exposures. */
+    val antiFlicker: AntiFlicker = AntiFlicker.Auto,
     val highlight: HighlightQuickState = HighlightQuickState(),
+    /** Photo or video lift, whichever the current capture mode renders with. */
+    val dynamicRange: com.rawr.camera.settings.model.AutoKeyExposure = com.rawr.camera.settings.model.AutoKeyExposure.Off,
+    /** The look's Local tone while the look engine is on (it replaces [dynamicRange]); null otherwise. */
+    val localTone: LocalToneQuick? = null,
+    /** Photo only; null is off. */
+    val captureSharpening: com.rawr.camera.settings.model.CaptureSharpeningLevel? = null,
+    /** Photo or video denoise, whichever the current capture mode renders with. */
+    val denoise: Boolean = false,
     val dcps: List<DcpQuickState> = emptyList(),
     val levelMeterEnabled: Boolean = false,
-    /** Rear light sensor readout (shown only on phones that have the sensors). */
-    val lightMeterEnabled: Boolean = false,
     /** Recording locks the rail like it locks the render profile. */
     val locked: Boolean = false,
+    val lensVariants: Map<String, String> = emptyMap(),
+    val arrangement: ControlArrangement = ControlArrangement.Default,
+    // Rawr 17U fork (Classic, Studio and Minimal):
+    /** Rear light sensor readout (shown only on phones that have the sensors). */
+    val lightMeterEnabled: Boolean = false,
+    /** The DCP shortcut by the lenses (Settings › Display); Ed's screen places a DCP element instead (#188). */
+    val showDcpQuickSelect: Boolean = true,
     // Quick panel, second row (photo only): frames of the lens in use and its per-lens switches.
     val isVideo: Boolean = false,
     val lensId: String? = null,
@@ -47,8 +83,6 @@ data class ViewfinderQuickState(
     val frameLimit: Int = 0,
     val ownMultiframe: Boolean = false,
     val ownLook: Boolean = false,
-    /** Rawr AE's slowest auto shutter. */
-    val maxShutter: RawrMaxShutter = RawrMaxShutter.Auto,
     /** Photo capture sharpening (photo only). */
     val sharpeningEnabled: Boolean = true,
     val sharpeningLevel: CaptureSharpeningLevel = CaptureSharpeningLevel.Low,
@@ -63,8 +97,14 @@ data class ViewfinderQuickState(
     val lensBarGrouping: com.rawr.camera.settings.model.LensBarGrouping =
         com.rawr.camera.settings.model.LensBarGrouping.Auto,
     val lensBarSize: com.rawr.camera.settings.model.LensBarSize =
-        com.rawr.camera.settings.model.LensBarSize.Large
+        com.rawr.camera.settings.model.LensBarSize.Large,
+    /** The saved MEM places (Ed's #225). */
+    val memSlots: List<com.rawr.camera.mem.MemSlot?> = emptyList()
 ) {
+    val rawrAeEnabled: Boolean get() = rawrAe.enabled
+    val metering: RawrMetering get() = rawrAe.metering
+    /** Rawr AE's slowest auto shutter, as the fork's quick rail steps it. */
+    val maxShutter: RawrMaxShutter get() = RawrMaxShutter.nearest(rawrAe.maxShutterNs)
     // Rawr 17U fork: LOOK is no longer a viewfinder control (LookSheet.kt), so a saved hidden LOOK does not count.
     val anyVfControlHidden: Boolean get() = !showExposure || !showInfoBar
 }
@@ -81,11 +121,20 @@ internal fun SettingsValues.toViewfinderQuickState(
     val compressionDefault =
         if (isVideo) VIDEO_HIGHLIGHT_COMPRESSION_DEFAULT else PHOTO_HIGHLIGHT_COMPRESSION_DEFAULT
     return ViewfinderQuickState(
-        dcps = if (!showDcpQuickSelect) emptyList() else (lensProfiles ?: deviceDefaults).map { DcpQuickState(it.name, it.image.availableDcps, it.image.dcp?.file) },
+        lensVariants = lensVariants,
+        arrangement = controlArrangement,
+        memSlots = memSlots,
+        dcps = (lensProfiles ?: deviceDefaults).map { DcpQuickState(it.name, it.image.availableDcps, it.image.dcp?.file) },
+        showDcpQuickSelect = showDcpQuickSelect,
         levelMeterEnabled = levelMeterEnabled,
         lightMeterEnabled = lightMeterEnabled,
-        rawrAeEnabled = rawrAe.enabled,
-        metering = rawrAe.metering,
+        rawrAe = rawrAe,
+        deviceAe = DeviceAeQuickState(autoMinFpsId, maxPostGainId, highlightProtection, aePriorityDisabled),
+        antiFlicker = antiFlicker,
+        dynamicRange = if (isVideo) videoAutoKeyExposure else autoKeyExposure,
+        localTone = if (lookEngineEnabled) LocalToneQuick(effectiveLook().localToneOn) else null,
+        captureSharpening = photoCaptureSharpeningLevel.takeIf { photoCaptureSharpeningEnabled },
+        denoise = if (isVideo) videoDenoiseEnabled else photoDenoise is com.rawr.camera.settings.model.DenoiseConfig.Wavelet,
         highlight = HighlightQuickState(
             mode = when {
                 !enabled -> HighlightQuickMode.Off
@@ -103,7 +152,6 @@ internal fun SettingsValues.toViewfinderQuickState(
         frameLimit = activeLensMergeFrameLimit(deviceDefaults),
         ownMultiframe = activeLensHasOwnMultiframeTuning,
         ownLook = activeLensHasOwnLook,
-        maxShutter = rawrAe.maxShutter,
         sharpeningEnabled = photoCaptureSharpeningEnabled,
         sharpeningLevel = photoCaptureSharpeningLevel,
         denoiseEnabled = if (isVideo) videoDenoiseEnabled else photoDenoise is DenoiseConfig.Wavelet,

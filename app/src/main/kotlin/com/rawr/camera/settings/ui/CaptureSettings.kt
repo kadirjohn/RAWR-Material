@@ -1,5 +1,6 @@
 package com.rawr.camera.settings.ui
 
+import com.rawr.camera.i18n.tr
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.rawr.camera.settings.architecture.*
 import com.rawr.camera.settings.model.*
+import kotlin.math.roundToInt
 
 @Composable
 internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
@@ -53,7 +55,7 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
                 checked = state.values.experimentalMultiframeEnabled,
                 value =
                     if (state.values.experimentalMultiframeEnabled) {
-                        state.values.activeMultiframeTuning.mergeAlgorithm.label
+                        "${tr(state.values.activeMultiframeTuning.mergeAlgorithm.label)} · ${state.values.activeMultiframeTuning.maxFrames} ${tr("frames")}"
                     } else {
                         "Off"
                     },
@@ -134,6 +136,14 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
                     ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 SettingDivider()
+                // Rawr 17U fork: the lenses the Q lenses replaced, for comparison tests (off by default).
+                SettingsSwitchRow(
+                    title = "Comparison Lenses (test)",
+                    value = "1x 50>25, Tele 200>50 and 200>25",
+                    checked = com.rawr.camera.model.ComparisonLensSwitch.enabled,
+                    testTag = SettingsTestTags.row("Capture", "comparison_lenses")
+                ) { com.rawr.camera.model.ComparisonLensSwitch.set(context, it) }
+                SettingDivider()
                 // Rawr 17U fork (Anton, Dec 6): float LOFIC DNGs (the default) or Ed's 16-bit integers.
                 androidx.compose.runtime.LaunchedEffect(Unit) { com.rawr.camera.lofic.LoficDngFormat.load(context) }
                 SettingsSwitchRow(
@@ -157,16 +167,21 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
             // Rawr 17U fork (asked for by iG0Lka): one tap between ISO priority and shutter priority, each with its value.
             val priorityStyle = com.rawr.camera.model.PriorityToggleStyle.fromId(state.values.priorityToggleStyle)
             val presets = com.rawr.camera.model.PriorityTogglePresets
-            SettingsRow(
+            // Rawr 17U fork (Dec 19): picked from its list, not stepped.
+            DropdownChoiceRow(
                 title = "S/I Toggle",
-                value = priorityStyle.label + if (priorityStyle != com.rawr.camera.model.PriorityToggleStyle.OFF &&
-                    !state.values.rawrAe.enabled) " - shows only where the camera has S/I priority itself (else: Auto Exposure Rawr)" else "",
-                supportingText = "One tap switches between ISO priority (static scenes) and shutter priority (motion), each " +
+                selected = priorityStyle,
+                values = com.rawr.camera.model.PriorityToggleStyle.entries,
+                label = { it.label },
+                // The note and the text are translated apart (the row translates the whole only when it is one text).
+                supportingText = (if (priorityStyle != com.rawr.camera.model.PriorityToggleStyle.OFF &&
+                    !state.values.rawrAe.enabled) tr("Shows only where the camera has S/I priority itself (else: Auto Exposure Rawr).") + " " else "") +
+                    tr("One tap switches between ISO priority (static scenes) and shutter priority (motion), each " +
                     "with the value below. Top bar: a button next to the timer (long press: back to Auto). Exposure cell: " +
                     "an S or I tab on the fixed cell. Photo mode only. On phones whose camera has no shutter or ISO " +
-                    "priority of its own (the 14 Ultra) it needs Auto Exposure: Rawr.",
+                    "priority of its own (the 14 Ultra) it needs Auto Exposure: Rawr."),
                 testTag = SettingsTestTags.row("Capture", "priority_toggle_style"),
-                onClick = { dispatch.invoke(SetPriorityToggleStyle(priorityStyle.next().id)) }
+                onSelect = { dispatch.invoke(SetPriorityToggleStyle(it.id)) }
             )
             if (priorityStyle != com.rawr.camera.model.PriorityToggleStyle.OFF) {
                 SettingDivider()
@@ -253,6 +268,7 @@ internal fun ExposureSettings(state: SettingsUiState, dispatch: SettingsDispatch
                                 "Average weighted to the centre. Bright areas pull it darker; no highlight protection"
                             RawrMetering.Average ->
                                 "Whole-frame average. Bright areas pull it darker; no highlight protection"
+                            RawrMetering.Spot -> "Meters a small spot where you tap to focus (in A). Drag the AE circle to meter elsewhere"
                             RawrMetering.Highlight -> "Keeps the brightest areas just below white; the rest may go dark"
                         }
                     }
@@ -267,14 +283,29 @@ internal fun ExposureSettings(state: SettingsUiState, dispatch: SettingsDispatch
                         }
                     }
                 ) { setAe(ae.copy(nightLook = it)) }
-                RawrAeChoice(
-                    "Slowest Shutter",
-                    RawrMaxShutter.entries,
-                    ae.maxShutter,
-                    { it.label },
-                    "In dim light the shutter never goes slower than this; ISO makes up the rest. " +
-                        "Auto is 1/15 s for photo and the frame time for video"
-                ) { setAe(ae.copy(maxShutter = it)) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "rawr_ae_slowest_shutter",
+                    label = "Slowest Shutter",
+                    supportingText = "In dim light the shutter never goes slower than this; ISO makes up the rest. " +
+                        "Auto is 1/15 s for photo and the frame time for video",
+                    minimum = 0f,
+                    maximum = RawrShutterLimit.MAX_POSITION.toFloat(),
+                    step = 1f,
+                    decimals = 0,
+                    value = RawrShutterLimit.positionOf(ae.maxShutterNs).toFloat(),
+                    defaultValue = 0f,
+                    valueFormatter = { RawrShutterLimit.label(it.roundToInt()) },
+                    textEntry = SliderTextEntry(
+                        prefix = "1/", hint = "Whole number, 5 to 125. Empty or 0 is Auto",
+                        toText = { position -> RawrShutterLimit.denominatorAt(position.roundToInt()).takeIf { position >= 1f }?.toString().orEmpty() },
+                        parse = { text ->
+                            val t = text.trim()
+                            if (t.isEmpty() || t == "0") 0f
+                            else t.toIntOrNull()?.let(RawrShutterLimit::positionOfDenominator)?.toFloat()
+                        }
+                    )
+                ) { setAe(ae.copy(maxShutterNs = RawrShutterLimit.nsAt(it.roundToInt()))) }
                 RawrAeChoice(
                     "Shutter / ISO Balance", RawrBalance.entries, ae.balance, { it.label },
                     "Shifts the shutter by whole stops and ISO makes up the difference, so brightness stays the same. " +
@@ -364,10 +395,23 @@ internal fun JpegSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
             SettingDivider()
             SelectorDropdownRow(state, ChoiceSelectorKind.JpegChromaSubsampling, dispatch)
             SettingDivider()
+            SelectorDropdownRow(state, ChoiceSelectorKind.OutputColorSpace, dispatch, title = "Color Space")
+            SettingDivider()
             SettingsSwitchRow(
                 title = "Ultra HDR",
                 checked = state.values.ultraHdrEnabled,
                 onCheckedChange = { dispatch.invoke(SetUltraHdrEnabled(it)) }
+            )
+        }
+        // Rawr 17U fork: photo frames (frame/PhotoFrame.kt); the row opens the Frames screen.
+        SettingsGroup {
+            val frameContext = androidx.compose.ui.platform.LocalContext.current
+            val frameRevision = com.rawr.camera.frame.FrameStore.revision.intValue
+            val frame = androidx.compose.runtime.remember(frameRevision) { com.rawr.camera.frame.FrameStore.load(frameContext) }
+            SettingsRow(
+                title = "Photo frame",
+                value = if (frame.enabled) frame.style.label else "Off",
+                onClick = { frameContext.startActivity(com.rawr.camera.frame.FrameActivity.openIntent(frameContext)) }
             )
         }
     }

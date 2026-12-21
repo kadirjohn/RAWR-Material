@@ -50,7 +50,8 @@ class VideoDemosaic final {
         std::array<float, 9> cameraToLinearSrgb{};
     };
 
-    void record(VkCommandBuffer command, uint32_t frameSlot, const Frame& frame);
+    void record(VkCommandBuffer command, uint32_t frameSlot, const Frame& frame, int32_t cropShiftX = 0,
+                int32_t cropShiftY = 0);
     VkImageView outputView(uint32_t frameSlot) const noexcept { return outputs_[frameSlot].view; }
     VkImage outputImage(uint32_t frameSlot) const noexcept { return outputs_[frameSlot].image; }
     VkImageView clipStateView(uint32_t frameSlot) const noexcept { return clipStates_[frameSlot].view; }
@@ -80,6 +81,15 @@ class VideoDemosaic final {
         if (!quad_) return false;
         if (live_) return !base_.reduceCfa && !base_.resample;
         return !reduceCfa_ && !resample_;
+    }
+    // Rawr 17U fork: the record area is a quad crop reduced exactly 2x by the resample (1080p from the 4K crop):
+    // what the fast path's 2x variant takes (it averages each 2x2 of demosaiced pixels itself).
+    bool fastHalfGeometry() const noexcept {
+        if (!quad_) return false;
+        // A recording that follows the zoom qualifies when its base area is that 2x crop (used while at 1x); its
+        // base rect is the 2x Bayer reduction's (reduceCfa), which the live recording demosaics 1:1 and resamples.
+        if (live_) return base_.width == 2u * outputWidth_ && base_.height == 2u * outputHeight_;
+        return (reduceCfa_ || resample_) && sourceWidth_ == 2u * outputWidth_ && sourceHeight_ == 2u * outputHeight_;
     }
     // A recording that follows the zoom, at this frame's 1x: the window is the base area itself.
     bool liveAtBase() const noexcept {

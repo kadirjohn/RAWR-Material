@@ -43,7 +43,8 @@ internal class CaptureRecordingBackend(
             return withContext(Dispatchers.IO) {
                 try {
                     raw.start(selectedFps, deviceRotationDegrees, selectedMode.label,
-                        captureSnapshot.videoAspect.toString(), imageSettings.shutterSound)
+                        captureSnapshot.videoAspect.toString(), imageSettings.shutterSound, encoder.gyroflowLog,
+                        imageSettings.videoDistortionCorrectionEnabled)
                     raw
                 } catch (e: Exception) {
                     runCatching { raw.close() }
@@ -64,7 +65,7 @@ internal class CaptureRecordingBackend(
                 }
                 val frameSize = selectedMode.resolve(
                     JSONObject(preview.cameraControlSnapshot()), captureSnapshot.videoAspect,
-                    highFps = selectedFps > 30)
+                    highFps = selectedFps > 30, stabCrop = VideoStabCrop.sixtyFourths.value)
                 // Settings → Video Encoder; debug builds let scripted runs override via extras.
                 fun extra(name: String, value: Int) =
                     options.encoderOverrides[name] ?: value

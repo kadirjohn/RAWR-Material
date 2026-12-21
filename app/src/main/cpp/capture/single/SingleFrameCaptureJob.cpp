@@ -1,4 +1,6 @@
 #include "capture/single/SingleFrameCaptureJob.h"
+#include "capture/single/TrailsSession.h"
+#include "capture/single/CombineSession.h"
 
 #include <android/log.h>
 #include <unistd.h>
@@ -71,6 +73,10 @@ void SingleFrameCaptureJob::consumeAcquisition() {
     }
     if (auto ready = acquisition_.takeReady()) {
         journal_.reloadRaw(*ready);
+        // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): an armed run also adds the frame to its running combine.
+        TrailsSession::instance().offer(*ready);
+        // Rawr 17U fork: DRIVE on DOUBLE / DIPTYCH keeps the set's two frames (CombineSession).
+        CombineSession::instance().offer(*ready);
         emit("RAW_STILL_CAPTURE_SNAPSHOT_READY requestId=" + std::to_string(ready->frame->requestId) +
              " timestampNs=" + std::to_string(ready->frame->timestampNs) +
              " copyMs=" + std::to_string(ready->copyResult.copyMs) + " scheduling=after_preview_fence");
@@ -80,6 +86,7 @@ void SingleFrameCaptureJob::consumeAcquisition() {
 void SingleFrameCaptureJob::startCapturedOutputs(SingleFrameSnapshot snapshot) {
     auto frame = std::const_pointer_cast<const imaging::RawSnapshot>(snapshot.frame);
     if (!frame) return;
+    outputs_.resolveOutputGamut(snapshot.tonemapParams, snapshot.filmEnabled);
     outputs_.prepare(*frame, snapshot.tonemapParams, snapshot.aePostGain, snapshot.filmEnabled);
     if (const auto* jpeg = outputs_.jpegRequest()) {
         // 200 MP: the JPEG develops from a 50 MP binned copy; the DNG below keeps the full frame.

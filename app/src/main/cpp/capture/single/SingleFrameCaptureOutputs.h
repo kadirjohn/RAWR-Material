@@ -3,6 +3,8 @@
 #include "encoding/dng/DngCaptureWriter.h"
 #include "encoding/jpeg/JpegCaptureWriter.h"
 namespace rawrcam::capture {
+// The develop's stage timings (and the flags their lines depend on) into the JPEG's TIMINGS fields.
+void applySingleFrameDevelopTimings(encoding::jpeg::JpegCaptureContext& output, const SingleFrameDevelopResult& result);
 class SingleFrameCaptureOutputs final {
    public:
     SingleFrameCaptureOutputs(std::string filesDir, CaptureDiagnostic diagnostic)
@@ -10,6 +12,9 @@ class SingleFrameCaptureOutputs final {
     ~SingleFrameCaptureOutputs();
     static bool validate(const encoding::dng::DngCaptureContext&, const JpegCaptureRequest&);
     void accept(encoding::dng::DngCaptureContext dng, JpegCaptureRequest jpeg, bool jpegRequested);
+    // Resolves a requested Display P3 JPEG against the frozen render: when it applies, `tone` renders in P3 and the
+    // JPEG is tagged P3; otherwise both stay sRGB.
+    void resolveOutputGamut(tonemap::TonemapParams& tone, bool filmEnabled);
     const JpegCaptureRequest* jpegRequest() const { return jpeg_ ? &*jpeg_ : nullptr; }
     bool pending() const noexcept { return dng_.has_value() || jpeg_.has_value(); }
     bool busy() const noexcept { return pending() || dngWriter_.busy() || jpegWriter_.busy(); }

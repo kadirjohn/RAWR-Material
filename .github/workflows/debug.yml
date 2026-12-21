@@ -89,6 +89,11 @@ jobs:
       # Saves the Gradle cache from every branch (by default only the default branch, main, saves it, so test
       # builds from yuv-probe started each time with an empty Gradle home).
       # Self-hosted: no GitHub cache, the Gradle home stays on the runner.
+      # PANO (OpenCV built once into build/opencv): the kept checkout must not hold OpenCV's sources, whose own
+      # Gradle wrapper fails the wrapper check below. Only the installed libraries stay.
+      - name: Drop OpenCV sources from the kept checkout
+        shell: bash
+        run: rm -rf build/opencv/opencv-* build/opencv/build-* build/opencv/*.tar.gz
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -221,7 +226,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk rawr-debug.apk
           cp "$(ls wear/build/outputs/apk/debug/*.apk | head -1)" rawr-remote-wear-debug.apk
           # Rawr 17U fork: the notes carry CHANGELOG.md's "Unreleased" section (what this build has over the last release).
-          echo "Debug build of ${GITHUB_SHA::8}. Installs alongside release as Rawr Debug. rawr-remote-wear-debug.apk is its Watch Remote app (Wear OS), the one that pairs with Rawr Debug." > debughead.txt
+          echo "Debug build of ${GITHUB_SHA::8}. Installs alongside release as Rawr Debug. rawr-remote-wear-debug.apk is its Watch Remote app (Wear OS, written by Steve), the one that pairs with Rawr Debug." > debughead.txt
           python3 .github/scripts/release_notes.py Unreleased debughead.txt --no-footer > debugnotes.md || cp debughead.txt debugnotes.md
           gh release delete debug --cleanup-tag --yes || true
           gh release create debug rawr-debug.apk rawr-remote-wear-debug.apk --prerelease --target "$GITHUB_SHA" \

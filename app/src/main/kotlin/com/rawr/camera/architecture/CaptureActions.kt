@@ -36,9 +36,13 @@ data class SetOrientation(val value: Orientation) : PresentationCaptureAction
 
 data object CycleOutputFormat : PresentationCaptureAction
 
+/** Sets the output format directly (a saved MEM slot), without depending on the order the button cycles in. */
+data class SetOutputFormat(val format: com.rawr.camera.model.CaptureOutputFormat) : PresentationCaptureAction
+
 data object ToggleMonitorPanel : PresentationCaptureAction
 
 data object ToggleWhiteBalancePanel : PresentationCaptureAction
+data object ToggleAspectPanel : PresentationCaptureAction
 
 /** Arms (or disarms) the WB sampler and closes the WB panel so the viewfinder takes the tap. */
 data object ToggleWhiteBalancePick : PresentationCaptureAction
@@ -52,6 +56,9 @@ data class SetLensBarGrouping(val value: com.rawr.camera.settings.model.LensBarG
 data class SetLensBarSize(val value: com.rawr.camera.settings.model.LensBarSize) : PresentationCaptureAction
 
 data class SetCaptureLayout(val layout: CaptureControlLayout) : PresentationCaptureAction
+
+/** Ed's capture elements UI (#188): the grid element and the quick-controls drawer cycle the grid. */
+data class SetCaptureGrid(val mode: com.rawr.camera.model.GridMode) : PresentationCaptureAction
 
 data class SetCaptureMode(val mode: CaptureMode) : PresentationCaptureAction
 
@@ -67,6 +74,10 @@ data object CycleVideoResolution : PresentationCaptureAction
 val VIDEO_FPS_CHOICES = listOf(24, 30, 60)
 
 data object CycleVideoFps : PresentationCaptureAction
+
+/** Rawr 17U fork (Dec 19): RES and FPS picked from their lists (Choices.kt), not stepped. */
+data class SetVideoResolution(val value: com.rawr.camera.video.VideoResolutionMode) : PresentationCaptureAction
+data class SetVideoFps(val fps: Int) : PresentationCaptureAction
 
 data object ToggleVideoLog : PresentationCaptureAction
 
@@ -105,6 +116,7 @@ data class ToggleScope(val scope: ScopeType) : PresentationCaptureAction
 data class ToggleScopeExpanded(val scope: ScopeType) : PresentationCaptureAction
 
 data object ToggleWaveformMode : PresentationCaptureAction
+data class SetWaveformMode(val mode: WaveformMode) : PresentationCaptureAction
 
 data object OpenFocusSelector : PresentationCaptureAction
 
@@ -201,6 +213,25 @@ data class SetFlashMode(val mode: Int) : ApplicationCaptureAction
 
 /** From apos-fandango's rawr-xiaomi14u (Night, Dec 4): the shutter in NIGHT: plan the shot from the viewfinder's exposure and take it. */
 data class StartNight(val plan: com.rawr.camera.night.NightPlan, val timeS: Int) : ApplicationCaptureAction
+
+/**
+ * Rawr 17U fork, DRIVE on BRACKET (the idea and the frame / step choices from apos-fandango's rawr-xiaomi14u, his
+ * friend Oleg Seknin's request there): one set per press, a photo per offset from the metered exposure ([evs], darkest
+ * first), each an ordinary photo at its own exposure. A press during a set stops it.
+ */
+data class StartBracket(val evs: List<Double>) : ApplicationCaptureAction
+
+/** Rawr 17U fork: the shutter with DRIVE on DOUBLE (1) or DIPTYCH (2): the set's next photo (burst/CombineDrive). */
+data class PressCombine(val kind: Int) : ApplicationCaptureAction
+
+/** Rawr 17U fork: a DOUBLE / DIPTYCH set given up after its first photo (the photo stays). */
+data object CancelCombine : ApplicationCaptureAction
+
+/**
+ * BRACKET preview (Oleg Seknin's idea, after apos-fandango's rawr-xiaomi14u): the viewfinder at [ev] from the meter
+ * (the meter frozen at the first call) while a frame of the set is held; null = back to normal.
+ */
+data class PreviewBracketFrame(val ev: Double?) : ApplicationCaptureAction
 
 /** From apos-fandango's rawr-xiaomi14u (Night): stop the run now and merge the frames already taken. */
 data object StopNight : ApplicationCaptureAction

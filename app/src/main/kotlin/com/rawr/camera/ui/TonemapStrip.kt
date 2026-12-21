@@ -2,13 +2,18 @@ package com.rawr.camera.ui
 
 import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,8 +64,14 @@ import com.rawr.camera.architecture.ScrubTone
 import com.rawr.camera.architecture.SetAgxControl
 import com.rawr.camera.architecture.SetRenderExposureTenths
 import com.rawr.camera.model.AGX_STRIP_EXPOSURE_KEY
+import com.rawr.camera.model.LOOK_STRIP_EXPOSURE_KEY
 import com.rawr.camera.model.agxStripState
+import com.rawr.camera.model.applyLookStrip
+import com.rawr.camera.model.applyLookStripFlag
+import com.rawr.camera.model.lookStripState
+import com.rawr.camera.settings.SettingsActivity
 import com.rawr.camera.settings.model.AgxCatalog
+import com.rawr.camera.settings.model.SettingsSection
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.RenderProfileQuickState
 import com.rawr.camera.model.TonemapCatalog
@@ -249,13 +260,14 @@ private fun TonemapFixedRow(
                             ) {
                                 Text(
                                     option.label,
-                                    color = if (isSelected) CaptureColors.Accent else Color.White.copy(alpha = .85f),
+                                    color = if (isSelected) CaptureColors.Accent
+                                        else Color.White.copy(alpha = if (option.enabled) .85f else .3f),
                                     fontFamily = CaptureMono,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 10.sp,
                                     maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    style = ViewfinderTextStyle
+                                    style = ViewfinderTextStyle,
+                                    modifier = Modifier.marqueeIfLong()
                                 )
                             }
                         }
@@ -551,10 +563,16 @@ internal fun LookSheetPanel(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCaptureHaptics.current
-    val profileLabel = profiles.options.firstOrNull { it.id == profiles.selectedId }?.label ?: "RAWR NTRL"
-    val agxQuick = profiles.agx?.let { agxStripState(it, state.renderExposureTenths, profileLabel) }
+    val context = LocalContext.current
+    // Rawr 17U fork: with the look engine on (#230) the sheet picks from the Rextone look library.
+    val engineLooks = profiles.look != null
+    val profileLabel = if (engineLooks) profiles.looks.firstOrNull { it.id == profiles.activeLookId }?.name ?: "RAWR NTRL"
+        else profiles.options.firstOrNull { it.id == profiles.selectedId }?.label ?: "RAWR NTRL"
+    val lookQuick = profiles.look?.let { lookStripState(it, state.renderExposureTenths, profileLabel, profiles.savedLook) }
+    val agxQuick = if (engineLooks) null else profiles.agx?.let { agxStripState(it, state.renderExposureTenths, profileLabel) }
     val paramTabs: List<String> = when {
         profiles.log -> emptyList()
+        lookQuick != null -> lookQuick.sections.map { it.label }
         agxQuick != null -> AgxQuickGroups.map { it.first } + LOOK_SHEET_ADV
         else -> LookToneTabs.map { it.first }
     }
@@ -562,9 +580,19 @@ internal fun LookSheetPanel(
     if (tab != LOOK_SHEET_LOOKS && tab !in paramTabs) tab = LOOK_SHEET_LOOKS
     var agxSection by remember { mutableStateOf<String?>(null) }
     var agxSubsection by remember { mutableStateOf<String?>(null) }
-    val modified = !profiles.log && (state.renderExposureTenths != 0 ||
-        TonemapCatalog.tone.any { !TonemapCatalog.isDefault(state, requireNotNull(it.param)) } ||
-        profiles.agx?.modified == true)
+    val modified = if (engineLooks) {
+        profiles.lookModified || state.renderExposureTenths != 0
+    } else {
+        !profiles.log && (state.renderExposureTenths != 0 ||
+            TonemapCatalog.tone.any { !TonemapCatalog.isDefault(state, requireNotNull(it.param)) } ||
+            profiles.agx?.modified == true)
+    }
+    fun openRextone(builtIn: Boolean, name: String) {
+        if (builtIn) {
+            onSelectProfile(com.rawr.camera.model.RenderProfileSelection.SaveLookAsNew("$name copy"))
+        }
+        context.startActivity(SettingsActivity.openIntent(context, SettingsSection.Rextone))
+    }
     // RESET: every tone control (and the AgX controls of an AgX look) back to its default; the values it replaced are
     // kept for 5 seconds, while the chip reads UNDO.
     var undo by remember { mutableStateOf<LookSnapshot?>(null) }
@@ -587,21 +615,47 @@ internal fun LookSheetPanel(
         }
     ) { dismissAnimated ->
         LookPanelHeader("Looks", "Close Looks", "look_sheet_close", dismissAnimated) {
-            val pending = undo
-            if (modified || pending != null) {
-                LookSheetHeaderButton(
-                    label = if (pending != null) "Undo" else "Reset",
-                    tag = "look_sheet_reset",
-                    onClick = {
-                        if (pending != null) {
-                            pending.restore(dispatch)
-                            undo = null
-                        } else {
-                            undo = LookSnapshot.of(state, agxQuick)
-                            resetLook(state, agxQuick, dispatch)
+            if (engineLooks) {
+                if (profiles.lookDiscarded) {
+                    LookSheetHeaderButton(
+                        label = "Undo",
+                        tag = "look_sheet_reset",
+                        onClick = {
+                            onSelectProfile(com.rawr.camera.model.RenderProfileSelection.UndoLookDiscard)
                         }
-                    }
+                    )
+                } else if (modified) {
+                    LookSheetHeaderButton(
+                        label = "Revert",
+                        tag = "look_sheet_reset",
+                        onClick = {
+                            onSelectProfile(com.rawr.camera.model.RenderProfileSelection.RevertLook)
+                            if (state.renderExposureTenths != 0) dispatch(SetRenderExposureTenths(0))
+                        }
+                    )
+                }
+                LookSheetHeaderButton(
+                    label = "Rextone",
+                    tag = "look_sheet_rextone",
+                    onClick = { openRextone(profiles.lookBuiltIn, profileLabel) }
                 )
+            } else {
+                val pending = undo
+                if (modified || pending != null) {
+                    LookSheetHeaderButton(
+                        label = if (pending != null) "Undo" else "Reset",
+                        tag = "look_sheet_reset",
+                        onClick = {
+                            if (pending != null) {
+                                pending.restore(dispatch)
+                                undo = null
+                            } else {
+                                undo = LookSnapshot.of(state, agxQuick)
+                                resetLook(state, agxQuick, dispatch)
+                            }
+                        }
+                    )
+                }
             }
         }
         val tabs = listOf(LOOK_SHEET_LOOKS) + paramTabs
@@ -617,6 +671,41 @@ internal fun LookSheetPanel(
         ) { selectedTab ->
             val toneGroup = LookToneTabs.firstOrNull { it.first == selectedTab }
             when {
+                selectedTab == LOOK_SHEET_LOOKS && engineLooks -> {
+                    val looks = profiles.looks
+                    val lookStart = looks.indexOfFirst { it.id == profiles.activeLookId }.coerceAtLeast(0)
+                    val lookList = remember { androidx.compose.foundation.lazy.LazyListState((lookStart - 1).coerceAtLeast(0)) }
+                    LazyRow(
+                        state = lookList,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(looks.size, key = { "saved_look_${looks[it].id}" }) { i ->
+                            val item = looks[i]
+                            LookCard(
+                                top = when {
+                                    item.id == com.rawr.camera.settings.model.BuiltInLooks.AGX_RAWR_ID -> "AGX"
+                                    item.builtIn -> "RAWR"
+                                    item.film -> "FILM"
+                                    else -> "LOOK"
+                                },
+                                name = item.name,
+                                selected = item.id == profiles.activeLookId,
+                                enabled = !profiles.locked,
+                                tag = CaptureTestTags.renderProfile("saved_look_${item.id}"),
+                                onLongClickLabel = "Edit in Rextone",
+                                onLongClick = {
+                                    haptics.longPress()
+                                    onSelectProfile(com.rawr.camera.model.RenderProfileSelection.SavedLook(item.id))
+                                    openRextone(item.builtIn, item.name)
+                                }
+                            ) {
+                                haptics.selection()
+                                onSelectProfile(com.rawr.camera.model.RenderProfileSelection.SavedLook(item.id))
+                            }
+                        }
+                    }
+                }
                 selectedTab == LOOK_SHEET_LOOKS -> {
                     val options = profiles.options
                     val start = options.indexOfFirst { it.id == profiles.selectedId }.coerceAtLeast(0)
@@ -633,10 +722,68 @@ internal fun LookSheetPanel(
                                 name = option.label,
                                 selected = option.id == profiles.selectedId,
                                 enabled = !profiles.locked,
+                                dim = !option.enabled,
                                 tag = CaptureTestTags.renderProfile(option.id.key)
                             ) {
                                 haptics.selection()
                                 onSelectProfile(option.id)
+                            }
+                        }
+                    }
+                }
+                lookQuick != null && !profiles.log -> {
+                    val look = profiles.look!!
+                    val section = lookQuick.sections.firstOrNull { it.label == selectedTab }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS)
+                    ) {
+                        section?.items?.forEach { item ->
+                            when (item) {
+                                is com.rawr.camera.model.FilmStripItem.Flag -> {
+                                    val flag = lookQuick.flags[item.key] ?: return@forEach
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                                            .testTag("look_engine_flag_${item.key}"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            tr(flag.shortLabel.lowercase().replaceFirstChar { it.uppercase() }),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Switch(
+                                            checked = flag.enabled,
+                                            onCheckedChange = { checked ->
+                                                haptics.selection()
+                                                onSelectProfile(
+                                                    com.rawr.camera.model.RenderProfileSelection.Look(
+                                                        applyLookStripFlag(look, item.key, checked)
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                is com.rawr.camera.model.FilmStripItem.Numeric -> {
+                                    lookQuick.params[item.key]?.let { param ->
+                                        LookEngineParamSliderRow(
+                                            key = item.key,
+                                            param = param,
+                                            look = look,
+                                            savedLook = profiles.savedLook,
+                                            onSelectProfile = onSelectProfile,
+                                            dispatch = dispatch
+                                        )
+                                    }
+                                }
+                                is com.rawr.camera.model.FilmStripItem.Discrete -> Unit
                             }
                         }
                     }
@@ -727,6 +874,9 @@ internal fun LookSheetPanel(
 
 private fun lookTabDisplayName(option: String): String = when (option) {
     LOOK_SHEET_LOOKS -> "Looks"
+    "EXPOSURE" -> "Exposure"
+    "LOCAL TONE" -> "Local tone"
+    "DEHAZE" -> "Dehaze"
     "TONE" -> "Tone"
     "COLOUR" -> "Colour"
     "OUTPUT" -> "Output"
@@ -735,6 +885,60 @@ private fun lookTabDisplayName(option: String): String = when (option) {
     "LOOK" -> "Look"
     LOOK_SHEET_ADV -> "Advanced"
     else -> option.lowercase().replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun LookEngineParamSliderRow(
+    key: String,
+    param: com.rawr.camera.model.FilmSimQuickParam,
+    look: com.rawr.camera.settings.model.LookSettings,
+    savedLook: com.rawr.camera.settings.model.LookSettings?,
+    onSelectProfile: (com.rawr.camera.model.RenderProfileSelection) -> Unit,
+    dispatch: CaptureDispatch
+) {
+    val haptics = LocalCaptureHaptics.current
+    val step = param.step.takeIf { it > 0f } ?: .05f
+    val intervals = ((param.maximum - param.minimum) / step).roundToInt()
+    val steps = if (intervals in 2..120) intervals - 1 else 0
+    val displayLabel = param.shortLabel.lowercase().replaceFirstChar { it.uppercase() }
+    LookSheetSliderRow(
+        label = displayLabel,
+        valueLabel = param.displayValue,
+        value = param.value,
+        valueRange = param.minimum..param.maximum,
+        steps = steps,
+        modified = !param.isDefault,
+        tag = "look_engine_param_$key",
+        onValueChange = { raw ->
+            val snapped = if (step > 0f) {
+                (kotlin.math.round((raw - param.minimum) / step) * step + param.minimum)
+                    .coerceIn(param.minimum, param.maximum)
+            } else raw.coerceIn(param.minimum, param.maximum)
+            if (kotlin.math.abs(snapped - param.value) > step * .25f) {
+                haptics.sliderTick()
+                if (key == LOOK_STRIP_EXPOSURE_KEY) {
+                    dispatch(SetRenderExposureTenths(renderExposureTenthsOf(snapped)))
+                } else {
+                    onSelectProfile(
+                        com.rawr.camera.model.RenderProfileSelection.Look(
+                            applyLookStrip(look, key, snapped, savedLook)
+                        )
+                    )
+                }
+            }
+        },
+        onReset = {
+            if (key == LOOK_STRIP_EXPOSURE_KEY) {
+                dispatch(SetRenderExposureTenths(0))
+            } else {
+                onSelectProfile(
+                    com.rawr.camera.model.RenderProfileSelection.Look(
+                        applyLookStrip(look, key, null, savedLook)
+                    )
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -846,8 +1050,11 @@ private val LookToneTabs: List<Pair<String, List<TonemapParam>>> = listOf(
 private fun lookCardKind(id: com.rawr.camera.model.RenderProfileSelection): String = when (id) {
     is com.rawr.camera.model.RenderProfileSelection.Imported -> "LUT"
     is com.rawr.camera.model.RenderProfileSelection.Agx, is com.rawr.camera.model.RenderProfileSelection.SavedAgx -> "AGX"
-    is com.rawr.camera.model.RenderProfileSelection.Log -> "LOG"
+    // Rawr 17U fork: the HLG and PQ profiles are HDR pictures, not log curves (they only share the LOG key).
+    is com.rawr.camera.model.RenderProfileSelection.Log -> if (id.profile.isHdr) "HDR" else "LOG"
     is com.rawr.camera.model.RenderProfileSelection.BuiltIn -> "RAWR"
+    // Rawr 17U fork: the look-engine selections (#230) have their own strip; here they fall back to the base card.
+    else -> "RAWR"
 }
 
 /** The values RESET replaced: tone controls, render exposure and (AgX look) the AgX controls by strip key. */
@@ -887,13 +1094,36 @@ private fun resetLook(state: CaptureUiState, agxQuick: com.rawr.camera.model.Fil
 }
 
 @Composable
-private fun LookCard(top: String, name: String, selected: Boolean, enabled: Boolean, tag: String, onTap: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+private fun LookCard(
+    top: String,
+    name: String,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    dim: Boolean = false,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onTap: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
     Box(
         Modifier
             .testTag(tag)
+            .alpha(if (dim && !selected) .42f else 1f)
             .clip(shape)
-            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onTap)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onLongClickLabel = onLongClickLabel?.let(::tr),
+                        onLongClick = onLongClick,
+                        onClick = onTap
+                    )
+                } else {
+                    Modifier.clickable(enabled = enabled, role = Role.RadioButton, onClick = onTap)
+                }
+            )
             .semantics {
                 contentDescription = tr("Render profile") + " " + name
                 this.selected = selected

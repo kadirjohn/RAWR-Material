@@ -115,6 +115,7 @@ internal fun LensAndDcpSelector(
                             "DCP · $label",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.marqueeIfLong(),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = pillFg

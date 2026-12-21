@@ -178,7 +178,9 @@ internal fun CaptureStateHaptics(state: CaptureUiState) {
         val next = state.focus.status
         if (next != previousFocus) {
             when (next) {
-                TargetStatus.Settled -> if (previousFocus == TargetStatus.Settling && state.focus.mode != FocusMode.AfLock) haptics.focusSettled()
+                // Rawr 17U fork: not during a RACK FOCUS glide - each step settles, and the buzz was heard in the
+                // video (vrack2: 22 CONFIRM haptics in a 4 s glide); AF-L already emits focusLocked().
+                TargetStatus.Settled -> if (previousFocus == TargetStatus.Settling && state.focus.mode != FocusMode.AfLock && RackFocusState.run == null) haptics.focusSettled()
                 TargetStatus.Failed -> haptics.focusFailed()
                 else -> Unit
             }

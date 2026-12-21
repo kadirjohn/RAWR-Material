@@ -58,6 +58,8 @@ internal data class NativeCameraUiSnapshot(
     /** Measured viewfinder rate (timestamp-delta EMA); null until settled. */
     val measuredViewfinderFps: Double? = null,
     val tapAfActive: Boolean = false,
+    /** A continuous-AF tap past its dwell that AF still follows (released by a new framing or a tap). */
+    val tapKept: Boolean = false,
     val focusRequestId: Long = 0L,
     val videoMode: Boolean = false,
     val videoPreviewFps: Int = 30,
@@ -96,6 +98,7 @@ internal data class NativeCameraUiSnapshot(
     val fullSizeBurstsToSingle: Long = 0L,
     /** Full-size (200 MP) lens: stills save DNG only, whatever the output format. */
     val dngOnly: Boolean = false,
+    val wideRaw: Boolean = false,
     /** Rawr 17U fork: the highest video frame rate the lens's sensor mode runs; 0 = no limit. */
     val videoFpsMax: Int = 0,
     /** The lens never delivered a frame and recovery gave up; switch lens to retry. */
@@ -174,6 +177,7 @@ internal data class NativeCameraUiSnapshot(
                 appliedRawFps = j.nullableDouble("appliedRawFps"),
                 measuredViewfinderFps = j.nullableDouble("measuredViewfinderFps"),
                 tapAfActive = j.optBoolean("tapAfActive", false),
+                tapKept = j.optBoolean("tapKept", false),
                 focusRequestId = j.optLong("focusRequestId", 0L),
                 videoMode = j.optBoolean("videoMode", false),
                 videoPreviewFps = j.optInt("videoPreviewFps", 30),
@@ -209,6 +213,7 @@ internal data class NativeCameraUiSnapshot(
                 fullSizeBinnedStills = j.optLong("fullSizeBinnedStills", 0L),
                 fullSizeBurstsToSingle = j.optLong("fullSizeBurstsToSingle", 0L),
                 dngOnly = j.optBoolean("dngOnly", false),
+                wideRaw = j.optBoolean("wideRaw", false),
                 videoFpsMax = j.optInt("videoFpsMax", 0).coerceAtLeast(0),
                 lensUnavailable = j.optBoolean("lensUnavailable", false),
                 profileError = j.optString("profileError", ""),

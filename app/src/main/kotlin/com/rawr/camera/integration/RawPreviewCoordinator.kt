@@ -40,13 +40,18 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun videoImageSettingsSnapshot(): VideoImageSettings? = currentVideoImageSettings
 
     /** Serializes encoder-Surface ownership with camera/swapchain lifecycle. Call off Main. */
-    fun setVideoSurface(surface: Surface?, width: Int = 1920, height: Int = 1080, bitDepth: Int = 10): Boolean =
+    /** [fps]: the recording's frame rate (0 = unknown); the film in video keeps only what it affords. */
+    fun setVideoSurface(surface: Surface?, width: Int = 1920, height: Int = 1080, bitDepth: Int = 10, fps: Int = 0): Boolean =
         cameraWorker.submit<Boolean> {
             if (synchronized(this) { closed }) false
-            else native.setVideoSurface(nativeHandle, surface, width, height, bitDepth)
+            else native.setVideoSurface(nativeHandle, surface, width, height, bitDepth, fps)
         }.get()
 
     fun videoStats(): String = native.videoStats(nativeHandle)
+    fun nightProbe(): String = if (nativeHandle != 0L) native.nightProbe(nativeHandle) else "{\"valid\":false}"
+    fun setNightProbeActive(on: Boolean) {
+        if (nativeHandle != 0L) native.setNightProbeActive(nativeHandle, on)
+    }
 
     /**
      * Arms the idle-preview crop to the exact record window (recording output
@@ -62,6 +67,12 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun setTapFocusHold(holdMs: Int) = native.setTapFocusHold(holdMs)
     fun setDigitalZoom(zoom: Float) = native.setDigitalZoom(zoom)
     fun setVideoLiveZoom(on: Boolean) = native.setVideoLiveZoom(on)
+
+    /** Rawr 17U fork: Open Gate's stabilisation crop (video/VideoStabCrop): the viewfinder and the prewarm follow it. */
+    fun setVideoStabCrop(sixtyFourths: Int) = postNative { native.setVideoStabCrop(nativeHandle, sixtyFourths) }
+
+    /** Frozen into each capture at the shutter, like the aspect. */
+    fun setPhotoDisplayP3(enabled: Boolean) = native.setPhotoDisplayP3(enabled)
 
     fun clearVideoPreviewCrop() = postNative { native.setVideoPreviewCrop(nativeHandle, 0, 0, 0, 0, false) }
 
@@ -331,8 +342,8 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
 
 
     /** Frames frozen; more than maxFrames when native folded the long frames into the burst. */
-    fun prepareExperimentalMultiframe(maxFrames: Int, longFrames: Int = 0, rextureLongFrame: Boolean = false): Int =
-        native.prepareExperimentalMultiframe(nativeHandle, maxFrames.coerceIn(2, 30), longFrames.coerceIn(0, 28), rextureLongFrame)
+    fun prepareExperimentalMultiframe(maxFrames: Int, longFrames: Int = 0, rextureLongFrame: Boolean = false, quadMerge: Boolean = false): Int =
+        native.prepareExperimentalMultiframe(nativeHandle, maxFrames.coerceIn(2, 30), longFrames.coerceIn(0, 28), rextureLongFrame, quadMerge)
 
     fun cancelPreparedMultiframeCapture() = native.cancelPreparedMultiframeCapture(nativeHandle)
 
@@ -372,7 +383,7 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun setRawrAutoExposure(s: com.rawr.camera.settings.model.RawrAeSettings) = postNative {
         native.setRawrAutoExposure(
             nativeHandle, s.enabled, s.nightLook.nativeId, 0, 0, 0L,
-            s.maxShutter.ns, s.balance.ev, s.digitalGain.ev, s.speed.nativeId, s.metering.nativeId
+            s.maxShutterNs, s.balance.ev, s.digitalGain.ev, s.speed.nativeId, s.metering.nativeId
         )
     }
 
@@ -677,6 +688,7 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
         multiframeBaseFrameMode: com.rawr.camera.settings.model.MultiframeBaseFrameMode,
         multiframeChromaDenoise: Boolean = false,
         multiframeDetailRestore: Boolean = false,
+        multiframeRextureFullStep: Boolean = false,
         multiframeCpuAlign: Int = 0,
         distortionCorrectionEnabled: Boolean,
         filmDescription: String?,
@@ -697,7 +709,8 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
         ultraHdrGainmapQuality: Int = 95,
         gps: CaptureGps? = null,
         level: CaptureLevel? = null,
-        ambient: AuxSensorReading? = null
+        ambient: AuxSensorReading? = null,
+        pressedAtNs: Long = 0L
     ): Long {
         val subsampling = subsamplingCode(jpegChromaSubsamplingId)
         val demosaic = demosaicCode(demosaicAlgorithm)
@@ -727,11 +740,12 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
             mergedDngDisplayName,
             jpegDisplayName,
             dumpRzslRequested,
-            // Tuning contract + chroma-denoise flag (JNI index 22) + merge values (23-28) + Rexture detail restoration (29)
-            // + HDR+ Bracketed under frames and their exposure (30-31) + CPU alignment mode (32, Ed's #183).
+            // Tuning contract + chroma-denoise flag (JNI index 22) + merge values (23-28) + Rexture detail restoration (29;
+            // 0 off, 1 on, 2 on with the step at full strength, Ed's #192) + HDR+ Bracketed under frames and their exposure
+            // (30-31) + CPU alignment mode (32, Ed's #183).
             multiframeTuning.sanitized().let { tuning ->
                 tuning.nativeValues() + (if (multiframeChromaDenoise) 1f else 0f) + tuning.nativeMergeValues() +
-                    (if (multiframeDetailRestore) 1f else 0f) + tuning.nativeUnderValues() +
+                    (if (!multiframeDetailRestore) 0f else if (multiframeRextureFullStep) 2f else 1f) + tuning.nativeUnderValues() +
                     multiframeCpuAlign.coerceIn(0, 2).toFloat()
             },
             multiframeBaseFrameMode.nativeId,
@@ -745,7 +759,7 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
             denoiseStrengths,
             captureRecipe, captureTone, captureFilmValues, captureFilmEnums, captureFilmEnabled,
             ultraHdrEnabled, ultraHdrGainmapQuality.coerceIn(1, 100),
-            dngCompressionCode(dngCompressionId), gps, level?.toNative(), ambient?.toNative()
+            dngCompressionCode(dngCompressionId), gps, level?.toNative(), ambient?.toNative(), pressedAtNs
         )
     }
 
@@ -776,6 +790,21 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun faceDetectionsSnapshot(): String = native.faceDetectionsSnapshot(nativeHandle)
 
     fun setExposureMode(mode: Int) = postNative { native.setExposureMode(nativeHandle, mode) }
+    fun setBracketPreviewEv(ev: Float) = native.setBracketPreviewEv(ev)
+    // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): the native running combine beside the run's stills.
+    fun trailsArm(frameExposureNs: Long, previewWidth: Int) = native.trailsArm(frameExposureNs, previewWidth)
+    fun trailsDisarm() = native.trailsDisarm()
+    fun trailsStatus(): IntArray = native.trailsStatus()
+    fun autoTriggerArm(mode: Int, sensitivity: Int) = native.autoTriggerArm(mode, sensitivity)
+    fun autoTriggerDisarm() = native.autoTriggerDisarm()
+    fun autoTriggerCount(): Int = native.autoTriggerCount()
+    fun trailsPreview(sinceVersion: Int): IntArray? = native.trailsPreview(sinceVersion)
+    fun trailsRequestResult(): Boolean = native.trailsRequestResult()
+    fun combineArm(kind: Int, previewWidth: Int) = native.combineArm(kind, previewWidth)
+    fun combineDisarm() = native.combineDisarm()
+    fun combineStatus(): IntArray = native.combineStatus()
+    fun combinePreview(sinceVersion: Int): IntArray? = native.combinePreview(sinceVersion)
+    fun combineRequestResult(): Boolean = native.combineRequestResult()
 
     /** Flash (from apos-fandango's rawr-xiaomi14u) (Dec 5): 0 off, 1 auto, 2 on, 3 torch. */
     fun setFlashMode(mode: Int) = postNative { native.setFlashMode(nativeHandle, mode) }
@@ -827,6 +856,10 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
 
     fun setColorRenderProfile(profile: Int, importedLutProfileId: String?) =
         postNative { native.setColorRenderProfile(nativeHandle, profile, importedLutProfileId.orEmpty()) }
+
+    // Settings > Experimental > Rextone Engine: rebuilds the viewfinder / video tone engine (stills read the recipe).
+    fun setLookEngineEnabled(enabled: Boolean) = postNative { native.setLookEngineEnabled(nativeHandle, enabled) }
+    fun setLook(controls: FloatArray, lookLutId: String) = postNative { native.setLook(nativeHandle, controls, lookLutId) }
 
     fun setColorRenderProfile(profile: ColorRenderProfile, importedLutProfileId: String?) =
         postNative { native.setColorRenderProfile(nativeHandle, profile.nativeId, importedLutProfileId.orEmpty()) }

@@ -1,4 +1,5 @@
 #include "capture/multiframe/MultiframeCaptureCoordinator.h"
+#include "capture/single/AutoTrigger.h"
 
 #include <android/log.h>
 #include <unistd.h>
@@ -48,6 +49,13 @@ void MultiframeCaptureCoordinator::recordFrame(VkCommandBuffer command, VkImage 
                                                const color::FrameColorTransform& color) {
     if (multiframeFrameRing_) multiframeFrameRing_->observeSubmit(command, rawCopy, timestampNs, metadata, color);
 }
+void MultiframeCaptureCoordinator::recordFrameFromBuffer(VkCommandBuffer command, VkBuffer rawBuffer,
+                                                         uint32_t rowLengthPixels, uint64_t timestampNs,
+                                                         const metadata::FrameMetadataSnapshot& metadata,
+                                                         const color::FrameColorTransform& color) {
+    if (multiframeFrameRing_)
+        multiframeFrameRing_->observeSubmitFromBuffer(command, rawBuffer, rowLengthPixels, timestampNs, metadata, color);
+}
 void MultiframeCaptureCoordinator::configureFullSize(uint32_t width, uint32_t height, uint32_t cfa) {
     config_ = {width, height, cfa};
     configured_ = true;
@@ -62,8 +70,11 @@ void MultiframeCaptureCoordinator::configureFullSize(uint32_t width, uint32_t he
 void MultiframeCaptureCoordinator::configure(uint32_t width, uint32_t height, uint32_t cfa) {
     config_ = {width, height, cfa};
     configured_ = true;
-    fullSizeOnly_ = false;
+    fullSizeOnly_ = fullSizeExpected_;
     resetZsl();
+    // A capture-stream route is sized by configureFullSize right after (a failed capture window fails the whole
+    // camera start): the viewfinder-size ring (~0.8 GB at 12.5 MP) and warm arena would only be built to be torn down.
+    if (fullSizeExpected_) return;
     initializeZslIfNeeded();
     mfsrService_->configure(config_, experimentalMultiframeEnabled_);
 }
@@ -145,8 +156,11 @@ void MultiframeCaptureCoordinator::abandonBracket(std::uint64_t bracketRequestId
 }
 
 std::shared_ptr<BracketCollector> MultiframeCaptureCoordinator::armLongExposureBurst(std::uint32_t maxFrames) noexcept {
-    if (!experimentalMultiframeEnabled_ || !multiframeFrameRing_ || pendingMultiframeCapture_ || config_.cfa > 3u)
+    if (!experimentalMultiframeEnabled_ || !multiframeFrameRing_ || pendingMultiframeCapture_ || config_.cfa > 3u) {
+        LOGW("MULTIFRAME_LONG_BURST_REFUSED enabled=%d ring=%d pending=%d cfa=%u", experimentalMultiframeEnabled_ ? 1 : 0,
+             multiframeFrameRing_ ? 1 : 0, pendingMultiframeCapture_ ? 1 : 0, config_.cfa);
         return nullptr;
+    }
     // Pinned long frames share the ring with the preview frames in flight.
     const std::size_t capacity = multiframeRingFrames(config_.rawWidth, config_.rawHeight);
     const std::size_t free = capacity > rawrcam::imaging::kRealtimeFramesInFlight + 1u
@@ -266,6 +280,24 @@ uint32_t MultiframeCaptureCoordinator::prepareExperimentalMultiframeOnShutter(ui
         pending->referenceIndex = frozen->referenceIndex;
         pending->referenceMetadata = frozen->referenceMetadata;
         pending->referenceColor = frozen->referenceColor;
+        // Rawr 17U fork: AUTO TRIGGER on LIGHTNING - the base is the frame that fired (or the first after it; the
+        // newest when it is not in the ring yet), not the middle one from before the flash.
+        if (!pending->refs.empty()) {
+            const std::uint64_t anchor =
+                rawrcam::capture::AutoTrigger::instance().takeLightningAnchor(pending->refs.back().timestampNs);
+            if (anchor != 0) {
+                std::uint32_t index = static_cast<std::uint32_t>(pending->refs.size() - 1u);
+                for (std::uint32_t i = 0; i < pending->refs.size(); ++i)
+                    if (pending->refs[i].timestampNs >= anchor) { index = i; break; }
+                pending->referenceIndex = index;
+                pending->referenceMetadata = pending->metadata[index];
+                pending->referenceColor = pending->colors[index];
+                pending->anchorTimestampNs = anchor;
+                LOGI("MULTIFRAME_BASEFRAME mode=lightning-anchor selected=%u/%zu anchorTs=%llu baseTs=%llu", index,
+                     pending->refs.size(), static_cast<unsigned long long>(anchor),
+                     static_cast<unsigned long long>(pending->refs[index].timestampNs));
+            }
+        }
         const uint32_t frameCount = static_cast<uint32_t>(pending->frames.size());
         const std::uint64_t referenceId = pending->refs[pending->referenceIndex].frameId;
         pendingMultiframeCapture_ = std::move(pending);

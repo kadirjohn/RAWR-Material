@@ -342,26 +342,30 @@ private fun SettingsDestinationPage(
     highlight: SettingsHighlight?,
     content: @Composable () -> Unit
 ) {
+    val isRextone = (destination as? SettingsDestination.Section)?.section == SettingsSection.Rextone
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize().then(if (isRextone) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = if (embedded) WindowInsets(0) else ScaffoldDefaults.contentWindowInsets,
         topBar = {
-            LargeTopAppBar(
-                title = { Text(tr(destinationTitle(destination))) },
-                scrollBehavior = scrollBehavior,
-                windowInsets = if (embedded) WindowInsets(0) else TopAppBarDefaults.windowInsets,
-                navigationIcon = {
-                    IconButton(onClick = onUp, modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+            // Rextone has its own header with back and the look's name.
+            if (!isRextone) {
+                LargeTopAppBar(
+                    title = { Text(tr(destinationTitle(destination))) },
+                    scrollBehavior = scrollBehavior,
+                    windowInsets = if (embedded) WindowInsets(0) else TopAppBarDefaults.windowInsets,
+                    navigationIcon = {
+                        IconButton(onClick = onUp, modifier = Modifier.testTag(SettingsTestTags.TOPBAR_BACK)) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"))
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
                 )
-            )
+            }
         }
     ) { padding ->
         val key = settingsDestinationKey(destination)
@@ -408,14 +412,14 @@ private fun SettingsHome(
         com.rawr.camera.integration.GripUsbReader.attached(gripContext)
     }
     // Rawr 17U fork: grouped by what the user wants to do. Photo, Look, RAW development and System are hubs
-    // (SettingsHubs.kt) linking to Ed's pages; Video, Viewfinder & controls and Lenses open their page directly.
+    // (SettingsHubs.kt) linking to Ed's pages; Video, Display & Control and Lenses open their page directly.
     val entries =
         listOf(
             SettingsHomeEntry(SettingsSection.PhotoHub, Icons.Rounded.CameraAlt, "Photo", "Capture, multiframe, DNG, JPEG"),
             SettingsHomeEntry(SettingsSection.LookHub, Icons.Rounded.Tune, "Look", "Tone & colour, film simulation, dynamic range, LUT"),
             SettingsHomeEntry(SettingsSection.RawHub, Icons.Rounded.Image, "RAW development", "Demosaic, denoise, sharpening, lens corrections, Renderer"),
             SettingsHomeEntry(SettingsSection.VideoEncoder, Icons.Rounded.Videocam, "Video", "Encoder, format and bitrate"),
-            SettingsHomeEntry(SettingsSection.DisplayControls, Icons.Rounded.Tune, "Viewfinder & controls", "Display, controls (zoom, focus, remote), style"),
+            SettingsHomeEntry(SettingsSection.DisplayControls, Icons.Rounded.Tune, "Display & Control", "Display, controls (zoom, focus, remote), style"),
             SettingsHomeEntry(SettingsSection.Lens, Icons.Rounded.CameraAlt, "Lenses", "The lens buttons and each lens's setup"),
             SettingsHomeEntry(SettingsSection.SystemHub, Icons.Rounded.Tune, "System", "Storage, language, experimental, debug, backup"),
             SettingsHomeEntry(SettingsSection.About, Icons.Rounded.Info, "About", "Version, credits, licences")

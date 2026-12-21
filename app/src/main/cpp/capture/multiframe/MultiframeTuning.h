@@ -62,8 +62,8 @@ struct MultiframeTuning {
     float aeLinearExposure = 0.0f;
     // Unused (a reverted tone split); kept so the journal layout is stable.
     float bracketCurveEv = 0.0f;
-    // Appended (journal prefix-compatible): Rexturation, Rexture's detail fit (1 = on; off by default). Journals without it
-    // read the default (off: older builds had no such pass).
+    // Appended (journal prefix-compatible): Rexturation, Rexture's detail fit (1 = on, 2 = on with the step at full strength, the look
+    // before the noise gain; off by default). Journals without it read the default (off: older builds had no such pass).
     std::uint32_t rextureDetailRestore = 0;
     // Appended (journal prefix-compatible), mergeAlgorithm 3 only: post-shutter frames taken darker than the ZSL burst to
     // recover the highlights (the merge keeps them as a highlight layer rather than merging them), and their exposure in EV
@@ -74,6 +74,10 @@ struct MultiframeTuning {
     // GPU's measured alignment cost), 1 = always on, 2 = off. Journals without it read Auto. (Ed's layout puts it right after
     // rextureDetailRestore; this fork's HDR+ Bracketed under frames came first.)
     std::uint32_t cpuAlignMode = 0;
+    // Appended (journal prefix-compatible): 1 = the frames are a quad lens's quad samples (gain field, disparity and
+    // hot pixels already corrected; FrozenBurst::quadMerge), merged by Rexture's quad mode around a Bayer copy of the
+    // base. Set from the burst, never from the settings. Journals without it read 0 (Bayer frames).
+    std::uint32_t quadMerge = 0;
 };
 
 }  // namespace rawrcam::capture::multiframe

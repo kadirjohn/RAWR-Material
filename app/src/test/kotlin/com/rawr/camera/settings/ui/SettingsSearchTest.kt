@@ -20,7 +20,21 @@ class SettingsSearchTest {
     }
 
     @Test fun wordsCanMatchThePagePath() {
-        assertTrue(searchSettings("denoise strength").any { it.section == SettingsSection.Denoise && !it.isPage })
+        assertTrue(searchSettings("defringe strength").any { it.section == SettingsSection.Defringe && !it.isPage })
         assertTrue(searchSettings("   ").isEmpty())
+    }
+
+    @Test fun aLanguagesOwnWordsFindTheSetting() {
+        val german = mapOf("Defringe" to "Farbsaumentfernung", "Strength" to "Stärke")
+        // Like the app, a path joined with " › " translates piece by piece.
+        val translate = { text: String -> text.split(" › ").joinToString(" › ") { german[it] ?: it } }
+        // The translated page and its option are found, and English still works.
+        val byGerman = searchSettings("farbsaum", translate = translate)
+        assertTrue(byGerman.any { it.isPage && it.section == SettingsSection.Defringe })
+        assertEquals(SettingsSection.Defringe, byGerman.first().section)
+        assertTrue(searchSettings("farbsaumentfernung stärke", translate = translate).any { !it.isPage && it.section == SettingsSection.Defringe })
+        assertTrue(searchSettings("defringe", translate = translate).any { it.isPage && it.section == SettingsSection.Defringe })
+        // Without a translation the German word finds nothing.
+        assertTrue(searchSettings("farbsaum").isEmpty())
     }
 }

@@ -700,7 +700,7 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
             if (r.photoPhaseFit) layout.flag("photoPhaseFit", true);
             if (r.colourOrder) layout.text("colourOrder", cfaOrderName(*r.colourOrder));
             layout.text("liveRemosaic", r.liveRemosaic == 0 ? "fast" : r.liveRemosaic == 3 ? "detail" : "standard");
-            layout.text("photoRemosaic", r.photoRemosaic == 3 ? "detail" : r.photoRemosaic == 2 ? "high" : "standard");
+            layout.text("photoRemosaic", r.photoRemosaic == 4 ? "detail+" : r.photoRemosaic == 1 ? "standard" : "detail");
             image.raw("sensorLayout", layout.str());
         }
         if (r.cropLeft || r.cropTop || r.cropRight || r.cropBottom) {
@@ -1170,18 +1170,22 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
         r.photoReduced = photoOutput != "full";
         r.photoReduced25 = photoOutput == "reduced25";
         r.photoHalf = photoOutput == "half";
-        if (r.photoHalf && photoBlock != 1.0) {
-            if (error) *error = "sensorLayout photoOutput half needs photoBlock 1 (Bayer) for lens " + r.lensId;
+        // Rawr 17U fork: "half" on a quad (photoBlock 2) lens remosaics first, then reduces (quadHalfRequested).
+        if (r.photoHalf && photoBlock != 1.0 && photoBlock != 2.0) {
+            if (error) *error = "sensorLayout photoOutput half needs photoBlock 1 (Bayer) or 2 (quad) for lens " + r.lensId;
             return std::nullopt;
         }
         r.photoPhaseFit = c->flag("photoPhaseFit", false);
-        if (r.photoReduced && photoBlock != 4.0 && photoBlock != 1.0) {
+        if (r.photoReduced && photoBlock != 4.0 && photoBlock != 1.0 && !(r.photoHalf && photoBlock == 2.0)) {
             if (error) *error = "sensorLayout photoOutput " + photoOutput + " needs photoBlock 1 or 4 for lens " + r.lensId;
             return std::nullopt;
         }
         // The per-position correction: the 4x4 phase fit (reduced output) or the quad gain field (2x2
         // remosaic, imaging/QuadGainField.h); a Bayer photo stream ignores it.
-        if (photoBlock == 1.0) r.photoPhaseFit = false;
+        // Rawr 17U fork, from mikebilly's PR #18: also a single quad stream (block 2, no separate photo stream:
+        // 1x ISZ), whose stills are remosaiced from it: without the gain field and the disparity correction its
+        // out-of-focus areas striped (G1/G2 9% apart at a defocused lamp's edge, Dec 13).
+        if (photoBlock == 1.0 && block != 2.0) r.photoPhaseFit = false;
         if (const std::string order = c->str("colourOrder"); !order.empty()) {
             r.colourOrder = cfaOrderFromName(order);
             if (!r.colourOrder) {
@@ -1190,9 +1194,11 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
             }
         }
         {
-            const std::string live = c->str("liveRemosaic", "standard"), photo = c->str("photoRemosaic", "high");
+            const std::string live = c->str("liveRemosaic", "standard"), photo = c->str("photoRemosaic", "detail");
             r.liveRemosaic = live == "fast" ? 0u : live == "detail" ? 3u : 1u;
-            r.photoRemosaic = photo == "standard" ? 1u : photo == "detail" ? 3u : 2u;
+            // Photos are Detail or Detail+; older files' "high" reads as Detail (Ed's #191). Rawr 17U fork: "standard"
+            // stays Standard, which 4x4 lenses (the 17 Ultra's 200 MP tele) run on the fast 4x4 path (StillCfaRemosaic.h).
+            r.photoRemosaic = photo == "detail+" ? 4u : photo == "standard" ? 1u : 3u;
         }
     }
     // Raw edges the HAL pads with non-image rows/columns, dropped before

@@ -101,6 +101,9 @@ struct CameraControlCapabilities {
 
     int32_t sensitivityMin = 0;
     int32_t sensitivityMax = 0;
+    // Rawr 17U fork: the lens's aperture (LENS_INFO_AVAILABLE_APERTURES, first), to carry a scene's exposure from one
+    // lens to the next on a switch; 0 = unknown.
+    float aperture = 0.0f;
     int64_t exposureTimeMinNs = 0;
     int64_t exposureTimeMaxNs = 0;
     int64_t maxFrameDurationNs = 0;
@@ -153,16 +156,15 @@ struct CameraControlCapabilities {
     // True when manual temp/tint gains may be used (implied by the
     // MANUAL_SENSOR capability; FULL devices always include TRANSFORM_MATRIX).
     bool manualGainsSupported = false;
-    // Static device color calibration for the AUTO/preset WB display readout.
-    // The generic slider gains model is not calibrated to any sensor (its
-    // cool-end red gain peaks near 1.26 while this HAL reports ~2.5 for an
-    // ~8K scene), so the gains inverse pins at the 10K corner and stops
-    // tracking. The snapshot display estimate instead solves CCT from the
-    // HAL neutral through this calibration, matching dedicated camera apps.
-    // Empty/invalid when the tags are missing: the display falls back to
-    // the uncalibrated gains inverse.
+    // The calibration the render uses (camera context colour, after placeholder
+    // repair / sibling borrow / lens profile), for the WB temperature/tint
+    // readout and Manual WB. Set when the session's context is built; empty
+    // until then, and the readout falls back to the uncalibrated gains inverse.
     metadata::StaticColorCalibration wbDisplayCalibration{};
     bool tapAfSupported = false;
+    // The lens advertises CONTINUOUS_VIDEO: video mode uses it instead of
+    // CONTINUOUS_PICTURE, whose fast sweeps show as hunting in a recording.
+    bool continuousVideoAfSupported = false;
     // A tap's focus holds until the next tap instead of returning to continuous
     // AF after a dwell: on vivo-gated routes the AUTO -> continuous switch in a
     // dim scene crashes the X300 Ultra camera provider (vivo's camera never
@@ -178,6 +180,9 @@ struct CameraControlCapabilities {
     // Stills save DNG only: a JPEG develop of a 200 MP full-size still
     // doesn't fit in memory.
     bool dngOnly = false;
+    // Rawr 17U fork: the lens streams a wide RAW (16:9, e.g. the 17U's Front DAG at 4096x2304), so its Full photo is
+    // wide too and the capture screen frames it like a 16:9 photo (full width) instead of inside the 3:4 box.
+    bool wideRaw = false;
     // The lens's session never delivered a frame and recovery gave up; the
     // camera is stopped until a lens or profile switch.
     bool lensUnavailable = false;
@@ -205,9 +210,12 @@ struct CameraControlState {
     uint8_t flashMode = 0;
     // Auto / On run the camera's flash AE only from the press to the still (Dec 5 test: with it on the repeating
     // request the 0.5x and 3x viewfinders hunted).
+    int32_t flashTorchLevel = 0;
     bool flashSequence = false;
     FocusControlMode focusMode = FocusControlMode::Continuous;
     bool tapAfActive = false;
+    // A continuous-AF tap past its dwell whose area AF still follows (faces do not take it over).
+    bool tapKept = false;
     uint64_t focusRequestId = 0;
     bool spotAeActive = false;
     // Snapshot projection of native cadence/angle intent, copied under the
@@ -248,6 +256,9 @@ struct CameraControlState {
     // ratios on top (see manualWhiteBalanceEntryGains).
     std::array<float, 9> manualWhiteBalanceTransformSeed{1, 0, 0, 0, 1, 0, 0, 0, 1};
     bool hasManualWhiteBalanceTransformSeed = false;
+    // Rawr 17U fork: results seen while Manual WB falls back to the camera's AWB for want of a seed
+    // (observeWhiteBalanceResult seeds from them only once the AWB has settled).
+    uint32_t manualWbFallbackFrames = 0;
     // Manual-gains entry baseline for relative white-point shifts. Captured
     // once on AUTO/preset->MANUAL from the live HAL AWB gains (raw RGGB),
     // with manualWhiteBalanceEntryTempK/Tint holding the neutral temp/tint
@@ -297,6 +308,7 @@ struct CameraControlState {
     // (color/RawrAutoExposure.h) and the repeating request runs AE OFF with
     // this pair, in the request ISO coordinate.
     bool rawrAeActive = false;
+    bool loficCapture = false;  // temporary repeating override for the LOFIC burst
     int64_t rawrAeExposureTimeNs = 0;
     int32_t rawrAeSensitivity = 0;
     // Requested AE antibanding mode (NDK values OFF=0, 50HZ=1, 60HZ=2, AUTO=3).

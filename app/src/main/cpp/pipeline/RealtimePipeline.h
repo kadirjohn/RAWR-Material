@@ -3,7 +3,9 @@
 #include <memory>
 #include <string>
 
+#include "develop/render/DynamicRangeStage.h"
 #include "local_tone/ExposureFusion.h"
+#include "tonemap/LookSpec.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
 #include "metadata/CameraContextMetadata.h"
 #include "pipeline/FrameSlotPool.h"
@@ -34,8 +36,13 @@ class RealtimePipeline final : public RealtimeResources {
     void initializeDevice();
     bool configureCamera(uint64_t generation, const metadata::CameraContextMetadata& metadata);
     bool setColorRenderProfile(tonemap_integration::ColorRenderProfile profile, std::string importedProfileId);
+    bool setLookEngine(bool enabled);
+    // True when the tone engine was rebuilt (new tonemap kind or Look LUT); otherwise synced live.
+    bool setLook(tonemap_integration::LookSpec spec);
     void setScopeDeviceRotationDegrees(int rotation);
-    void ensureMultiframeBridge();
+    // Allocates the multiframe bridge images. frameNeedsIt: a frame without an import buffer asked for them;
+    // otherwise (multiframe switched on) they are skipped while the ring fills from import buffers.
+    void ensureMultiframeBridge(bool frameNeedsIt = false);
     // Camera retired, GPU idle and slots fenced by the caller. Keep capture
     // workers independent while dropping viewfinder-only allocations.
     void releaseIdlePreviewResources() noexcept;
@@ -61,6 +68,7 @@ class RealtimePipeline final : public RealtimeResources {
     }
 
    private:
+    bool ringSkipsBridge() const;
     bool configureGeometry(uint64_t generation, uint32_t width, uint32_t height, uint32_t cfa, uint32_t cfaBlock,
                            uint32_t cfaQuality,
                            const std::array<float, 4>& black, float white, int sensorOrientationDegrees);
@@ -85,6 +93,8 @@ class RealtimePipeline final : public RealtimeResources {
     std::unique_ptr<raw_preview::RawPreview> rawPreview_;
     std::unique_ptr<RawDevelopRecorder> frameProcessor_;
     std::unique_ptr<rawr::local_tone::ExposureFusionProcessor> localTone_;
+    // Look engine Dynamic Range stage, one slot per frame in flight (processors built on first use).
+    std::unique_ptr<develop::rendered::DynamicRangeStage> dynamicRange_;
     FrameSubmitCoordinator realtime_;
     bool configured_ = false;
     uint64_t generation_ = 0;

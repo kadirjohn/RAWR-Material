@@ -36,12 +36,21 @@ struct FrozenBurst {
     // Unset: frames are resident.
     std::function<void(std::size_t)> loadFrame;
     std::function<void(std::size_t)> releaseFrame;
+    // Reads frame i's packed RAW16 (width * height * 2 bytes) from the burst's durable journal file, for outputs that
+    // need the bytes on the CPU anyway (the base DNG): no GPU upload + readback. Live bursts: valid once the journal
+    // is durable (after awaitDurable). Unset: no journal to read.
+    std::function<void(std::size_t, std::vector<std::uint8_t>&)> readJournalFrame;
+    // Journal-backed bursts: one TIMINGS line about reloading frames from the journal onto the GPU (empty: none).
+    std::function<std::string()> loadSummary;
     // Journal-backed: later loads read only rows [y0, y0 + rows) of each
     // frame (strip merge); drops every loaded frame. rows 0 = whole frames.
     std::function<void(std::uint32_t y0, std::uint32_t rows)> setRowWindow;
     // Journal-backed: copies frame i's whole packed RAW16 (width * 2 bytes per row) straight from the journal,
     // without the GPU. Used for the 200 MP base DNG. Unset otherwise.
     std::function<void(std::size_t, std::vector<std::uint8_t>&)> readFrameHost;
+    // Rawr 17U fork (from apos-fandango's rawr-xiaomi14u): journal-backed, copies rows [y0, y0 + rows) of frame i to
+    // dst on the CPU, whatever the row window (the LONG stacker reads the frames itself, several times, in strips).
+    std::function<void(std::size_t i, std::uint32_t y0, std::uint32_t rows, std::uint16_t* dst)> readRows;
     // Live bursts merged while their journal is still being written: the ring pins may only be released once this
     // says the journal no longer reads the frames. Unset: release freely.
     std::function<bool()> pinsMayRelease;
@@ -50,6 +59,10 @@ struct FrozenBurst {
     std::vector<rawrcam::metadata::FrameMetadataSnapshot> metadata;
     std::vector<rawrcam::color::FrameColorTransform> colors;
     std::uint32_t referenceIndex = 0;
+    // Rawr 17U fork: AUTO TRIGGER on LIGHTNING fixed the base on the frame that fired (its timestamp; 0 = none): the
+    // press scoring keeps it (MfsrCaptureService), and the frames without the flash are left out of the merge as
+    // not matching it.
+    std::uint64_t anchorTimestampNs = 0;
     // Live ZSL capture only: this many trailing frames were collected after the shutter and cannot be the base.
     std::uint32_t rextureLongFrameCount = 0;
     // Full-size bursts start after the shutter press (a separate photo session can take ~0.6 s to open), so the
@@ -58,6 +71,9 @@ struct FrozenBurst {
     bool pressWindowBase = false;
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
+    // Full-size quad bursts merged as quad (SessionEngine::prepareFullSizeBurst): the frames are the quad samples after
+    // the gain field, the disparity correction and the hot pixel repair; the journal records it (MultiframeTuning).
+    bool quadMerge = false;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};
     rawrcam::color::FrameColorTransform referenceColor{};
 };

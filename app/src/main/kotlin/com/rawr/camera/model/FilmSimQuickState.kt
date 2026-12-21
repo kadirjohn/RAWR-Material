@@ -34,7 +34,9 @@ data class FilmSimQuickDiscrete(
 data class FilmSimQuickFlag(
     val key: String,
     val shortLabel: String,
-    val enabled: Boolean
+    val enabled: Boolean,
+    /** What a reset puts it back to; null when it has no such value. */
+    val defaultEnabled: Boolean? = null
 )
 
 sealed interface FilmStripItem {
@@ -51,6 +53,17 @@ data class FilmSimQuickSection(val key: String, val label: String, val subsectio
     /** Numeric keys in section order (legacy accessor for the compact cut). */
     val paramKeys: List<String> get() = items.filterIsInstance<FilmStripItem.Numeric>().map { it.key }
 }
+
+/**
+ * Rawr 17U fork: the film sheet in Video - without halation, the scanner and the print diffusion, which a recording
+ * leaves out (FilmSimLook.forVideo).
+ */
+fun FilmSimQuickState.forVideoSheet(): FilmSimQuickState = copy(
+    sections = sections.filter { it.key != "halation" && it.key != "scanner" }.map { section ->
+        if (section.key == "diffusion") section.copy(subsections = section.subsections.filter { it.key != "print" })
+        else section
+    }
+)
 
 data class FilmSimQuickState(
     val activePresetName: String,

@@ -3,6 +3,7 @@ package com.rawr.camera
 import com.rawr.camera.ui.isFrontLens
 import com.rawr.camera.video.VideoCodecSettings.Format as VideoFormat
 import kotlinx.coroutines.flow.drop
+import com.rawr.camera.settings.model.forVideo
 import com.rawr.camera.settings.model.withLensSelected
 import com.rawr.camera.settings.model.MultiframeNumericParameter
 import com.rawr.camera.settings.model.activeLensHasOwnLook
@@ -21,6 +22,7 @@ import com.rawr.camera.architecture.CaptureScreenController
 import com.rawr.camera.architecture.SyncToneControls
 import com.rawr.camera.integration.DeviceLensDefaults
 import com.rawr.camera.settings.model.effectiveLensProfiles
+import com.rawr.camera.settings.model.filmNumericBase
 import com.rawr.camera.integration.NativeCaptureScreenController
 import com.rawr.camera.integration.RawPreviewCoordinator
 import com.rawr.camera.integration.StillCaptureCoordinator
@@ -29,6 +31,7 @@ import com.rawr.camera.model.HighlightQuickMode
 import com.rawr.camera.model.RenderProfileQuickState
 import com.rawr.camera.model.ToneParameter
 import com.rawr.camera.model.ViewfinderQuickState
+import com.rawr.camera.model.hdrProfileSelectable
 import com.rawr.camera.model.toFilmSimQuickState
 import com.rawr.camera.model.toRenderProfileQuickState
 import com.rawr.camera.model.toViewfinderQuickState
@@ -49,6 +52,7 @@ import com.rawr.camera.settings.model.FilmSimSpecs
 import com.rawr.camera.settings.model.SettingsCatalog
 import com.rawr.camera.settings.model.withRenderProfile
 import com.rawr.camera.settings.model.SettingsValues
+import com.rawr.camera.settings.model.withMaster
 import com.rawr.camera.settings.model.options
 import com.rawr.camera.settings.model.persistedId
 import com.rawr.camera.settings.model.storedValue
@@ -59,6 +63,8 @@ import com.rawr.camera.video.toVideoImageSettings
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import com.rawr.camera.settings.model.isLookModified
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -75,6 +81,8 @@ import kotlinx.coroutines.withContext
  */
 class CaptureViewModel(application: Application) : AndroidViewModel(application) {
     val previewCoordinator = RawPreviewCoordinator(application)
+        .also { com.rawr.camera.burst.BurstDrive.attach(application, it) }  // Rawr 17U fork: Photo's BURST drive
+        .also { com.rawr.camera.pano.PanoMode.attach(application) }  // Rawr 17U fork: PANO's merge
     private val settingsDefaults = SettingsCatalog.initialState().values
     private val settingsEditor = SettingsPreferencesStore.editor(application, settingsDefaults)
 
@@ -83,10 +91,15 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     private val levelSensor = com.rawr.camera.integration.CaptureLevelSensor(application)
     /** Rear light, colour temperature and flicker sensors, on phones that have them. */
     val auxSensors = com.rawr.camera.integration.AuxSensors(application)
+    /** Releases a continuous-AF tap once the phone turns to a new framing (stock-camera behaviour). */
+    private val framingWatcher = com.rawr.camera.integration.FramingChangeWatcher(application) {
+        controller.dispatch(com.rawr.camera.architecture.ClearAutofocus)
+    }
     val foreground = com.rawr.camera.integration.CaptureForeground { active ->
         cameraLocation.setForeground(active)
         levelSensor.setActive(active)
         auxSensors.setActive(active)
+        framingWatcher.setActive(active)
     }
     fun videoImageSettings(): com.rawr.camera.video.VideoImageSettings = latestSettings.toVideoImageSettings()
     fun videoEncoderConfig(): com.rawr.camera.settings.model.VideoEncoderConfig = latestSettings.videoEncoder.sanitized()
@@ -99,6 +112,14 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     /** Settings > Photo > Capture > Voice Shutter: MainActivity starts and stops its listener from this. */
     val voiceShutterEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
         settingsEditor.values.map { it.voiceShutter }.distinctUntilChanged()
+    /** Rawr 17U fork: AUTO TRIGGER's setting id (model/AutoTriggerSetting.kt). */
+    val autoTriggerSetting: kotlinx.coroutines.flow.Flow<Int> =
+        settingsEditor.values.map { it.autoTrigger }.distinctUntilChanged()
+
+    /** Rawr 17U fork: AUTO TRIGGER picked from the TIMER button's menu (ShutterTimerMenu.kt). */
+    fun setAutoTrigger(id: Int) {
+        settingsEditor.update { it.copy(autoTrigger = id.coerceIn(0, 6)) }
+    }
 
     /** Settings > Photo > Capture > Watch Remote: MainActivity starts and stops the watch remote from this. */
     val watchRemoteEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
@@ -120,6 +141,9 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         settingsSync.updatePreviewCrop(controller.state.value.captureMode, controller.state.value.videoResolution)
     }
 
+    /** The tweak a look switch or Revert just dropped, kept briefly so it can be brought back. */
+    private val discardedLookTweak = MutableStateFlow<Pair<com.rawr.camera.settings.model.LookSettings, String?>?>(null)
+    private var discardTimer: kotlinx.coroutines.Job? = null
     private val mutableRenderProfiles = MutableStateFlow(settingsDefaults.toRenderProfileQuickState())
     val renderProfiles: StateFlow<RenderProfileQuickState> = mutableRenderProfiles.asStateFlow()
     private val mutableFilmSimQuick = MutableStateFlow(settingsDefaults.toFilmSimQuickState())
@@ -175,6 +199,9 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 }
             },
             onLensSelected = { lensId -> settingsEditor.update { it.withLensSelected(lensId) } },
+            onTapFocusStarted = { framingWatcher.arm() },
+            onTapFocusEnded = { framingWatcher.disarm() },
+            onTapFocusKept = { framingWatcher.kept() },
             modeLens = { mode -> modeLensPrefs.getString(mode.name, null) },
             rememberModeLens = { mode, lensId -> modeLensPrefs.edit().putString(mode.name, lensId).apply() },
             onCapturePreferencesChanged = { before, after ->
@@ -339,8 +366,16 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                     val dv = com.rawr.camera.video.VideoCodecSettings.Codec.DolbyVision
                     if (codec == dv && !settings.dolbyVisionReady() && !videoSelectionLocked()) {
                         if (lastCodec != dv) useDolbyVisionProfile()
-                        else com.rawr.camera.video.VideoCodecSettings.setCodec(getApplication(),
-                            com.rawr.camera.video.VideoCodecSettings.Codec.Hevc)
+                        else {
+                            com.rawr.camera.video.VideoCodecSettings.setCodec(getApplication(),
+                                com.rawr.camera.video.VideoCodecSettings.Codec.Hevc)
+                            // Rawr 17U fork: LOG turned off on DV keeps no HLG profile behind (LOG back on would be
+                            // HLG on HEVC); a log profile picked on DV stays as picked.
+                            if (settings.videoLogProfile.isHdr) {
+                                val next = settingsEditor.update { it.logAsBeforeHdr().copy(videoLogEnabled = false) }
+                                mutableRenderProfiles.value = next.toRenderProfileQuickState()
+                            } else com.rawr.camera.video.VideoCodecSettings.takeLogBeforeHdr(getApplication())
+                        }
                     }
                     lastCodec = codec
                 }
@@ -436,14 +471,14 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            settingsEditor.values.map { it.toRenderProfileQuickState() }.distinctUntilChanged().collect {
-                mutableRenderProfiles.value = it
-            }
+            combine(settingsEditor.values.map { it.toRenderProfileQuickState() }.distinctUntilChanged(), discardedLookTweak) { quick, discarded ->
+                quick.copy(lookDiscarded = discarded != null)
+            }.distinctUntilChanged().collect { mutableRenderProfiles.value = it }
         }
         viewModelScope.launch {
             settingsEditor.values.distinctUntilChanged { before, after ->
-                before.selectedFilmPresetId == after.selectedFilmPresetId &&
-                    before.filmSimLook == after.filmSimLook && before.filmPresets == after.filmPresets
+                before.filmPresetId() == after.filmPresetId() &&
+                    before.filmValues() == after.filmValues() && before.filmPresets == after.filmPresets
             }.collect { mutableFilmSimQuick.value = it.toFilmSimQuickState() }
         }
         settingsSync.start()
@@ -461,6 +496,15 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         galleryMediaStore.rememberPublishedJpeg(uri)
         galleryRefreshGeneration.incrementAndGet()
         mutableLatestGalleryImage.value = uri
+        // Rawr 17U fork: the photo frame (frame/PhotoFrame.kt), drawn in the background on the JPEG just published.
+        com.rawr.camera.frame.PhotoFrames.onPublished(
+            getApplication<Application>(), uri, latestSettings.imageTone.jpegQuality.toInt(),
+            com.rawr.camera.ui.LookSheetState.label.uppercase(),
+            onFramed = { framed ->
+            galleryMediaStore.rememberPublishedJpeg(framed)
+            galleryRefreshGeneration.incrementAndGet()
+            mutableLatestGalleryImage.value = framed
+        })
     }
 
     private fun videoSelectionLocked(): Boolean = recording.state.value.let { it.busy || it.recording }
@@ -483,6 +527,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         val hdrBefore = request.from == VideoFormat.Hdr10 || request.from == VideoFormat.DolbyVision
         val next = when (request.format) {
             VideoFormat.Hdr10 -> settingsEditor.update {
+                rememberLogBeforeHdr(it)
                 it.copy(videoLogEnabled = true,
                     videoLogProfile = when (it.videoLogProfile) {
                         com.rawr.camera.settings.model.VideoLogProfile.Pq,
@@ -491,7 +536,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                     })
             }
             VideoFormat.DolbyVision -> { useDolbyVisionProfile(); return }
-            VideoFormat.Hevc, VideoFormat.Apv -> if (hdrBefore) settingsEditor.update { it.copy(videoLogEnabled = false) } else return
+            VideoFormat.Hevc, VideoFormat.Apv -> if (hdrBefore) settingsEditor.update { it.logAsBeforeHdr() } else return
             VideoFormat.Raw -> return
         }
         mutableRenderProfiles.value = next.toRenderProfileQuickState()
@@ -499,9 +544,29 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         controller.dispatch(SyncToneControls.fromImageTone(next.activeImageTone()))
     }
 
+    /** Rawr 17U fork: keeps LOG as it is (on or off, which log profile) when an HDR format is about to take it. */
+    private fun rememberLogBeforeHdr(settings: SettingsValues) {
+        if (settings.videoLogProfile.isHdr) return  // already on an HDR profile: what was kept stands
+        com.rawr.camera.video.VideoCodecSettings.rememberLogBeforeHdr(getApplication(), settings.videoLogEnabled,
+            settings.videoLogProfile.name)
+    }
+
+    /**
+     * Rawr 17U fork: leaving DV or HDR10 - LOG back as it was before (on or off, its log profile). With nothing kept:
+     * LOG off, and a log profile in place of the HDR one, so LOG does not come back on as HLG ODRT.
+     */
+    private fun SettingsValues.logAsBeforeHdr(): SettingsValues {
+        val kept = com.rawr.camera.video.VideoCodecSettings.takeLogBeforeHdr(getApplication())
+        val profile = kept?.second?.let { name ->
+            com.rawr.camera.settings.model.VideoLogProfile.entries.firstOrNull { it.name == name && !it.isHdr }
+        } ?: videoLogProfile.takeIf { !it.isHdr } ?: com.rawr.camera.settings.model.VideoLogProfile.LogC3
+        return copy(videoLogEnabled = kept?.first ?: false, videoLogProfile = profile)
+    }
+
     /** Rawr 17U fork: LOG on with an HLG profile, for the DV codec (the HLG profile in use, else HLG ODRT). */
     private fun useDolbyVisionProfile() {
         val next = settingsEditor.update {
+            rememberLogBeforeHdr(it)
             it.copy(videoLogEnabled = true,
                 videoLogProfile = when (it.videoLogProfile) {
                     com.rawr.camera.settings.model.VideoLogProfile.Hlg,
@@ -516,6 +581,31 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectRenderProfileFromCapture(selection: com.rawr.camera.model.RenderProfileSelection) {
         if (latestSettings.isVideo && videoSelectionLocked()) return
+        // Rawr 17U fork: a greyed HDR profile in the LOG row says where it is picked instead.
+        if (selection is com.rawr.camera.model.RenderProfileSelection.Log &&
+            !latestSettings.hdrProfileSelectable(selection.profile)) {
+            val hlg = selection.profile.transfer == com.rawr.camera.settings.model.LutTransfer.Hlg
+            android.widget.Toast.makeText(getApplication(), com.rawr.camera.i18n.tr(
+                if (hlg) "HDR profile, not log: pick DV in CODEC to use it"
+                else "HDR profile, not log: pick HDR10 in CODEC to use it"), android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selection == com.rawr.camera.model.RenderProfileSelection.UndoLookDiscard) {
+            val (tweak, id) = discardedLookTweak.value ?: return
+            discardedLookTweak.value = null
+            settingsEditor.update { it.copy(look = tweak, activeLookId = id) }
+            return
+        }
+        val before = latestSettings
+        val dropsTweak = before.lookEngineEnabled && before.isLookModified() &&
+            (selection == com.rawr.camera.model.RenderProfileSelection.RevertLook ||
+                (selection is com.rawr.camera.model.RenderProfileSelection.SavedLook && selection.id != before.activeLookId))
+        if (dropsTweak) {
+            discardedLookTweak.value = before.effectiveLook() to before.activeLookId
+            discardTimer?.cancel()
+            discardTimer = viewModelScope.launch { kotlinx.coroutines.delay(6_000); discardedLookTweak.value = null }
+        } else if (selection is com.rawr.camera.model.RenderProfileSelection.SaveLook ||
+            selection is com.rawr.camera.model.RenderProfileSelection.SaveLookAsNew) discardedLookTweak.value = null
         val next = settingsEditor.update { it.withRenderProfile(selection) }
         mutableRenderProfiles.value = next.toRenderProfileQuickState()
         previewCoordinator.setColorRenderProfile(next.effectiveRenderProfileId(), next.regularLutProfileId())
@@ -556,7 +646,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                     SetFilmSimNumericValue(event.parameter, event.value), quantize = true, enableGrain = true
                 )
                 is com.rawr.camera.architecture.CaptureFilmEvent.ResetNumeric -> current.withFilmNumeric(
-                    SetFilmSimNumericValue(event.parameter, FilmSimSpecs.forParameter(event.parameter).defaultValue)
+                    SetFilmSimNumericValue(event.parameter, current.filmNumericBase(event.parameter))
                 )
                 is com.rawr.camera.architecture.CaptureFilmEvent.ScrubDiscrete -> {
                     if (event.index !in event.field.options().indices) current else current.withFilmDiscrete(
@@ -569,23 +659,40 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         mutableFilmSimQuick.value = next.toFilmSimQuickState()
-        previewCoordinator.setFilmSimLook(next.filmSimLook.toFloatArray(), next.filmSimLook.toIntArray())
+        val shown = next.filmValues().forVideo(next.isVideo)
+        previewCoordinator.setFilmSimLook(shown.toFloatArray(), shown.toIntArray())
     }
 
     @Volatile private var lastControlsBeforeReset: String? = null
+    /** Rawr 17U fork: the EXPO row's metering and slowest shutter before RESET, for its UNDO. */
+    @Volatile private var aeBeforeReset: com.rawr.camera.settings.model.RawrAeSettings? = null
 
     /** Rail edits go through settings; CaptureSettingsSync projects them onto the preview and stills. */
     fun onQuickEvent(event: CaptureQuickEvent) {
+        if (event is CaptureQuickEvent.CompareLook) {
+            settingsSync.setLookCompare(event.active)
+            return
+        }
         if (latestSettings.isVideo && videoSelectionLocked()) return
         // Camera control memory lives in native, not in settings.
         when (event) {
             is CaptureQuickEvent.ResetCameraControls -> {
                 previewCoordinator.resetCameraControls(event.allCameras) { lastControlsBeforeReset = it }
+                // Rawr 17U fork (Paulo, Dec 19: RESET left SHUT at 1/8): the EXPO row's own values go back too -
+                // metering to Matrix, the slowest auto shutter to Auto (Rawr AE stays as chosen). UNDO restores them.
+                val ae = latestSettings.rawrAe
+                aeBeforeReset = ae
+                settingsEditor.update { it.copy(rawrAe = it.rawrAe.copy(metering = com.rawr.camera.settings.model.RawrMetering.Matrix,
+                    maxShutterNs = com.rawr.camera.settings.model.RawrShutterLimit.AUTO_NS)) }
                 return
             }
             CaptureQuickEvent.UndoCameraControlsReset -> {
                 lastControlsBeforeReset?.let(previewCoordinator::undoCameraControlsReset)
                 lastControlsBeforeReset = null
+                aeBeforeReset?.let { before ->
+                    settingsEditor.update { it.copy(rawrAe = it.rawrAe.copy(metering = before.metering, maxShutterNs = before.maxShutterNs)) }
+                }
+                aeBeforeReset = null
                 return
             }
             else -> Unit
@@ -593,12 +700,29 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         settingsEditor.update { c ->
             val video = c.isVideo
             when (event) {
+                is CaptureQuickEvent.PreferLensVariant -> {
+                    val capabilities = controller.state.value.capabilities
+                    val group = com.rawr.camera.model.physicalLensGroups(capabilities.lenses)
+                        .firstOrNull { group -> group.lenses.any { it.id == event.lensId } }
+                    if (group == null || capabilities.cameraProfileId.isBlank()) c
+                    else c.copy(lensVariants = c.lensVariants +
+                        (group.preferenceKey(capabilities.cameraProfileId) to event.lensId))
+                }
                 is CaptureQuickEvent.SelectDcp -> if (controller.state.value.selectedLensId != event.lensId) c else
                     c.copy(lensProfiles = c.effectiveLensProfiles(DeviceLensDefaults.lenses).map { lens ->
                         if (lens.name == event.lensId) lens.image { selectDcp(event.file) } else lens
                     })
+                is CaptureQuickEvent.SetArrangement -> c.copy(controlArrangement = event.arrangement)
+                is CaptureQuickEvent.SetLevelMeter -> c.copy(levelMeterEnabled = event.enabled)
+                is CaptureQuickEvent.SetMemSlots -> c.copy(memSlots = event.slots)
                 CaptureQuickEvent.ToggleRawrAe -> c.copy(rawrAe = c.rawrAe.copy(enabled = !c.rawrAe.enabled))
                 is CaptureQuickEvent.SetMetering -> c.copy(rawrAe = c.rawrAe.copy(metering = event.metering))
+                is CaptureQuickEvent.SetRawrAe -> c.copy(rawrAe = event.value)
+                is CaptureQuickEvent.SetAntiFlicker -> c.copy(antiFlicker = event.value)
+                is CaptureQuickEvent.SetAutoMinFps -> c.copy(autoMinFpsId = event.id)
+                is CaptureQuickEvent.SetMaxPostGain -> c.copy(maxPostGainId = event.id)
+                is CaptureQuickEvent.SetHighlightProtection -> c.copy(highlightProtection = event.value)
+                is CaptureQuickEvent.SetAePriorityDisabled -> c.copy(aePriorityDisabled = event.disabled)
                 is CaptureQuickEvent.SetHighlightMode -> {
                     val enabled = event.mode != HighlightQuickMode.Off
                     val method = when (event.mode) {
@@ -623,7 +747,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                     else c.copy(multiframeTuningByLens = c.multiframeTuningByLens + (lens to c.multiframeTuningFor(lens)))
                 } ?: c
                 CaptureQuickEvent.ToggleOwnLook -> c.withOwnLookForActiveLens(!c.activeLensHasOwnLook)
-                is CaptureQuickEvent.SetMaxShutter -> c.copy(rawrAe = c.rawrAe.copy(maxShutter = event.value))
+                is CaptureQuickEvent.SetMaxShutter -> c.copy(rawrAe = c.rawrAe.copy(maxShutterNs = event.value.ns))
                 is CaptureQuickEvent.SetSharpening ->
                     c.copy(photoCaptureSharpeningEnabled = event.enabled, photoCaptureSharpeningLevel = event.level)
                 is CaptureQuickEvent.ResetCameraControls, CaptureQuickEvent.UndoCameraControlsReset -> c
@@ -636,6 +760,21 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                     if (video) c.copy(videoDenoiseEnabled = !c.videoDenoiseEnabled)
                     else c.copy(photoDenoise = c.photoDenoise.withMaster(
                         c.photoDenoise !is com.rawr.camera.settings.model.DenoiseConfig.Wavelet))
+                // Same fields the Settings reducers write; photo also leaves the hidden Local tone mode.
+                is CaptureQuickEvent.SetDynamicRange ->
+                    if (video) c.copy(videoAutoKeyExposure = event.level)
+                    else c.copy(autoKeyExposure = event.level, photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive)
+                is CaptureQuickEvent.SetLocalTone -> c.copy(look = c.effectiveLook().copy(localToneOn = event.on))
+                is CaptureQuickEvent.CompareLook -> c
+                is CaptureQuickEvent.SetCaptureSharpening ->
+                    if (video) c else c.copy(
+                        photoCaptureSharpeningEnabled = event.level != null,
+                        photoCaptureSharpeningLevel = event.level ?: c.photoCaptureSharpeningLevel
+                    )
+                // Same fields the Denoise settings page writes (Off keeps the parked values).
+                is CaptureQuickEvent.SetDenoise ->
+                    if (video) c.copy(videoDenoiseEnabled = event.enabled)
+                    else c.copy(photoDenoise = c.photoDenoise.withMaster(event.enabled))
             }
         }
     }
@@ -667,6 +806,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         runCatching { getApplication<Application>().contentResolver.unregisterContentObserver(galleryObserver) }
         levelSensor.setActive(false)
         auxSensors.setActive(false)
+        framingWatcher.setActive(false)
         recording.closeWhenIdle {
             stillCaptureCoordinator.closeWhenIdle {
                 controller.close()

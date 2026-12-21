@@ -68,4 +68,87 @@ class NightPlannerTest {
         assertEquals(0.85, NightPlanner.brightenEv(-1.0, false), 1e-9)  // night: half of -1.7 back
         assertEquals(2.85, NightPlanner.brightenEv(-1.0, true), 1e-9)  // the meter at its limit: +2 EV
     }
+
+    // Rawr 17U fork: LONG (Smooth / Light trails, from apos-fandango's rawr-xiaomi14u).
+    @Test fun daylightSmoothIsHandheldViewfinderFrames() {
+        val shot = NightPlanner.plan(NightPlan.Smooth, 5, 1.67, 1.0 / 1000, 50)
+        assertEquals(NightPlan.Smooth, shot.plan)
+        assertTrue(shot.handheld)
+        assertTrue(shot.frameShutterS <= NightPlanner.VIEWFINDER_MAX_S)
+        assertEquals(NightPlanner.MAX_FRAMES, shot.frames)
+        assertEquals(1.0, shot.totalS, 0.01)  // 30 frames, one per 1/30 s
+    }
+
+    @Test fun daylightTrailsAreTooBright() {
+        assertTrue(NightPlanner.plan(NightPlan.Trails, 20, 1.67, 1.0 / 1000, 50).tooBright)
+    }
+
+    @Test fun nightSmoothSpreadsTheExposureOverTripodFrames() {
+        // 1/5 s at ISO 800: 3.2 s at ISO 50; 5 s in at least 4 frames caps the frame at 1 s.
+        val shot = NightPlanner.plan(NightPlan.Smooth, 5, 1.67, 0.2, 800)
+        assertEquals(1.0, shot.frameShutterS, 0.0)
+        assertEquals(160, shot.iso)
+        assertEquals(5, shot.frames)
+        assertTrue(!shot.handheld && !shot.tooBright)
+    }
+
+    @Test fun longFramesStayWithinTheLensShutterLimit() {
+        val shot = NightPlanner.plan(NightPlan.Trails, 60, 1.67, 0.2, 3200, maxShutterS = 1.0)
+        assertEquals(1.0, shot.frameShutterS, 0.0)
+        assertEquals(NightPlanner.MAX_FRAMES, shot.frames)
+    }
+
+    @Test
+    fun starTrailsTakesTenSecondFramesForItsTime() {
+        // A dark sky (the meter at 1/4 s, ISO 6400): 10 s frames at ISO 800, 20 min = 120 frames.
+        val shot = NightPlanner.plan(NightPlan.StarTrails, 1200, 1.67, 0.25, 6400)
+        assertEquals(NightPlan.StarTrails, shot.plan)
+        assertEquals(10.0, shot.frameShutterS, 1e-9)
+        assertEquals(800, shot.iso)
+        assertEquals(120, shot.frames)
+        assertEquals(false, shot.tooBright)
+        // Until stopped: no frame count.
+        assertEquals(0, NightPlanner.plan(NightPlan.StarTrails, 0, 1.67, 0.25, 6400).frames)
+        assertEquals("∞ × 10\"", NightPlanner.shotLabel(NightPlanner.plan(NightPlan.StarTrails, 0, 1.67, 0.25, 6400)))
+    }
+
+    @Test
+    fun starTrailsKeepsWithinTheLensAndRefusesDaylight() {
+        // A lens that takes 1 s at most: 1 s frames, the ISO making up the rest (up to 3200).
+        val short = NightPlanner.plan(NightPlan.StarTrails, 600, 1.67, 0.25, 6400, maxShutterS = 1.0)
+        assertEquals(1.0, short.frameShutterS, 1e-9)
+        assertEquals(3200, short.iso)
+        assertEquals(600, short.frames)
+        // Daylight (1/1000 s at ISO 50): too bright for a 10 s frame.
+        assertEquals(true, NightPlanner.plan(NightPlan.StarTrails, 600, 1.67, 0.001, 50).tooBright)
+        // vstar1 (Dec 18): a dark room metered at 1/17 s ISO 3188 takes ISO 800, not 125.
+        assertEquals(800, NightPlanner.plan(NightPlan.StarTrails, 0, 1.67, 1.0 / 17, 3188).iso)
+    }
+
+    @Test fun starTrailsProbeLowersIsoForABrightSky() {
+        val shot = NightShot(NightPlan.StarTrails, 10.0, 800, 60)
+        // A dark sky (2% of clip at 10 s ISO 800): the plan stays.
+        val dark = NightPlanner.trailsForProbe(shot, 10.0, 800.0, kotlin.math.log2(0.02))
+        assertEquals(shot, dark.first)
+        // A city sky (Dec 19): 3% of clip at the viewfinder's 1/16 s ISO 7394 is ~53% at 10 s ISO 800.
+        val (city, level) = NightPlanner.trailsForProbe(shot, 0.0607, 7394.0, kotlin.math.log2(0.03))
+        assertEquals(64, city.iso)  // ISO 50 allowed: the 10 s frames stay
+        assertEquals(10.0, city.frameShutterS, 1e-9)
+        assertEquals(60, city.frames)
+        // Brighter still: ISO 50, then shorter frames for the same 10 min of exposure.
+        val (glow, _) = NightPlanner.trailsForProbe(shot, 0.0607, 7394.0, kotlin.math.log2(0.06))
+        assertEquals(50, glow.iso)
+        assertEquals(6.0, glow.frameShutterS, 1e-9)
+        assertEquals(100, glow.frames)
+        assertTrue(level <= NightPlanner.STAR_TRAILS_SKY_TARGET)
+        assertEquals(false, city.tooBright)
+        // Less over: the ISO comes down, the 10 s frame stays.
+        val (twilight, _) = NightPlanner.trailsForProbe(shot, 10.0, 800.0, kotlin.math.log2(0.2))
+        assertEquals(10.0, twilight.frameShutterS, 1e-9)
+        assertEquals(200, twilight.iso)
+        // No reading: the plan stays.
+        assertEquals(shot, NightPlanner.trailsForProbe(shot, 0.0, 0.0, Double.NaN).first)
+        // The run's real length: 60 x 10 s took 11.8 min.
+        assertEquals(708.0, NightPlanner.trailsWallS(shot), 1e-6)
+    }
 }

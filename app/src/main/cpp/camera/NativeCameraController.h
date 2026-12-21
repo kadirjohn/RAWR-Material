@@ -57,6 +57,8 @@ class NativeCameraController {
     std::optional<std::pair<uint32_t, uint32_t>> lensRawSize(const std::string& lensId) const;
     // -1 while no selected camera context is available.
     int videoRotationDegrees(int deviceRotationDegrees) const;
+    // Rawr 17U fork: the lens profile's distortion model of the camera in use as JSON ("" = none), for RAW video.
+    std::string profileDistortionJson() const;
     bool setExposureMode(ExposureControlMode mode);
     void setManualExposureTimeNs(int64_t exposureTimeNs);
     void setManualSensitivity(int32_t sensitivity);
@@ -94,11 +96,14 @@ class NativeCameraController {
     // From apos-fandango's rawr-xiaomi14u (Night): drops a long-exposure burst's frames still to come (stop and merge).
     bool abortLongExposure();
     bool flashStillArmed() const;
-    bool captureFlash(uint64_t requestId);
+    // count > 1: a burst of that many frames under one lit flash window (for the multiframe merge).
+    bool captureFlash(uint64_t requestId, uint32_t count = 1);
     // Capture-stream routes (LensRoute::photoStream): `count` full-size
     // stills at the viewfinder's exposure, tagged requestId.
     bool captureFullSize(uint64_t requestId, uint32_t count, bool retainFocus = false, bool moreExposures = false);
     bool waitFullSizeIdle(int64_t timeoutMs);
+    // The submitted full-size sequence has not ended (and has not failed): more of its frames can still arrive.
+    bool fullSizeSequenceRunning() const;
     void releaseFullSizeFocus();
     bool hasFullSizeCapture() const;
     // LensRoute::mergeFrameLimit of the open route (0 = no profile limit).

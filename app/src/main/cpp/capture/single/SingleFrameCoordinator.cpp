@@ -1,4 +1,6 @@
 #include "capture/single/SingleFrameCoordinator.h"
+#include "capture/single/TrailsSession.h"
+#include "capture/single/CombineSession.h"
 
 #include <android/log.h>
 #include <sys/resource.h>
@@ -141,6 +143,8 @@ class SingleFrameCoordinator::Impl {
     uint64_t requestRawStillCapture(encoding::dng::DngCaptureContext dng, rawrcam::capture::JpegCaptureRequest jpeg) {
         // Bound acquisition memory independently of processing speed. Never replace an
         // accepted job. A rejected request still closes the transferred descriptors.
+        // The armed wait belongs to this request only: take it first so a rejection cannot leak it to the next one.
+        const auto optimizedWait = takeOptimizedWait();
         auto reservation = persistence::reserve(filesDir_, uint64_t(width_) * height_ * 2, true);
         if (disabled_ || stopped_ || !reservation) {
             if (diagnostic_)
@@ -157,8 +161,6 @@ class SingleFrameCoordinator::Impl {
         entry->shot->setAdmission(persistence::CaptureReservation(std::move(reservation)), persistence::jobPath(filesDir_, dng.displayName), nextId_++);
         entry->shot->setAssetManager(assetManager_);
         entry->id = entry->shot->requestRawStillCapture(std::move(dng), std::move(jpeg));
-        const auto optimizedWait = nextOptimizedWait_;
-        nextOptimizedWait_.reset();
         if (!entry->id) return 0;
         if (optimizedWait) {
             entry->optimized = true;
@@ -166,12 +168,23 @@ class SingleFrameCoordinator::Impl {
         }
         diagnostics::RuntimeTraceRecorder::instance().record(diagnostics::RuntimeTraceStage::StillAccepted, 0,
                                                              entry->id);
-        prepare(entry);
+        // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): the run's result, asked for just before this request,
+        // is this still's frame; no camera frame is waited for.
+        auto adopted = TrailsSession::instance().takeResult();
+        // Rawr 17U fork: DRIVE on DOUBLE / DIPTYCH, the same way: the set's result is this still's frame.
+        if (!adopted) adopted = CombineSession::instance().takeResult();
+        if (adopted) {
+            entry->shot->adoptReady(std::move(*adopted));
+            entry->prepared.store(true);
+        } else {
+            prepare(entry);
+        }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             queue_.push_back(entry);
             markHeadResidentLocked();
         }
+        if (adopted) handOff(entry);
         changed_.notify_one();
         return entry->id;
     }
@@ -199,7 +212,17 @@ class SingleFrameCoordinator::Impl {
         return entry->id;
     }
     std::optional<std::chrono::milliseconds> nextOptimizedWait_;
-    void expectOptimizedFrameForNextRequest(std::chrono::milliseconds extraWait) { nextOptimizedWait_ = extraWait; }
+    std::mutex optimizedWaitMutex_;
+    std::optional<std::chrono::milliseconds> takeOptimizedWait() {
+        std::lock_guard<std::mutex> lock(optimizedWaitMutex_);
+        auto wait = nextOptimizedWait_;
+        nextOptimizedWait_.reset();
+        return wait;
+    }
+    void expectOptimizedFrameForNextRequest(std::chrono::milliseconds extraWait) {
+        std::lock_guard<std::mutex> lock(optimizedWaitMutex_);
+        nextOptimizedWait_ = extraWait;
+    }
     void expectOptimizedFrame(uint64_t id, std::chrono::milliseconds extraWait) {
         for (const auto& entry : entries())
             if (entry->id == id) {

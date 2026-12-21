@@ -184,6 +184,7 @@ data class CaptureUiState(
     val autoWhiteBalanceTemperatureK: Int? = null,
     val autoWhiteBalanceTint: Int? = null,
     val whiteBalancePanelOpen: Boolean = false,
+    val aspectPanelOpen: Boolean = false,
     /** WB sampler armed: the next viewfinder tap neutralises that area (Manual WB). Rawr 17U fork. */
     val whiteBalancePickArmed: Boolean = false,
     /** Auto overlays armed by the user; each renders only while its interaction trigger fires. */
@@ -217,7 +218,7 @@ data class CaptureUiState(
     val selfTimerRemainingMs: Long? = null,
     /** Monotonic run id; ticks from a stale run are ignored. */
     val selfTimerRunId: Long = 0L,
-    /** Mirrors settings experimentalMultiframeEnabled for the V2 shutter-row toggle. */
+    /** Mirrors settings experimentalMultiframeEnabled for the Multiframe element. */
     val experimentalMultiframeEnabled: Boolean = false,
     /** Settings multiframe merge is HDR+ Bracketed. */
     val hdrPlusBracketedSelected: Boolean = false,

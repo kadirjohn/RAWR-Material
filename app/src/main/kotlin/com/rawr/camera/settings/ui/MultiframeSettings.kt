@@ -1,5 +1,6 @@
 package com.rawr.camera.settings.ui
 
+import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,7 +34,7 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                     "Switch lenses on the capture screen to set up another one."
             ) {
                 SettingsSwitchRow(
-                    title = "Own settings for $lensId",
+                    title = "${tr("Own settings for")} $lensId",
                     checked = ownTuning,
                     enabled = enabled
                 ) { dispatch.invoke(SetMultiframeLensOverride(it)) }
@@ -67,14 +68,20 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
             title = "Output",
             description = "Double-tap any parameter label to restore its default."
         ) {
-            // Needs the burst noise fit, which both merges run; JPEG only: the merged DNG is written before rendering.
-            SettingsSwitchRow(
-                title = "Chroma Denoise",
-                checked = state.values.multiframeChromaDenoise,
-                supportingText =
-                    "JPEG only. Removes leftover colour blotches from the merged image (chroma only, luma untouched) using the noise measured from the burst. Separate from Image > Denoise, which applies to single frames.",
-                enabled = enabled
-            ) { dispatch.invoke(SetMultiframeChromaDenoise(it)) }
+            // Maximum Frames first (Ed's #188); HDR+ Bracketed sets its own frame counts in its group below.
+            if (!bracketed) {
+                MultiframeSlider(spec(MultiframeNumericParameter.MaxFrames), tuning, enabled, dispatch)
+                if (lensFrameLimit in 1 until tuning.maxFrames) {
+                    androidx.compose.material3.Text(
+                        if (lensFrameLimit == 1) "Limited to 1 frame by this lens profile (single photo)."
+                        else "Limited to $lensFrameLimit frames by this lens profile.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = SettingsRowHorizontalPadding, vertical = SettingsSliderVerticalPadding)
+                    )
+                }
+                SettingDivider()
+            }
             SettingDivider()
             if (rexture) {
                 SettingsSwitchRow(
@@ -92,6 +99,21 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                     testTag = SettingsTestTags.row("Multiframe", "rexturation")
                 ) { dispatch.invoke(SetMultiframeRextureDetailRestore(it)) }
                 SettingDivider()
+                DropdownChoiceRow(
+                    title = "Rexturation Grain",
+                    selected = state.values.multiframeRextureGrain,
+                    values = MultiframeRextureGrain.entries,
+                    label = { it.label },
+                    enabled = enabled && state.values.multiframeRextureDetailRestore,
+                    optionText = {
+                        when (it) {
+                            MultiframeRextureGrain.Even -> "Keeps a fine, even grain; faint texture is a little softer"
+                            MultiframeRextureGrain.Full -> "Rexturation at full strength, as before the grain change: more texture and more grain"
+                        }
+                    },
+                    testTag = SettingsTestTags.row("Multiframe", "rexturation_grain")
+                ) { dispatch.invoke(SetMultiframeRextureGrain(it)) }
+                SettingDivider()
                 SettingsSwitchRow(
                     title = "Long Frames",
                     checked = state.values.multiframeRextureLongFrame,
@@ -99,6 +121,17 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                     enabled = enabled && tuning.maxFrames >= 3,
                     testTag = SettingsTestTags.row("Multiframe", "long_frame")
                 ) { dispatch.invoke(SetMultiframeRextureLongFrame(it)) }
+                SettingDivider()
+                SettingsSwitchRow(
+                    title = "Quad Merge",
+                    checked = state.values.multiframeQuadMerge,
+                    supportingText = "Experimental. On full-resolution quad lenses, merges the frames as the sensor " +
+                        "gives them instead of remosaicing each to Bayer first: more colour detail and faster " +
+                        "processing, but moving parts can show colour speckle. Applies the per-position correction " +
+                        "itself. Best with 12 or more frames. Other lenses are unaffected.",
+                    enabled = enabled,
+                    testTag = SettingsTestTags.row("Multiframe", "quad_merge")
+                ) { dispatch.invoke(SetMultiframeQuadMerge(it)) }
                 SettingDivider()
                 DropdownChoiceRow(
                     title = "CPU Alignment",
@@ -115,20 +148,6 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                     },
                     testTag = SettingsTestTags.row("Multiframe", "cpu_align")
                 ) { dispatch.invoke(SetMultiframeCpuAlign(it)) }
-            }
-            // HDR+ Bracketed sets its own frame counts in its group below.
-            if (!bracketed) {
-                SettingDivider()
-                MultiframeSlider(spec(MultiframeNumericParameter.MaxFrames), tuning, enabled, dispatch)
-                if (lensFrameLimit in 1 until tuning.maxFrames) {
-                    androidx.compose.material3.Text(
-                        if (lensFrameLimit == 1) "Limited to 1 frame by this lens profile (single photo)."
-                        else "Limited to $lensFrameLimit frames by this lens profile.",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = SettingsRowHorizontalPadding, vertical = SettingsSliderVerticalPadding)
-                    )
-                }
             }
         }
         if (bracketed) {

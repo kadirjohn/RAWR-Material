@@ -52,6 +52,8 @@ struct FrameMetadataSnapshot {
     // Developed (stills, scopes) but not presented: the viewfinder holds its
     // last image, e.g. during and for a long exposure.
     bool hidePreview = false;
+    // Transient request provenance. Late LOFIC still results must not meter the restored preview.
+    bool loficExposureTransient = false;
     CameraContextMetadataPtr cameraContext;
     uint64_t frameOrdinal = 0;
     uint64_t timestampNs = 0;  // SENSOR_TIMESTAMP; AImage/CaptureResult pairing key.
@@ -91,6 +93,8 @@ struct FrameMetadataSnapshot {
     RectI scalerCropRegion{};
     RectI rawCropRegion{};
     int64_t exposureTimeNs = 0;
+    // Rawr 17U fork: SENSOR_ROLLING_SHUTTER_SKEW, first to last row's readout start (0 = not reported).
+    int64_t rollingShutterSkewNs = 0;
     int32_t sensitivity = 0;  // CaptureResult reported sensitivity.
 
     // Exact settings from the framework-owned copy of ACaptureRequest that

@@ -5,16 +5,29 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
+import com.rawr.camera.model.GlowColor
+import com.rawr.camera.model.GlowStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
 // Leica palette (matches Tele Zoom) by default: pure black, neutral greys, Leica red as the only accent.
 // Accent and the main neutrals come from the user theme (CapturePalette, Settings › Control Style).
+/**
+ * The accent colour of the capture screen: what is on, selected, changed or glowing. The user picks it in
+ * Customize ([GlowColor]); the capture screen provides it, and screens that don't get the default.
+ */
+internal val LocalGlowStyle = staticCompositionLocalOf { GlowStyle.Soft }
+internal val LocalCaptureAccent = staticCompositionLocalOf { Color(GlowColor.Ember.argb) }
+
 internal object CaptureColors {
     /** Pure black frame around the camera optics so exposure and colour judgment stay neutral. */
     val ViewfinderGround = Color(0xFF000000)
@@ -24,14 +37,22 @@ internal object CaptureColors {
         get() = CapturePalette.color(ThemeColor.Background).let { if (CaptureFlat.on && it == Color.Black) CaptureFlat.Ground else it }
     val Surface: Color get() = if (CaptureFlat.on) CaptureFlat.Ground else Color(0xFF080808)
     val Panel: Color get() = CapturePalette.color(ThemeColor.Panel)
-    val Accent: Color get() = CapturePalette.color(ThemeColor.Accent)
+    // Rawr 17U fork, dock layout: its tone (DockLayout) is the accent of everything on the capture screen - the
+    // sheets, the chips, the tapes - so nothing keeps the theme's colour beside it. Recording stays Danger.
+    // Original (Ed's capture elements UI, #188): his glow colour, picked in Customize (CaptureScreen sets it).
+    val Accent: Color get() = if (DockLayout.on) DockLayout.AccentText
+        else edAccent.value ?: CapturePalette.color(ThemeColor.Accent)
     // Values changed from default / selected: a lighter Leica red that stays readable as small text on black.
-    val AccentSoft: Color get() = CapturePalette.color(ThemeColor.AccentSoft)
+    val AccentSoft: Color get() = if (DockLayout.on) DockLayout.AccentText
+        else edAccent.value?.let { lerp(it, Color.White, .62f) } ?: CapturePalette.color(ThemeColor.AccentSoft)
+    /** Ed's glow colour while his capture screen (Original) is shown; null on Classic, Studio and Minimal. */
+    val edAccent = androidx.compose.runtime.mutableStateOf<Color?>(null)
     val Chip: Color get() = CapturePalette.color(ThemeColor.Chip)
     val Outline = Color(0xFF2A2A2A)
     val TextSecondary: Color get() = CapturePalette.color(ThemeColor.TextSecondary)
     val Danger = Color(0xFFFF6961)
     val Success = Color(0xFF65D17A)
+    val KeyFill = Color(0xFF0B0C0D)
 
     val GlassTop = Color(0xFF181818).copy(alpha = .42f)
     val GlassMiddle = Color(0xFF0A0A0A).copy(alpha = .76f)
@@ -117,13 +138,15 @@ internal object CaptureDimens {
     val CompactVideoControlsMinimumHeight = 170.dp
     val VideoRecordRowHeight = 62.dp
     val VideoMonitorBottomInset = 6.dp
+    // Rawr 17U fork: Ed's capture screen (Original, #193) has its own bar and monitor strip heights; Classic,
+    // Studio and Minimal keep theirs above.
+    val EdTopBarHeight = 44.dp
+    val EdMonitorHeight = 12.dp
     val QuickRowHeight = 38.dp
     val ExposureControlHeight = QuickRowHeight
     val ViewfinderHorizontalPadding = 12.dp
     val ViewfinderBottomPadding = 10.dp
     val ControlGap = 6.dp
-    val ShutterOuter = 70.dp
-    val ShutterInner = 60.dp
     /** White STOP square inside the record ring while recording. */
     val VideoStopInner = 30.dp
     val Thumbnail = 48.dp
@@ -153,7 +176,6 @@ internal object CaptureDimens {
     val ExposureMinorTickHeight = 6.dp
     val ExposureMajorTickHeight = 10.dp
     val ExposureHorizontalInset = 12.dp
-    val ExposureCornerRadius = 11.dp
     val ExposureCenterGap = 62.dp
     val ExposureRailCenterY = 19.dp
     val ExposureIndexTop = 2.dp
@@ -163,6 +185,10 @@ internal object CaptureDimens {
     val ExposureDetentSpacing = 24.dp
     val GlassControlRadius = 11.dp
 
+    // Classic, Studio and Minimal (this fork's screens) still use these; Ed's #188 renamed them for his.
+    val ShutterOuter = 70.dp
+    val ShutterInner = 60.dp
+    val ExposureCornerRadius = 11.dp
     // V2 compact button strip between ExposureMonitor and the shutter row.
     // Two-line stacked height: value above, icon + label below.
     val CompactParamRowHeight = 30.dp
@@ -173,6 +199,12 @@ internal object CaptureDimens {
     val CompactParamColumnWeights = listOf(1f, 1f, 1f, 1.15f, 1f)
     val CompactParamRadius = 12.dp
     val CompactPillHeight = 48.dp
+    // Viewfinder param row (ISO · SS · EV · WB · AF): value above, label below.
+    val ParamRowHeight = 46.dp
+    val ParamRowEdgeInset = 8.dp
+    val ParamColumnWeights = listOf(1f, 1f, 1f, 1.15f, 1f)
+    val ParamRadius = 12.dp
+    val PillHeight = 48.dp
     val CompactPillMinWidth = 56.dp
 }
 

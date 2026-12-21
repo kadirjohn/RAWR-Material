@@ -15,7 +15,10 @@
 #include "tonemap_video_linear.h"
 #include "tonemap_video_rgb10a2.h"
 #include "tonemap_video_rgba8.h"
+#include "tonemap_video_linear_path.h"
 #include "tonemap_video_linear_texture.h"
+#include "tonemap_video_rgb10a2_path.h"
+#include "tonemap_video_rgba8_path.h"
 #include "tonemap_video_rgb10a2_texture.h"
 #include "tonemap_video_rgba8_texture.h"
 #include "tonemap_video_linear_usertex.h"
@@ -42,7 +45,7 @@ constexpr const char* kStageNames[] = {"demosaic", "preWb", "wb", "hlGuide", "hl
 }  // namespace
 namespace {
 std::unique_ptr<tonemap::TonemapEngine> makeTonemap(rawrcam::vulkan::VulkanContext& context, VkFormat format,
-                                                    const tonemap::lut::LutChain* renderLut) {
+                                                    const rawrcam::tonemap_integration::RenderTransformLut* renderLut) {
     tonemap::TonemapCreateInfo tone{};
     tone.context.physicalDevice = context.physicalDevice();
     tone.context.device = context.device();
@@ -51,9 +54,24 @@ std::unique_ptr<tonemap::TonemapEngine> makeTonemap(rawrcam::vulkan::VulkanConte
     // the four-stage test. Other GPUs still receive the matrix optimization.
     const bool useTexture = !renderLut && context.gpuName() == "Adreno (TM) 840" &&
         tonemap::TonemapEngine::supportsNeutralLutTexture(context.physicalDevice());
+    // Look engine: one pipeline per render path (the unused paths cost ~2x on Adreno 840); other engines keep the
+    // generic video shader exactly as before.
+    const bool lookEngine = renderLut && renderLut->lookStage;
+    tone.specializeRenderPath = lookEngine;
     auto selectShader = [&](bool texture) {
         tone.neutralLutTexture = texture;
-        if (format == VK_FORMAT_R8G8B8A8_UNORM) {
+        if (lookEngine) {
+            if (format == VK_FORMAT_R8G8B8A8_UNORM) {
+                tone.shaderSpirv = reinterpret_cast<const uint32_t*>(tonemap_video_rgba8_path_spv);
+                tone.shaderSpirvBytes = tonemap_video_rgba8_path_spv_size;
+            } else if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+                tone.shaderSpirv = reinterpret_cast<const uint32_t*>(tonemap_video_rgb10a2_path_spv);
+                tone.shaderSpirvBytes = tonemap_video_rgb10a2_path_spv_size;
+            } else {
+                tone.shaderSpirv = reinterpret_cast<const uint32_t*>(tonemap_video_linear_path_spv);
+                tone.shaderSpirvBytes = tonemap_video_linear_path_spv_size;
+            }
+        } else if (format == VK_FORMAT_R8G8B8A8_UNORM) {
             tone.shaderSpirv = reinterpret_cast<const uint32_t*>(texture ? tonemap_video_rgba8_texture_spv : tonemap_video_rgba8_spv);
             tone.shaderSpirvBytes = texture ? tonemap_video_rgba8_texture_spv_size : tonemap_video_rgba8_spv_size;
         } else if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
@@ -98,13 +116,14 @@ std::unique_ptr<tonemap::TonemapEngine> makeTonemap(rawrcam::vulkan::VulkanConte
     tone.workgroupSizeX = 8;
     tone.workgroupSizeY = 8;
     tone.maxFramesInFlight = rawrcam::imaging::kRealtimeFramesInFlight;
-    tone.lutChain = renderLut;
+    tone.lutChain = renderLut ? &renderLut->chain : nullptr;
+    rawrcam::tonemap_integration::applyLookEngine(renderLut, tone);
     if (userTexture) {
         try {
             std::lock_guard<std::mutex> lock(context.primaryQueue().mutex());
             auto engine = std::make_unique<tonemap::TonemapEngine>(tone);
             __android_log_print(ANDROID_LOG_INFO, "RawrNative", "VIDEO_TONEMAP_LUT backend=user_%s stages=%zu",
-                                userMode.c_str(), renderLut->stages.size());
+                                userMode.c_str(), renderLut->chain.stages.size());
             return engine;
         } catch (const std::exception& error) {
             __android_log_print(ANDROID_LOG_WARN, "RawrNative", "VIDEO_TONEMAP_LUT user texture fallback: %s", error.what());
@@ -125,8 +144,16 @@ std::unique_ptr<tonemap::TonemapEngine> makeTonemap(rawrcam::vulkan::VulkanConte
         }
     }
     __android_log_print(ANDROID_LOG_INFO, "RawrNative", "VIDEO_TONEMAP_LUT backend=buffer chain=%d stages=%zu", renderLut ? 1 : 0,
-                        renderLut ? renderLut->stages.size() : size_t(0));
+                        renderLut ? renderLut->chain.stages.size() : size_t(0));
     return std::make_unique<tonemap::TonemapEngine>(tone);
+}
+std::unique_ptr<rawrcam::tonemap_integration::LookEngineSync> makeLookSync(
+    tonemap::TonemapEngine& tone, const rawrcam::tonemap_integration::RenderTransformLut* renderLut) {
+    if (!renderLut || !renderLut->lookStage) return nullptr;
+    return std::make_unique<rawrcam::tonemap_integration::LookEngineSync>(
+        tone, *renderLut, rawrcam::tonemap_integration::LookEngineSync::Mode::Worker, [](const std::string& line) {
+            __android_log_print(ANDROID_LOG_INFO, "RawrNative", "VIDEO_%s", line.c_str());
+        });
 }
 }  // namespace
 
@@ -156,6 +183,9 @@ void VideoProcessingResources::beginRecording() {
     stageSumMs_.fill(0.0);
     stageSamples_ = 0;
     totalPeak_.reset();
+    // A new recording: no slot has a previous frame's plan.
+    if (dynamicRange_)
+        for (uint32_t slot = 0; slot < rawrcam::imaging::kRealtimeFramesInFlight; ++slot) dynamicRange_->skip(slot);
 }
 void VideoProcessingResources::switchRaw(uint32_t rawWidth, uint32_t rawHeight, const VideoKeptArea& kept) {
     if (!demosaic_ || (processingKey_.rawWidth == rawWidth && processingKey_.rawHeight == rawHeight &&
@@ -176,14 +206,17 @@ void VideoProcessingResources::switchRaw(uint32_t rawWidth, uint32_t rawHeight, 
 VideoProcessingResources::Prepared VideoProcessingResources::prepare(rawrcam::vulkan::VulkanContext& context,
                                                                      const ProcessingKey& key,
                                                                      const VideoProcessingConfig& config,
-                                                                     const tonemap::lut::LutChain* renderLut) {
+                                                                     const rawrcam::tonemap_integration::RenderTransformLut* renderLut) {
     Prepared out;
     out.key = key;
     out.device = context.device();
     for (auto& image : out.monitor)
         image = rawrcam::vulkan::createOwnedImage(context.physicalDevice(), context.device(), (key.width + 1u) / 2u,
                                                   (key.height + 1u) / 2u, VK_FORMAT_R8G8B8A8_UNORM,
-                                                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+                                                  // Rawr 17U fork: TRANSFER_DST for film in video (the film frame
+                                                  // is blitted down into the monitor).
+                                                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     out.dummyMonitor = rawrcam::vulkan::createOwnedImage(context.physicalDevice(), context.device(), 1, 1,
                                                          VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT);
     VkQueryPoolCreateInfo queryInfo{};
@@ -217,17 +250,19 @@ VideoProcessingResources::Prepared VideoProcessingResources::prepare(rawrcam::vu
     // Rawr 17U fork: a recording that follows the zoom (Photography Kit, Leitz ring) gets it too when its base
     // area is the 1:1 crop, used while the zoom is at 1x (it lost the fast path at 4K60: 23% frames dropped).
     if (fastProp[0] != '0' && (fastTenBit || key.outputFormat == VK_FORMAT_R8G8B8A8_UNORM) &&
-        out.demosaic->fastGeometry()) {
+        (out.demosaic->fastGeometry() || out.demosaic->fastHalfGeometry())) {
         try {
             out.fastBake = makeTonemap(context, VK_FORMAT_R16G16B16A16_SFLOAT, renderLut);
             out.fast = std::make_unique<VideoFastPath>(context.physicalDevice(), context.device(), key.width,
-                                                       key.height, fastTenBit);
+                                                       key.height, fastTenBit,
+                                                       out.demosaic->fastHalfGeometry());
         } catch (const std::exception& error) {
             __android_log_print(ANDROID_LOG_WARN, "RawrNativeVideo", "VIDEO_FAST_PATH unavailable: %s", error.what());
             out.fast.reset();
             out.fastBake.reset();
         }
     }
+    out.lookSync = makeLookSync(*out.tonemap, renderLut);
     return out;
 }
 void VideoProcessingResources::install(Prepared&& prepared) {
@@ -235,6 +270,7 @@ void VideoProcessingResources::install(Prepared&& prepared) {
     release();
     processingKey_ = prepared.key;
     tonemap_ = std::move(prepared.tonemap);
+    lookSync_ = std::move(prepared.lookSync);
     demosaic_ = std::move(prepared.demosaic);
     fastBake_ = std::move(prepared.fastBake);
     fast_ = std::move(prepared.fast);
@@ -258,6 +294,8 @@ void VideoProcessingResources::release() noexcept {
     const VkDevice device = context_.device();
     if (device && tonemap_) (void)context_.waitIdle();
     for (auto& stage : dcp_) stage.reset();
+    dynamicRange_.reset();
+    lookSync_.reset();
     tonemap_.reset();
     fast_.reset();
     fastBake_.reset();
@@ -277,12 +315,14 @@ void VideoProcessingResources::release() noexcept {
     dummyMonitorInitialized_ = false;
     processingKey_ = {};
 }
-void VideoProcessingResources::updateRenderLut(const tonemap::lut::LutChain* renderLut, bool recording) {
+void VideoProcessingResources::updateRenderLut(const rawrcam::tonemap_integration::RenderTransformLut* renderLut, bool recording) {
     // Also refreshes cached processing between recordings.
     if (!tonemap_) return;
     if (recording) check(context_.waitIdle(), "video LUT wait");
+    lookSync_.reset();
     tonemap_ = makeTonemap(context_, processingKey_.outputFormat, renderLut);
     if (fastBake_) fastBake_ = makeTonemap(context_, VK_FORMAT_R16G16B16A16_SFLOAT, renderLut);
+    lookSync_ = makeLookSync(*tonemap_, renderLut);
 }
 void VideoProcessingResources::collectStageTiming(uint32_t frameSlot) {
     if (!stagePending_[frameSlot]) return;
@@ -309,6 +349,9 @@ void VideoProcessingResources::collectStageTiming(uint32_t frameSlot) {
     }
     ++stageSamples_;
     totalPeak_.add(steadyNs(), total);
+    lastToneMs_[frameSlot] = stage[7];
+    lastTotalMs_[frameSlot] = total;
+    lastFresh_[frameSlot] = true;
     // Recording-only GPU cost per stage, every 2 s at 60 fps (averages since record start).
     if (stageSamples_ % 120 == 0)
         __android_log_print(ANDROID_LOG_INFO, "RawrNativeVideo", "VIDEO_GPU_STAGES %s", stageTimingJson().c_str());

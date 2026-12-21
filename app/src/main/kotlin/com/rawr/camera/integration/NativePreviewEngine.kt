@@ -30,23 +30,53 @@ class NativePreviewEngine {
     external fun destroy(handle: Long)
 
     external fun setSurface(handle: Long, surface: Surface?, displayRotationDegrees: Int): Boolean
-    external fun setVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, bitDepth: Int): Boolean
+    external fun setVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, bitDepth: Int, fps: Int): Boolean
     /** Photo aspect for the next shutters (JPEG crop); 0:0 = full frame. Thread-safe, no posting needed. */
     external fun setPhotoAspect(num: Int, den: Int)
     /** Rawr 17U fork: how long a tap's focus holds in continuous AF (ms; 0 = until the next tap). Thread-safe. */
     external fun setTapFocusHold(holdMs: Int)
     /** Rawr 17U fork: digital zoom for the viewfinder and the next shutters (1 = none). Thread-safe. */
     external fun setDigitalZoom(zoom: Float)
+    /** Bracket preview (from apos-fandango's rawr-xiaomi14u): the held frame's EV from the meter; NaN = off. */
+    external fun setBracketPreviewEv(ev: Float)
+    /** Rawr 17U fork: AUTO TRIGGER. mode 0 off, 1 motion, 2 lightning; sensitivity 0 low, 1 medium, 2 high. */
+    external fun autoTriggerArm(mode: Int, sensitivity: Int)
+    external fun autoTriggerDisarm()
+    /** How many times the trigger has fired since the process started (the app fires the shutter on a rise). */
+    external fun autoTriggerCount(): Int
+    // NIGHT STAR TRAILS (from apos-fandango's Rawr X14U): the running combine beside a run of long stills.
+    external fun trailsArm(frameExposureNs: Long, previewWidth: Int)
+    external fun trailsDisarm()
+    /** [frames used, refused, hot pixels, last add ms, frames taken in (used or left out as smeared)]. */
+    external fun trailsStatus(): IntArray
+    /** [width, height, frames, version, ARGB...] when newer than [sinceVersion], else null. */
+    external fun trailsPreview(sinceVersion: Int): IntArray?
+    external fun trailsRequestResult(): Boolean
+    /** Rawr 17U fork: DRIVE on DOUBLE (kind 1) / DIPTYCH (kind 2), native CombineSession. */
+    external fun combineArm(kind: Int, previewWidth: Int)
+    external fun combineDisarm()
+    /** [frames kept, refused, kind (0 = not armed), result pending]. */
+    external fun combineStatus(): IntArray
+    /** The first frame's picture: [width, height, 1, version, ARGB...], or null when none newer. */
+    external fun combinePreview(sinceVersion: Int): IntArray?
+    external fun combineRequestResult(): Boolean
     /** Rawr 17U fork: HEVC / APV recordings follow the digital zoom live (the grip's zoom while recording). */
     external fun setVideoLiveZoom(on: Boolean)
+    /** JPEG output primaries for the next shutters: false = sRGB, true = Display P3. Thread-safe. */
+    external fun setPhotoDisplayP3(enabled: Boolean)
     external fun setVideoPreviewCrop(handle: Long, width: Int, height: Int, aspectNum: Int, aspectDen: Int, halve: Boolean)
     external fun prewarmVideo(handle: Long, width: Int, height: Int, bitDepth: Int)
+    /** Rawr 17U fork: Open Gate's stabilisation crop, sixty-fourths a side kept (0 = none; video/VideoStabCrop). */
+    external fun setVideoStabCrop(handle: Long, sixtyFourths: Int)
     external fun releaseVideoProcessing(handle: Long)
     /** Process-wide: prepares the HEVC encoder the next recording takes. */
     external fun prewarmVideoEncoder(width: Int, height: Int, fps: Int, bitrate: Int, intraFrames: Int,
                                      bitrateMode: Int, maxBFrames: Int, bitDepth: Int)
     external fun releaseVideoEncoderPrewarm()
     external fun videoStats(handle: Long): String
+    /** Night Astro's probe (Dec 9): the latest viewfinder frame's exposure and scene median, as JSON. */
+    external fun nightProbe(handle: Long): String
+    external fun setNightProbeActive(handle: Long, on: Boolean)
     external fun setVideoImageSettings(handle: Long, lensShadingEnabled: Boolean,
         highlightEnabled: Boolean, highlightMethod: Int, highlightThreshold: Float,
         highlightCompression: Float, fccSteps: Int, defringeStrength: Float,
@@ -157,7 +187,7 @@ class NativePreviewEngine {
 
 
 
-    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int, longFrames: Int, rextureLongFrame: Boolean): Int
+    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int, longFrames: Int, rextureLongFrame: Boolean, quadMerge: Boolean): Int
 
     /** Flash (from apos-fandango's rawr-xiaomi14u) (Dec 5): 0 off, 1 auto, 2 on, 3 torch. */
     external fun setFlashMode(handle: Long, mode: Int)
@@ -218,7 +248,9 @@ class NativePreviewEngine {
         // {pitch, roll} degrees, NaN roll = absent; null = no reading. See CaptureLevel.toNative.
         level: FloatArray? = null,
         // {lux, cctK, flickerHz, flickerRawHz}, NaN = unknown; null = no light sensor. See AuxSensorReading.toNative.
-        ambient: FloatArray? = null
+        ambient: FloatArray? = null,
+        // Shutter press, SystemClock.elapsedRealtimeNanos (CLOCK_BOOTTIME); 0 = unknown.
+        pressedAtNs: Long = 0L
     ): Long
 
     external fun cancelPreparedMultiframeCapture(handle: Long)
@@ -357,6 +389,10 @@ class NativePreviewEngine {
     external fun setQuickToneNativeValue(handle: Long, target: Int, value: Float)
 
     external fun setColorRenderProfile(handle: Long, profile: Int, importedLutProfileId: String)
+
+    external fun setLookEngineEnabled(handle: Long, enabled: Boolean)
+    /** Look engine look: LookSettings.toControls() + the Look LUT's imported profile id ("" = none). */
+    external fun setLook(handle: Long, controls: FloatArray, lookLutId: String)
 
     /** All AgX controls in AgxParameter (native AgxControl) order. */
     external fun setAgxParameters(handle: Long, controls: FloatArray)

@@ -11,10 +11,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.TransformOrigin
+import com.rawr.camera.i18n.tr
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -179,7 +181,7 @@ internal fun LensButtonFace(
                     .padding(horizontal = hPad)
             ) {
                 Text(
-                    top,
+                    tr(top),
                     color = topColor,
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
@@ -190,7 +192,7 @@ internal fun LensButtonFace(
                 )
                 if (bottom.isNotEmpty()) {
                     Text(
-                        bottom,
+                        tr(bottom),
                         color = detailColor,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.SemiBold,
@@ -226,6 +228,10 @@ internal fun LensGroupSelector(
         true
     }
     val doubleTapVariants = LensDoubleTapSettings.enabled
+    val singleTapVariants = LensDoubleTapSettings.singleTap
+    // Rawr 17U fork: one tele button - the 3.2x lenses are the 4.3x ones at 75 mm (TeleOpticalZoom).
+    // Rawr 17U fork, U6: held sideways only the lenses of the side in use (back or front) are on the row; the camera
+    // switch at its end (LensAndDcpSelector) changes side.
     val lenses = lensesOnRow(state)
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -286,18 +292,58 @@ internal fun LensGroupSelector(
             renderedGroup = null
         }
     }
+    // Customised viewfinder (dock layout): the lenses in the order set with EDIT, the hidden ones left out - the
+    // lens in use stays on the row even when hidden.
+    val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val lensMode = DockLayout.modeKey(state.captureMode == CaptureMode.Video, nightOn)
+    val groupMap = groups.toMap()
+    val multiOn = android.os.Build.DEVICE == "nezha" && state.captureMode == CaptureMode.Photo
+    val entries = groups.map { it.first } + (if (multiOn) listOf("multi") else emptyList())
+    val visibleIds = (if (DockLayout.on) DockLayout.ordered(lensMode, "lens", entries) { it } else entries)
+        .filter { !DockLayout.on || DockLayout.editing || it == selectedGroup || !DockLayout.isHidden(lensMode, it) }
     Surface(
         shape = trackShape,
         color = trackColor,
         border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
         modifier = modifier
     ) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        groups.forEach { (key, members) ->
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            visibleIds.forEach { key ->
+                androidx.compose.runtime.key(key) {
+                    DockEditable(lensMode, "lens", key, visibleIds) {
+                        if (key == "multi") {
+                            // Rawr 17U fork: MULTI opens the multi-lens camera (0.6x, 1x and 3.2x at once, a DNG from each). Photo only,
+                            // Xiaomi 17 Ultra only. Idea from Tadi Channel (Telegram) and Google's android/camera-samples.
+                            val multiInteraction = remember { MutableInteractionSource() }
+                            LensButtonFace(
+                                displayName = "Multi 3 lenses",
+                                selected = false,
+                                enabled = enabled,
+                                state = state,
+                                modifier = Modifier
+                                    .testTag("capture_multi_lens")
+                                    .clip(nodeShape)
+                                    .capturePressDim(multiInteraction, pressedScale = 0.91f)
+                                    .then(
+                                        if (enabled) Modifier.combinedClickable(
+                                            interactionSource = multiInteraction,
+                                            indication = ripple(bounded = true),
+                                            onClick = {
+                                                haptics.selection()
+                                                context.startActivity(
+                                                    android.content.Intent(context, com.rawr.camera.multi.MultiLensActivity::class.java)
+                                                )
+                                            }
+                                        ) else Modifier
+                                    )
+                                    .semantics { contentDescription = "Multi-lens camera" }
+                            )
+                        } else {
+            val members = groupMap.getValue(key)
             val isActive = key == selectedGroup
             val isTargetOpen = expandedGroup == key
             val tapClock = remember(key) { LensTapClock() }
@@ -337,6 +383,16 @@ internal fun LensGroupSelector(
                                             expandedGroup = null
                                         } else if (tapClock.dismissedAt > 0L && now - tapClock.dismissedAt < 140L) {
                                             tapClock.dismissedAt = 0L
+                                        } else if (isActive && singleTapVariants && members.size > 1) {
+                                            // Rawr 17U fork (Oppo style; option off by default): a tap on the lens in
+                                            // use steps to its next variant at once, no list.
+                                            expandedGroup = null
+                                            if (now - tapClock.selectedAt < DOUBLE_TAP_MS) {
+                                                tapClock.selectedAt = 0L
+                                            } else {
+                                                val i = members.indexOfFirst { it.id == state.selectedLensId }
+                                                dispatch(SelectLens(members[(i + 1).mod(members.size)].id))
+                                            }
                                         } else if (isActive && doubleTapVariants && members.size > 1) {
                                             if (now - tapClock.selectedAt < DOUBLE_TAP_MS) {
                                                 tapClock.selectedAt = 0L
@@ -478,36 +534,11 @@ internal fun LensGroupSelector(
                     }
                 }
             }
+                        }
+                    }
+                }
+            }
         }
-        // Rawr 17U fork: MULTI opens the multi-lens camera (0.6x, 1x and 3.2x at once, a DNG from each). Photo only,
-        // Xiaomi 17 Ultra only. Idea from Tadi Channel (Telegram) and Google's android/camera-samples.
-        if (android.os.Build.DEVICE == "nezha" && state.captureMode == CaptureMode.Photo) {
-            val multiInteraction = remember { MutableInteractionSource() }
-            LensButtonFace(
-                displayName = "MULTI 3 lenses",
-                selected = false,
-                enabled = enabled,
-                state = state,
-                modifier = Modifier
-                    .testTag("capture_multi_lens")
-                    .clip(nodeShape)
-                    .capturePressDim(multiInteraction, pressedScale = 0.91f)
-                    .then(
-                        if (enabled) Modifier.combinedClickable(
-                            interactionSource = multiInteraction,
-                            indication = ripple(bounded = true),
-                            onClick = {
-                                haptics.selection()
-                                context.startActivity(
-                                    android.content.Intent(context, com.rawr.camera.multi.MultiLensActivity::class.java)
-                                )
-                            }
-                        ) else Modifier
-                    )
-                    .semantics { contentDescription = "Multi-lens camera" }
-            )
-        }
-    }
     }
 }
 

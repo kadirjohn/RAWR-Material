@@ -1,5 +1,6 @@
 package com.rawr.camera.ui
 
+import com.rawr.camera.i18n.tr
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -25,11 +26,13 @@ internal fun FrontPipButton(locked: Boolean, frontMain: Boolean = false, modifie
     val on = mode != FrontPip.Mode.Off && !rawVideo
     // Not with the front camera as the main one: it cannot also be the box.
     val enabled = !locked && !rawVideo && !frontMain
-    val caption = when {
-        rawVideo -> "Front"
-        mode == FrontPip.Mode.Off -> "Front"
-        else -> mode.label
-    }
+    val caption = tr(
+        when {
+            rawVideo -> "Front"
+            mode == FrontPip.Mode.Off -> "Front"
+            else -> mode.label
+        }
+    )
     val description = "Front camera in the video: ${when {
         rawVideo -> "not in RAW video"
         frontMain -> "not with the front lens"

@@ -1,5 +1,6 @@
 package com.rawr.camera.ui
 
+import com.rawr.camera.model.forVideoSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,8 +144,11 @@ private fun CompactStripStack(
             filmQuick!!.selectedPresetId?.let { filmQuick.activePresetName }
                 ?: com.rawr.camera.settings.model.FilmStocks.films.getOrNull(filmQuick.discretes["Film"]?.selectedIndex ?: -1)
                 ?: filmQuick.activePresetName
+        } else if (renderProfiles.look != null) {
+            // Look engine on (#230): the name of the look in use.
+            renderProfiles.looks.firstOrNull { it.id == renderProfiles.activeLookId }?.name ?: "RAWR NTRL"
         } else renderProfiles.options.firstOrNull { it.id == renderProfiles.selectedId }?.label ?: "RAWR NTRL"
-        val lookModified = if (filmOwner) filmQuick!!.modified || filmQuick.params.values.any { !it.isDefault } else !renderProfiles.log && (state.renderExposureTenths != 0 ||
+        val lookModified = if (filmOwner) filmQuick!!.modified || filmQuick.params.values.any { !it.isDefault } else if (renderProfiles.look != null) renderProfiles.lookModified || state.renderExposureTenths != 0 else !renderProfiles.log && (state.renderExposureTenths != 0 ||
             com.rawr.camera.model.TonemapCatalog.tone.any {
                 !com.rawr.camera.model.TonemapCatalog.isDefault(state, requireNotNull(it.param))
             } || renderProfiles.agx?.modified == true)
@@ -152,9 +157,15 @@ private fun CompactStripStack(
             LookSheetState.modified = lookModified
             LookSheetState.film = filmOwner
         }
-        if (filmOwner) {
+        // Rawr 17U fork: look engine on (#230) - a film look's sheet has a LOOKS chip that shows the look library
+        // instead; picking a look or closing the sheet goes back to the usual sheet.
+        val engineLooks = renderProfiles.look != null
+        var looksOverFilm by remember { mutableStateOf(false) }
+        LaunchedEffect(renderProfiles.activeLookId, LookSheetState.open) { looksOverFilm = false }
+        if (filmOwner && !(engineLooks && looksOverFilm)) {
             FilmStrip(
-                quick = filmQuick,
+                quick = if (state.captureMode == com.rawr.camera.model.CaptureMode.Video) filmQuick.forVideoSheet()
+                    else filmQuick,
                 onSelectPreset = { onFilmEvent(CaptureFilmEvent.SelectPreset(it)) },
                 onScrubParam = { key, value -> onFilmEvent(CaptureFilmEvent.ScrubNumeric(
                     com.rawr.camera.settings.model.FilmSimNumericParameter.valueOf(key), value)) },
@@ -169,10 +180,10 @@ private fun CompactStripStack(
                 onHoldLook = { held -> onFilmEvent(CaptureFilmEvent.HoldLook(held?.edit, held?.mode ?: 0)) },
                 open = LookSheetState.open && quick.showLook,
                 onCloseSheet = { LookSheetState.open = false },
-                onImportPhotoLook = { name, look -> onFilmEvent(CaptureFilmEvent.ImportPreset(name, look)) }
+                onImportPhotoLook = { name, look -> onFilmEvent(CaptureFilmEvent.ImportPreset(name, look)) },
+                onLooks = if (engineLooks) ({ looksOverFilm = true }) else null
             )
-        }
-        if ((!state.filmSimEnabled || forceTonemapStrip) && LookSheetState.open && quick.showLook) {
+        } else if ((!state.filmSimEnabled || forceTonemapStrip || (engineLooks && looksOverFilm)) && LookSheetState.open && quick.showLook) {
             LookSheetPanel(
                 profiles = renderProfiles,
                 state = state,
@@ -249,6 +260,29 @@ internal fun CompactParamRow(
     val overPicture = LocalDeckOverlay.current || !ValuesBelowPicture.enabled
     val colorScheme = androidx.compose.material3.MaterialTheme.colorScheme
     val railColor = if (overPicture) colorScheme.surfaceContainer.copy(alpha = 0.80f) else colorScheme.surfaceContainer
+    // The value cells (ISO, shutter, EV, WB, focus, tele); with the dock layout in the order set with EDIT and
+    // without the hidden ones (customised viewfinder, DockEditable).
+    val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val valMode = DockLayout.modeKey(state.captureMode == com.rawr.camera.model.CaptureMode.Video, nightOn)
+    val all = buildList {
+        // Rawr 17U fork: the S/I priority switch's tab sits on the fixed cell (Settings > Photo > Capture > S/I Toggle).
+        add(ValueCell("iso", weights[0]) {
+            CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
+            PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+        })
+        add(ValueCell("ss", weights[1]) {
+            CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
+            PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
+        })
+        add(ValueCell("ev", weights[2]) { CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.fillMaxSize()) })
+        add(ValueCell("wb", weights[3]) { CompactWbButton(state, dispatch, Modifier.fillMaxSize()) })
+        add(ValueCell("af", weights[4]) { CompactFocusButton(state, dispatch, Modifier.fillMaxSize()) })
+        // Rawr 17U fork: the tele's optical zoom (75 to 100 mm), only on the lenses that move the optics.
+        if (state.teleZoomAvailable()) add(ValueCell("tele", weights[2]) { CompactTeleZoomButton(state, dispatch, Modifier.fillMaxSize()) })
+    }
+    val cells = if (!DockLayout.on) all else DockLayout.ordered(valMode, "val", all) { it.id }
+        .filter { DockLayout.editing || !DockLayout.isHidden(valMode, it.id) }
+    val ids = cells.map { it.id }
     // Rawr 17U fork, U6: in the narrow panel beside the picture the five values take two rows (ISO, shutter, EV /
     // WB, focus, tele).
     if (PanelPlace.sideways && oneLine) {
@@ -258,38 +292,27 @@ internal fun CompactParamRow(
                     .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
                 verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
             ) {
-                androidx.compose.material3.Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                    color = railColor,
-                    modifier = Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight)
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-                            PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                val half = (cells.size + 1) / 2
+                listOf(cells.take(half), cells.drop(half)).forEach { line ->
+                    if (line.isNotEmpty()) {
+                        androidx.compose.material3.Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                            color = railColor,
+                            modifier = Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight)
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                line.forEach { c ->
+                                    androidx.compose.runtime.key(c.id) {
+                                        DockEditable(valMode, "val", c.id, ids, Modifier.weight(1f).fillMaxHeight()) {
+                                            c.content.invoke(this)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-                            PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-                        }
-                        CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                    }
-                }
-                androidx.compose.material3.Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                    color = railColor,
-                    modifier = Modifier.fillMaxWidth().height(CaptureDimens.CompactExposureRowHeight)
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        CompactWbButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                        CompactFocusButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                        if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
             }
@@ -300,6 +323,7 @@ internal fun CompactParamRow(
     androidx.compose.runtime.CompositionLocalProvider(LocalCompactParamOneLine provides oneLine) {
         val targetRowHeight = when {
             !oneLine -> CaptureDimens.CompactParamTwoLineHeight
+            DockLayout.slimValues -> 26.dp
             PanelPlace.keptLandscape -> CaptureDimens.KeptLandscapeExposureRowHeight
             else -> CaptureDimens.CompactExposureRowHeight
         }
@@ -311,7 +335,7 @@ internal fun CompactParamRow(
         val useConnectedRail = oneLine
         if (useConnectedRail) {
             androidx.compose.material3.Surface(
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(if (DockLayout.slimValues) 13.dp else 18.dp),
                 color = railColor,
                 modifier = modifier
                     .fillMaxWidth()
@@ -320,21 +344,16 @@ internal fun CompactParamRow(
                     .testTag(CaptureTestTags.COMPACT_PARAM_ROW)
             ) {
                 Row(
-                    Modifier.fillMaxSize().padding(3.dp),
+                    Modifier.fillMaxSize().padding(if (DockLayout.slimValues) 2.dp else 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Box(Modifier.weight(weights[0]).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                    cells.forEach { c ->
+                        androidx.compose.runtime.key(c.id) {
+                            DockEditable(valMode, "val", c.id, ids, Modifier.weight(c.weight).fillMaxHeight()) {
+                                c.content.invoke(this)
+                            }
+                        }
                     }
-                    Box(Modifier.weight(weights[1]).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-                    }
-                    CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
-                    CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
-                    CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
-                    if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
                     if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
                 }
             }
@@ -347,20 +366,22 @@ internal fun CompactParamRow(
                     .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
                 horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
             ) {
-                Box(Modifier.weight(weights[0]).fillMaxHeight()) {
-                    CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-                    PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
+                cells.forEach { c ->
+                    androidx.compose.runtime.key(c.id) {
+                        DockEditable(valMode, "val", c.id, ids, Modifier.weight(c.weight).fillMaxHeight()) {
+                            c.content.invoke(this)
+                        }
+                    }
                 }
-                Box(Modifier.weight(weights[1]).fillMaxHeight()) {
-                    CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-                    PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-                }
-                CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
-                CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
-                CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
-                if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
                 if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
             }
         }
     }
 }
+
+/** A cell of the values row: its id (for EDIT), its share of the row and what it shows. */
+private class ValueCell(
+    val id: String,
+    val weight: Float,
+    val content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+)

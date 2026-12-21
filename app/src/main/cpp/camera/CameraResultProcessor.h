@@ -7,11 +7,14 @@
 #include "camera/CameraRequest.h"
 #include "camera/CameraResultState.h"
 #include "camera/CameraRouting.h"
+#include "imaging/LoficAutoExposure.h"
 #include "metadata/FrameMetadataSnapshot.h"
 namespace rawrcam::camera {
 struct CameraResultActions {
     std::optional<metadata::FrameMetadataSnapshot> frame;
     bool fallbackToAuto = false;
+    // Rawr 17U fork: Manual WB just got the seed it fell back to auto without: resubmit to apply it.
+    bool manualWbSeeded = false;
     bool optimizedStill = false;
     std::optional<float> expectedStillFocus;
     std::optional<uint8_t> requestAfMode, resultAfMode, resultLensState;
@@ -35,6 +38,7 @@ class CameraResultProcessor final {
     }
     Diagnostic diagnostic_;
     CameraResultState resultState_;
+    imaging::lofic_ae::PreviewRecovery loficRecovery_;
     uint64_t metadataLogCount_ = 0, frameOrdinal_ = 0;
     // The latest valid viewfinder result: colour for results that carry none.
     std::optional<metadata::FrameMetadataSnapshot> lastColor_;

@@ -165,8 +165,13 @@ internal fun ViewfinderQuickRail(
                 label = "MODE",
                 active = highlight.mode != HighlightQuickMode.Off,
                 enabled = enabled,
-                description = "Highlight reconstruction ${highlight.mode.name}. Tap for ${nextMode.name}.",
+                description = "Highlight reconstruction ${highlight.mode.name}. Tap to choose.",
                 tag = CaptureTestTags.RAIL_HIGHLIGHT_MODE,
+                choices = {
+                                HighlightQuickMode.entries.map { m ->
+                                    ChoiceItem(m.railLabel(), "", m == highlight.mode, "hl_mode_${m.name}") { onEvent(CaptureQuickEvent.SetHighlightMode(m)) }
+                                }
+                            },
                 help = HELP_HL_MODE,
                 modifier = Modifier.railRank(2),
                 width = chipWidth
@@ -180,8 +185,13 @@ internal fun ViewfinderQuickRail(
                     active = spotActive,
                     enabled = enabled,
                     description = "Metering ${quick.metering.label}" +
-                        (if (spotActive) ", overridden by spot" else "") + ". Tap for ${next.label}.",
+                        (if (spotActive) ", overridden by spot" else "") + ". Tap to choose.",
                     tag = CaptureTestTags.RAIL_METERING,
+                            choices = {
+                        RawrMetering.entries.map { m ->
+                            ChoiceItem(m.railLabel(), "", m == quick.metering, "metering_${m.name}") { onEvent(CaptureQuickEvent.SetMetering(m)) }
+                        }
+                    },
                 help = HELP_METERING,
                     modifier = Modifier.railRank(2),
                     width = chipWidth
@@ -257,6 +267,10 @@ private fun RailChip(
     help: String,
     modifier: Modifier = Modifier,
     icon: ImageVector = Icons.Rounded.Tune,
+    /** Rawr 17U fork: a double tap puts the chip back to its default, as the NIGHT / DRIVE row's keys do. */
+    onDoubleClick: (() -> Unit)? = null,
+    /** Rawr 17U fork: the chip's values to pick from; a tap opens them (Choices.kt) instead of [onClick]. */
+    choices: (() -> List<ChoiceItem>)? = null,
     onClick: () -> Unit
 ) {
     val haptics = LocalCaptureHaptics.current
@@ -264,6 +278,7 @@ private fun RailChip(
     val sheet = LocalQuickSheet.current
     val colorScheme = MaterialTheme.colorScheme
     val sheetShape = RoundedCornerShape(if (active) 14.dp else 18.dp)
+    var choicesOpen by remember { mutableStateOf(false) }
     Box(
         modifier
             .then(
@@ -278,15 +293,29 @@ private fun RailChip(
                 enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = "Explain",
-                onLongClick = { showHelp(help) }
+                onLongClick = { showHelp(help) },
+                onDoubleClick = onDoubleClick?.let { reset -> { haptics.selection(); reset() } }
             ) {
                 haptics.selection()
-                onClick()
+                if (choices != null) {
+                    if (openChoices(tag, label, choices())) choicesOpen = true
+                } else {
+                    onClick()
+                }
             }
             .then(if (sheet) Modifier.padding(horizontal = 14.dp) else Modifier)
             .semantics { contentDescription = description },
         contentAlignment = if (sheet) Alignment.CenterStart else Alignment.Center
     ) {
+        if (choices != null) {
+            ChoiceMenu(
+                choicesOpen,
+                { choicesOpen = false },
+                label,
+                choices(),
+                com.rawr.camera.model.Orientation.Portrait
+            )
+        }
         if (sheet) {
             val titleColor = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface
             val valueColor = if (active) colorScheme.onPrimaryContainer.copy(alpha = .85f) else colorScheme.onSurfaceVariant
@@ -348,6 +377,7 @@ private fun RawrMetering.railLabel(): String = when (this) {
     RawrMetering.CenterWeighted -> "CENTRE"
     RawrMetering.Average -> "AVG"
     RawrMetering.Highlight -> "HIGH"
+    RawrMetering.Spot -> "SPOT"
 }
 
 /** Last gyro stabilisation mode picked from the capture screen (-1 = read saved preference). */
@@ -365,7 +395,7 @@ private const val HELP_AE =
     "Auto exposure: RAWR solves exposure in the app (with its own metering); DEVICE uses the phone's Camera2 AE."
 private const val HELP_HL =
     "Highlight reconstruction: rebuilds clipped highlights. PROP spreads colour from unclipped neighbours, " +
-        "OPP estimates the clipped channel from the others. Tap to cycle OFF / PROP / OPP; " +
+        "OPP estimates the clipped channel from the others. Tap to choose OFF / PROP / OPP; " +
         "OPP shows THR (where clipping starts) and CMP (highlight compression)."
 private const val HELP_HL_MODE =
     "Highlight mode: OFF, PROP (propagation from neighbours) or OPP (opposed channels). " +
@@ -549,12 +579,18 @@ internal fun ViewfinderQuickPanel(
                             active = spotActive && quick.rawrAeEnabled,
                             enabled = enabled && quick.rawrAeEnabled,
                             description = if (quick.rawrAeEnabled) "Metering ${quick.metering.label}" +
-                                (if (spotActive) ", overridden by spot" else "") + ". Tap for ${next.label}."
+                                (if (spotActive) ", overridden by spot" else "") + ". Tap to choose."
                             else "Metering applies to Rawr AE only.",
                             tag = CaptureTestTags.RAIL_METERING,
+                            choices = {
+                        RawrMetering.entries.map { m ->
+                            ChoiceItem(m.railLabel(), "", m == quick.metering, "metering_${m.name}") { onEvent(CaptureQuickEvent.SetMetering(m)) }
+                        }
+                    },
                             width = chipWidth,
                             help = HELP_METERING,
-                            icon = Icons.Outlined.CenterFocusStrong
+                            icon = Icons.Outlined.CenterFocusStrong,
+                            onDoubleClick = { onEvent(CaptureQuickEvent.SetMetering(RawrMetering.Matrix)) }
                         ) { onEvent(CaptureQuickEvent.SetMetering(next)) }
                         // SHUT: Rawr AE's slowest auto shutter (photo); dimmed with Device AE or in video.
                         val shutEnabled = enabled && quick.rawrAeEnabled && !quick.isVideo
@@ -564,11 +600,17 @@ internal fun ViewfinderQuickPanel(
                             label = "Max Shut",
                             active = quick.maxShutter != RawrMaxShutter.Auto && shutEnabled,
                             enabled = shutEnabled,
-                            description = "Slowest auto shutter ${quick.maxShutter.label}. Tap for ${nextShutter.label}.",
+                            description = "Slowest auto shutter ${quick.maxShutter.label}. Tap to choose.",
                             tag = "quick_panel_max_shutter",
+                            choices = {
+                                RawrMaxShutter.entries.map { s ->
+                                    ChoiceItem(s.railLabel(), "", s == quick.maxShutter, "max_shutter_${s.name}") { onEvent(CaptureQuickEvent.SetMaxShutter(s)) }
+                                }
+                            },
                             width = chipWidth,
                             help = HELP_SHUT,
-                            icon = Icons.Outlined.ShutterSpeed
+                            icon = Icons.Outlined.ShutterSpeed,
+                            onDoubleClick = { onEvent(CaptureQuickEvent.SetMaxShutter(RawrMaxShutter.Auto)) }
                         ) { onEvent(CaptureQuickEvent.SetMaxShutter(nextShutter)) }
                         val maxFrames = if (quick.frameLimit > 0) quick.frameLimit else 30
                         val defaultFrames = com.rawr.camera.settings.model.MultiframeTuning().maxFrames.coerceIn(1, maxFrames)
@@ -587,8 +629,13 @@ internal fun ViewfinderQuickPanel(
                             label = "HL Mode",
                             active = highlight.mode != HighlightQuickMode.Off,
                             enabled = enabled,
-                            description = "Highlight reconstruction ${highlight.mode.name}. Tap for ${nextMode.name}.",
+                            description = "Highlight reconstruction ${highlight.mode.name}. Tap to choose.",
                             tag = CaptureTestTags.RAIL_HIGHLIGHT,
+                            choices = {
+                                HighlightQuickMode.entries.map { m ->
+                                    ChoiceItem(m.railLabel(), "", m == highlight.mode, "hl_mode_${m.name}") { onEvent(CaptureQuickEvent.SetHighlightMode(m)) }
+                                }
+                            },
                             width = chipWidth,
                             help = HELP_HL,
                             icon = Icons.Rounded.Tonality
@@ -707,13 +754,17 @@ internal fun ViewfinderQuickPanel(
                                 onPauseOrDispose { }
                             }
                             val stab = if (CaptureQuickStabilizerState.mode >= 0) CaptureQuickStabilizerState.mode else savedStab
-                            val stabLabel = listOf("Off", "Std", "Strong")[stab.coerceIn(0, 2)]
+                            // RAW video records sensor frames directly (StabilizerEffect stays off): show RAW, unlit.
+                            val stabRaw = stab > 0 &&
+                                com.rawr.camera.video.VideoCodecSettings.codec == com.rawr.camera.video.VideoCodecSettings.Codec.Raw
+                            val stabLabel = if (stabRaw) "RAW" else listOf("Off", "Std", "Strong")[stab.coerceIn(0, 2)]
                             RailChip(
                                 value = stabLabel,
                                 label = "Stab",
-                                active = stab > 0,
+                                active = stab > 0 && !stabRaw,
                                 enabled = enabled,
-                                description = "Gyro stabilisation $stabLabel. Tap for Off, Standard, or Strong.",
+                                description = if (stabRaw) "Gyro stabilisation off in RAW video. Tap to change."
+                                    else "Gyro stabilisation $stabLabel. Tap for Off, Standard, or Strong.",
                                 tag = CaptureTestTags.monitorArm("stab"),
                                 width = chipWidth,
                                 help = HELP_STAB,
@@ -753,8 +804,13 @@ internal fun ViewfinderQuickPanel(
                                 label = "Peak Lvl",
                                 active = peaking,
                                 enabled = true,
-                                description = "Peaking sensitivity ${levels[level].second}. Tap to cycle.",
+                                description = "Peaking sensitivity ${levels[level].second}. Tap to choose.",
                                 tag = CaptureTestTags.monitorArm("peaking_level"),
+                                choices = {
+                                    levels.mapIndexed { i, l ->
+                                        ChoiceItem(l.second, "", i == level, "peaking_level_$i") { onEvent(CaptureQuickEvent.SetPeakingSensitivity(l.first)) }
+                                    }
+                                },
                                 width = chipWidth,
                                 help = HELP_PEAK_LEVEL,
                                 icon = Icons.Rounded.Tune
@@ -823,8 +879,17 @@ internal fun ViewfinderQuickPanel(
                             label = "Wave Mode",
                             active = false,
                             enabled = waveOn,
-                            description = "Waveform mode ${state.waveformMode.name}. Tap to cycle.",
+                            description = "Waveform mode ${state.waveformMode.name}. Tap to choose.",
                             tag = "quick_sheet_wave_mode",
+                            choices = {
+                                com.rawr.camera.model.WaveformMode.entries.map { m ->
+                                    ChoiceItem(when (m) {
+                                        com.rawr.camera.model.WaveformMode.Luma -> "LUMA"
+                                        com.rawr.camera.model.WaveformMode.RgbOverlay -> "RGB"
+                                        com.rawr.camera.model.WaveformMode.RgbParade -> "PARADE"
+                                    }, "", m == state.waveformMode, "wave_mode_${m.name}") { dispatch(com.rawr.camera.architecture.SetWaveformMode(m)) }
+                                }
+                            },
                             width = chipWidth,
                             help = HELP_SCOPES,
                             icon = Icons.Rounded.Tune
@@ -859,8 +924,17 @@ internal fun ViewfinderQuickPanel(
                             label = "Lens Bar",
                             active = false,
                             enabled = true,
-                            description = "Lens bar ${quick.lensBarGrouping.name}. Tap to cycle.",
+                            description = "Lens bar ${quick.lensBarGrouping.name}. Tap to choose.",
                             tag = "lens_bar_grouping_cycle",
+                            choices = {
+                                groupings.map { g ->
+                                    ChoiceItem(when (g) {
+                                        com.rawr.camera.settings.model.LensBarGrouping.Auto -> "AUTO"
+                                        com.rawr.camera.settings.model.LensBarGrouping.Grouped -> "GROUPED"
+                                        com.rawr.camera.settings.model.LensBarGrouping.Flat -> "ALL"
+                                    }, "", g == quick.lensBarGrouping, "lens_bar_grouping_${g.name}") { onEvent(CaptureQuickEvent.SetLensBarGrouping(g)) }
+                                }
+                            },
                             width = chipWidth,
                             help = HELP_VF,
                             icon = Icons.Rounded.CameraAlt
@@ -872,8 +946,13 @@ internal fun ViewfinderQuickPanel(
                             label = "Btn Size",
                             active = false,
                             enabled = true,
-                            description = "Lens button size ${quick.lensBarSize.label}. Tap to cycle.",
+                            description = "Lens button size ${quick.lensBarSize.label}. Tap to choose.",
                             tag = "lens_bar_size_cycle",
+                            choices = {
+                                sizes.map { s ->
+                                    ChoiceItem(s.label.uppercase(), "", s == quick.lensBarSize, "lens_bar_size_${s.name}") { onEvent(CaptureQuickEvent.SetLensBarSize(s)) }
+                                }
+                            },
                             width = chipWidth,
                             help = HELP_VF,
                             icon = Icons.Outlined.AspectRatio
@@ -1119,8 +1198,9 @@ private const val HELP_OWN_MF =
     "Own multiframe: ON gives this lens its own merge settings and frame count (FR then changes only this " +
         "lens); OFF uses the shared ones. FR is capped by the lens limit (200 MP: 3)."
 private const val HELP_RESET =
-    "Reset: tap puts this camera back to Auto - exposure mode, ISO, shutter, EV, WB and focus. Other cameras " +
-        "keep what they had. Every camera reopens as you left it, even after closing the app."
+    "Reset: tap puts this camera back to Auto - exposure mode, ISO, shutter, EV, WB and focus - and the row's MTR " +
+        "to Matrix and SHUT to Auto. Other cameras keep what they had. Every camera reopens as you left it, even " +
+        "after closing the app."
 private const val HELP_SHUT =
     "Shutter: the slowest shutter Rawr AE picks before raising ISO. AUTO uses 1/15 s (OIS keeps it sharp); " +
         "faster limits freeze motion at higher ISO. Needs Rawr AE."

@@ -6,6 +6,9 @@
 
 #include <array>
 #include <cstdint>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include <optional>
 #include <string>
 
@@ -13,11 +16,21 @@
 #include "color/DcpProfile.h"
 #include "color/UltraHdrParams.h"
 #include "tonemap/ColorRenderProfile.h"
+#include "tonemap/LookSpec.h"
 
 struct AAssetManager;
 struct AAsset;
 
 namespace rawrcam::develop::rendered {
+// Debug switch for A/B against the wavelet denoise: `setprop debug.rawr.denoise_legacy 1` keeps the old path (removed once the chroma denoise is device-verified).
+inline bool legacyDenoiseRequested() {
+#ifdef __ANDROID__
+    char value[PROP_VALUE_MAX] = {};
+    return __system_property_get("debug.rawr.denoise_legacy", value) > 0 && value[0] == '1';
+#else
+    return false;
+#endif
+}
 struct RenderedStillContext {
     color::DcpProfilePtr dcpProfile;
     float dcpWeight1 = 1.0f;
@@ -56,6 +69,12 @@ struct RenderedStillContext {
     // post-demosaic (0 = off). The Renderer applies it to its full-resolution
     // demosaic cache instead and leaves this 0.
     uint32_t captureSharpenIterations = 0;
+    // Fine-detail stage instead of Richardson-Lucy (experimental); its strength follows the level the iterations
+    // encode (captureSharpenFineDetailStrength).
+    bool captureSharpenFineDetail = false;
+    // The render input is a multiframe merge whatever the denoise settings (chromaMerged is set only with chroma
+    // denoise on); the fine-detail noise probe picks the merged fine-band response from either.
+    bool mergedInput = false;
     // Axial-defringe strength, forwarded to PostDemosaicProcessor (0 = off).
     float defringeStrength = 0.0f;
     float defringeEdgeThreshold = 0.02f;
@@ -87,6 +106,10 @@ struct RenderedStillContext {
     // Rawr 17U fork: second noise part of a LOFIC merge (k x Short), 0 = off.
     float denoiseNoiseB2 = 0.0f;
     float denoiseNoiseThreshold = 0.0f;
+    // Chroma denoise (raw_denoise::ChromaDenoise): luma untouched, noise level measured from the image itself. Replaces the wavelet denoise above
+    // when set (the wavelet fields are then ignored); chromaMerged = the render input is a multiframe merge.
+    bool chromaDenoise = false;
+    bool chromaMerged = false;
     // 1A multiframe sensor-clip OR evidence. Set by MfsrCaptureJob when
     // the reference RAW sensor bits were ORed into the clip mask; used only
     // for accurate logging/diagnostics (behavior already baked into the mask).
@@ -99,6 +122,13 @@ struct RenderedStillContext {
     rawrcam::tonemap_integration::ColorRenderProfile colorRenderProfile =
         rawrcam::tonemap_integration::ColorRenderProfile::RawrBase;
     std::string importedLutProfileId;
+    std::optional<tonemap_integration::LookSpec> look;  // Settings > Experimental > Look Engine; null: off
+    /** The look as it renders: with the camera profile's own tone curve for the Profile curve tonemap. */
+    std::optional<tonemap_integration::LookSpec> effectiveLook() const {
+        auto out = look;
+        if (out && dcpProfile) out->profileToneCurve = dcpProfile->toneCurve;
+        return out;
+    }
     uint32_t fccSteps = 1;
     bool diagnosticsEnabled = false;
     std::array<uint32_t, 4> diagnosticRoi{};  // Zero extent means full-frame dump.
@@ -143,6 +173,17 @@ struct RenderedStillContext {
     bool hasGainmapCst = false;
 };
 
+// The Inpaint Opposed SDR tone tap is read only by the Existing render
+// transform's tone input and by film. DCP edits that copy too, but only for
+// those readers. Without them the post-demosaic stage skips the tap, and DCP
+// (seeing one image) skips its second pass.
+inline bool sdrToneTapUnused(const RenderedStillContext& rendered) noexcept {
+    if (rendered.filmEnabled) return false;
+    tonemap::TonemapParams params = rendered.tonemapParams;
+    tonemap_integration::applyRenderProfile(rendered.colorRenderProfile, params);
+    return params.renderTransform != tonemap::RenderTransform::Existing;
+}
+
 struct RenderedStillCompletion {
     std::optional<color::GainMapFitResult> fittedGainMap;
     uint64_t requestId = 0;
@@ -163,6 +204,8 @@ struct RenderedStillCompletion {
     double highlightReconstructionMs = 0.0;
     double refinementMs = 0.0;
     double tonemapMs = 0.0;
+    // The look engine's Local tone + Dehaze dispatches (timestamps 12->13); 0 without the look engine.
+    double lookStageMs = 0.0;
     // Profiled wavelet denoise dispatch (timestamps 10->11) when enabled.
     double denoiseMs = 0.0;
     // GPU gain map dispatch (timestamps 8->9) when ultraHdrEnabled.

@@ -77,7 +77,9 @@ internal fun FilmStrip(
     open: Boolean = true,
     onCloseSheet: (() -> Unit)? = null,
     /** Rawr 17U fork: a Rawr photo's film look picked from the PRESETS tab; null hides "+ FROM PHOTO". */
-    onImportPhotoLook: ((String, com.rawr.camera.settings.model.FilmSimLook) -> Unit)? = null
+    onImportPhotoLook: ((String, com.rawr.camera.settings.model.FilmSimLook) -> Unit)? = null,
+    /** Rawr 17U fork: the LOOKS chip of the film sheet (look engine on, #230); null hides it. */
+    onLooks: (() -> Unit)? = null
 ) {
     // Rawr 17U fork: film on opens the film sheet straight away (✕ goes back to FILM and PARAMS).
     var mode by remember { mutableStateOf(FilmStripMode.Profiles) }
@@ -184,7 +186,8 @@ internal fun FilmStrip(
                                     )
                                 },
                                 onAllParams = { mode = FilmStripMode.Config },
-                                onImportPhoto = if (onImportPhotoLook != null) importPhoto else null
+                                onImportPhoto = if (onImportPhotoLook != null) importPhoto else null,
+                                onLooks = onLooks
                             )
                         }
                     }
@@ -231,7 +234,8 @@ internal fun FilmStrip(
                             )
                         },
                         onAllParams = { mode = FilmStripMode.Config },
-                        onImportPhoto = if (onImportPhotoLook != null) importPhoto else null
+                        onImportPhoto = if (onImportPhotoLook != null) importPhoto else null,
+                        onLooks = onLooks
                     )
                 }
                 FilmStripMode.Quick -> {
@@ -417,7 +421,9 @@ internal fun FilmQuickCard(
                         when (entry) {
                             is FilmQuickEntry.Flag -> {
                                 val flag = quick.flags[entry.key]
-                                if (flag == null) Box(Modifier.width(cell)) else FilmFlagItem(
+                                if (flag == null || (FilmVideoLimits.video && entry.key == "PrintDiffusionEnabled")) {
+                                    Box(Modifier.width(cell))
+                                } else FilmFlagItem(
                                     key = "quick_" + entry.key,
                                     shortLabel = entry.label,
                                     enabled = flag.enabled,

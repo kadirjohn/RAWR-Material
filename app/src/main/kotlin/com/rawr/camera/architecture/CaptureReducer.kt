@@ -46,10 +46,16 @@ object CaptureReducer {
             }
         }
 
+        is SetOutputFormat -> {
+            // A DNG-only lens shows DNG; the saved choice returns on other lenses.
+            if (state.capabilities.dngOnly) state else state.copy(dngEnabled = action.format.dng, jpegEnabled = action.format.jpeg)
+        }
+
         ToggleMonitorPanel -> {
             state.copy(
                 monitorPanelOpen = !state.monitorPanelOpen,
                 whiteBalancePanelOpen = false,
+                aspectPanelOpen = false,
                 focus = state.focus.copy(selectorOpen = false)
             )
         }
@@ -58,6 +64,16 @@ object CaptureReducer {
             state.copy(
                 whiteBalancePanelOpen = !state.whiteBalancePanelOpen,
                 monitorPanelOpen = false,
+                aspectPanelOpen = false,
+                focus = state.focus.copy(selectorOpen = false)
+            )
+        }
+
+        ToggleAspectPanel -> {
+            state.copy(
+                aspectPanelOpen = !state.aspectPanelOpen,
+                monitorPanelOpen = false,
+                whiteBalancePanelOpen = false,
                 focus = state.focus.copy(selectorOpen = false)
             )
         }
@@ -72,7 +88,7 @@ object CaptureReducer {
         }
 
         CloseTopBarPanels -> {
-            state.copy(monitorPanelOpen = false, whiteBalancePanelOpen = false)
+            state.copy(monitorPanelOpen = false, whiteBalancePanelOpen = false, aspectPanelOpen = false)
         }
 
         is SetControlSurfaceStyle -> {
@@ -90,6 +106,8 @@ object CaptureReducer {
         is SetCaptureLayout -> {
             state.copy(captureLayout = action.layout)
         }
+
+        is SetCaptureGrid -> state.copy(grid = action.mode)
 
         is SetCaptureMode -> {
             if (action.mode == state.captureMode) {
@@ -112,6 +130,9 @@ object CaptureReducer {
             com.rawr.camera.model.TeleOpticalZoom.MIN_MM, com.rawr.camera.model.TeleOpticalZoom.MAX_MM))
         is SetVideoAspect -> if (state.captureMode == CaptureMode.Video) state.copy(videoAspect = action.value) else state
         ToggleVideoLog -> if (state.captureMode == CaptureMode.Video) state.copy(videoLogEnabled = !state.videoLogEnabled) else state
+
+        is SetVideoResolution -> state.copy(videoResolution = action.value)
+        is SetVideoFps -> if (action.fps in state.videoFpsChoices()) state.copy(videoFps = action.fps) else state
 
         CycleVideoFps -> {
             // Rawr 17U fork: only the rates the lens runs (CameraCapabilities.videoFpsMax), from the one shown.
@@ -211,6 +232,7 @@ object CaptureReducer {
                     }
             )
         }
+        is SetWaveformMode -> state.copy(waveformMode = action.mode)
 
         is ToggleScopeExpanded -> {
             if (action.scope in state.activeScopes) {
@@ -224,7 +246,8 @@ object CaptureReducer {
             state.copy(
                 focus = state.focus.copy(selectorOpen = true),
                 monitorPanelOpen = false,
-                whiteBalancePanelOpen = false
+                whiteBalancePanelOpen = false,
+                aspectPanelOpen = false
             )
         }
 

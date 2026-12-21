@@ -26,8 +26,8 @@ bool setSurface(EngineHandle h, JNIEnv* env, jobject surface, int rotation) noex
     return h && engine(h)->setSurface(env, surface, rotation);
 }
 bool setVideoSurface(EngineHandle h, JNIEnv* env, jobject surface, uint32_t width, uint32_t height,
-                     uint32_t bitDepth) noexcept {
-    return h && engine(h)->setVideoSurface(env, surface, width, height, bitDepth);
+                     uint32_t bitDepth, uint32_t fps) noexcept {
+    return h && engine(h)->setVideoSurface(env, surface, width, height, bitDepth, fps);
 }
 void requestVideoPrewarm(EngineHandle h, uint32_t width, uint32_t height, uint32_t bitDepth) noexcept {
     if (h) engine(h)->requestVideoPrewarm(width, height, bitDepth);
@@ -39,7 +39,14 @@ void setVideoPreviewCropOut(EngineHandle h, uint32_t width, uint32_t height, uin
                             uint32_t aspectDen, bool halve) noexcept {
     if (h) engine(h)->setVideoPreviewCropOut(width, height, aspectNum, aspectDen, halve);
 }
+void setVideoStabCrop(EngineHandle h, uint32_t sixtyFourths) noexcept {
+    if (h) engine(h)->setVideoStabCrop(sixtyFourths);
+}
 std::string videoStats(EngineHandle h) { return h ? engine(h)->videoStats() : std::string("{}"); }
+void setNightProbeActive(EngineHandle h, bool on) {
+    if (h) engine(h)->setNightProbeActive(on);
+}
+std::string nightProbe(EngineHandle h) { return h ? engine(h)->nightProbe() : std::string("{\"valid\":false}"); }
 void setVideoImageSettings(EngineHandle h, const rawrcam::video::VideoProcessingConfig& config) noexcept {
     if (h) engine(h)->setVideoImageSettings(config);
 }
@@ -114,10 +121,11 @@ void setPersistentDiagnosticsEnabled(EngineHandle h, bool v) noexcept {
 void setPersistZslRingEnabled(EngineHandle h, bool v) noexcept {
     if (h) engine(h)->setPersistZslRingEnabled(v);
 }
-uint32_t prepareExperimentalMultiframe(EngineHandle h, uint32_t maxFrames, uint32_t longFrames, bool rextureLongFrame) noexcept {
+uint32_t prepareExperimentalMultiframe(EngineHandle h, uint32_t maxFrames, uint32_t longFrames, bool rextureLongFrame,
+                                       bool quadMerge) noexcept {
     if (!h) return 0u;
     try {
-        return engine(h)->prepareExperimentalMultiframe(maxFrames, longFrames, rextureLongFrame);
+        return engine(h)->prepareExperimentalMultiframe(maxFrames, longFrames, rextureLongFrame, quadMerge);
     } catch (const std::exception& e) {
         LOGE("MULTIFRAME_PREPARATION_FAILED error=%s", e.what());
         return UINT32_MAX;
@@ -354,9 +362,20 @@ void setQuickToneNativeValue(EngineHandle h, int target, float v) noexcept {
 void setColorRenderProfile(EngineHandle h, uint32_t v, std::string importedProfileId) noexcept {
     if (h) engine(h)->setColorRenderProfile(v, std::move(importedProfileId));
 }
+void setLookEngineEnabled(EngineHandle h, bool v) noexcept {
+    if (h) engine(h)->setLookEngineEnabled(v);
+}
 void setTonemapParameters(EngineHandle h, float a, float b, float c, float d, float e, float f, float g, float i,
                           float j) noexcept {
     if (h) engine(h)->setTonemapParameters(a, b, c, d, e, f, g, i, j);
+}
+void setLook(EngineHandle h, rawrcam::tonemap_integration::LookSpec spec) noexcept {
+    if (!h) return;
+    try {
+        engine(h)->setLook(std::move(spec));
+    } catch (const std::exception& e) {
+        LOGW("setLook failed: %s", e.what());
+    }
 }
 void setAgxParameters(EngineHandle h, const float* values) noexcept {
     if (h) engine(h)->setAgxParameters(values);

@@ -14,12 +14,16 @@ import com.rawr.camera.architecture.SetOrientation
 import com.rawr.camera.integration.RawPreviewCoordinator
 import com.rawr.camera.model.FilmSimQuickState
 import com.rawr.camera.model.RenderProfileQuickState
+import com.rawr.camera.model.controlProjection
 import com.rawr.camera.model.liveTelemetryProjection
 import com.rawr.camera.model.effectiveVideoFps
 import com.rawr.camera.model.monitorProjection
 import com.rawr.camera.model.uiTreeProjection
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import com.rawr.camera.ui.controls.VideoControlState
+import com.rawr.camera.ui.viewfinder.ExposureMonitor
+import com.rawr.camera.ui.viewfinder.FaceBoxes
 
 @Composable
 fun CaptureRoute(
@@ -33,6 +37,7 @@ fun CaptureRoute(
     onOpenRenderer: () -> Unit,
     onOpenFilmSimSettings: () -> Unit,
     onOpenMultiframeSettings: () -> Unit = {},
+    onOpenRextone: () -> Unit = {},
     onOpenLensSettings: (String) -> Unit = {},
     filmQuick: FilmSimQuickState? = null,
     onFilmEvent: (CaptureFilmEvent) -> Unit,
@@ -43,10 +48,16 @@ fun CaptureRoute(
     /** Rear light sensor readings for the light meter; null = not available. */
     auxSensors: kotlinx.coroutines.flow.StateFlow<com.rawr.camera.integration.AuxSensorReading?>? = null
 ) {
-    val controlFlow = androidx.compose.runtime.remember(controller) {
-        controller.state.map { it.uiTreeProjection() }.distinctUntilChanged()
+    // Rawr 17U fork: Original (Ed's screen, #193) reads live readouts from LocalLiveReadouts; Classic, Studio
+    // and Minimal isolate 120 Hz telemetry through uiTreeProjection() + LocalLiveTelemetrySource.
+    val edUi = DockLayout.edUi
+    val controlFlow = androidx.compose.runtime.remember(controller, edUi) {
+        controller.state.map { if (edUi) it.controlProjection().withoutLiveReadouts() else it.uiTreeProjection() }
+            .distinctUntilChanged()
     }
-    val initialControls = androidx.compose.runtime.remember(controller) { controller.state.value.uiTreeProjection() }
+    val initialControls = androidx.compose.runtime.remember(controller, edUi) {
+        controller.state.value.let { if (edUi) it.controlProjection().withoutLiveReadouts() else it.uiTreeProjection() }
+    }
     val state by controlFlow.collectAsStateWithLifecycle(initialControls)
     val liveTelemetrySource = androidx.compose.runtime.remember(controller) {
         CaptureLiveTelemetrySource(
@@ -54,6 +65,11 @@ fun CaptureRoute(
             current = { controller.state.value.liveTelemetryProjection() }
         )
     }
+    // Read only by the controls that show them (Original / Ed's screen), so a camera result does not recompose the screen.
+    val liveFlow = androidx.compose.runtime.remember(controller) {
+        controller.state.map { it.liveReadouts() }.distinctUntilChanged()
+    }
+    val live = liveFlow.collectAsStateWithLifecycle(controller.state.value.liveReadouts())
     val monitor: @Composable () -> Unit = androidx.compose.runtime.remember(controller) {
         {
             val monitorFlow = androidx.compose.runtime.remember(controller) {
@@ -61,7 +77,8 @@ fun CaptureRoute(
             }
             val initialMonitor = androidx.compose.runtime.remember(controller) { controller.state.value.monitorProjection() }
             val readouts by monitorFlow.collectAsStateWithLifecycle(initialMonitor)
-            ExposureMonitor(readouts)
+            // Rawr 17U fork: Original (Ed's screen) takes his monitor; Classic, Studio and Minimal this fork's.
+            if (DockLayout.edUi) ExposureMonitor(readouts) else com.rawr.camera.ui.ExposureMonitor(readouts)
         }
     }
     var deviceRotationDegrees by androidx.compose.runtime.remember {
@@ -89,7 +106,7 @@ fun CaptureRoute(
                 }
                 val initialFaces = androidx.compose.runtime.remember(controller) { controller.state.value.faceDetections }
                 val faces by faceFlow.collectAsStateWithLifecycle(initialFaces)
-                FaceBoxes(faces)
+                if (DockLayout.edUi) FaceBoxes(faces) else com.rawr.camera.ui.FaceBoxes(faces)
             },
             onScopePresentation = { scopes ->
                 val types = IntArray(3)
@@ -124,7 +141,8 @@ fun CaptureRoute(
     )
     androidx.compose.runtime.CompositionLocalProvider(
         LocalAuxSensors provides auxSensors,
-        LocalLiveTelemetrySource provides liveTelemetrySource
+        LocalLiveTelemetrySource provides liveTelemetrySource,
+        LocalLiveReadouts provides live
     ) {
         CaptureScreen(
             state = state,
@@ -139,6 +157,7 @@ fun CaptureRoute(
             onOpenRenderer = onOpenRenderer,
             onOpenFilmSimSettings = onOpenFilmSimSettings,
             onOpenMultiframeSettings = onOpenMultiframeSettings,
+            onOpenRextone = onOpenRextone,
             onOpenLensSettings = onOpenLensSettings,
             filmQuick = filmQuick,
             onFilmEvent = onFilmEvent,

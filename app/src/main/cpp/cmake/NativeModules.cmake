@@ -63,6 +63,8 @@ rawrcam_module(tonemap
   SOURCES
     tonemap/ColorRenderProfile.cpp
     tonemap/ImportedLutProfileStore.cpp
+    tonemap/LookEngineSync.cpp
+    tonemap/LookSpec.cpp
 )
 
 rawrcam_module(diagnostics_logging
@@ -98,6 +100,7 @@ rawrcam_module(develop
   SOURCES
     develop/SharedHighlightRuntime.cpp
     develop/HotPixelConceal.cpp
+    develop/HotPixelMemory.cpp
     develop/DevelopContextBuilder.cpp
     develop/demosaic/AmazeStillProcessor.cpp
     develop/demosaic/RcdStillProcessor.cpp
@@ -107,6 +110,7 @@ rawrcam_module(develop
     develop/render/RenderResources.cpp
     develop/render/GainMapFitStage.cpp
     develop/render/DcpRenderStage.cpp
+    develop/render/DynamicRangeStage.cpp
     develop/render/RenderCommandSession.cpp
     develop/render/StillRenderSequence.cpp
     develop/render/FilmRenderStage.cpp
@@ -183,7 +187,10 @@ rawrcam_module(video
   SOURCES
     video/VideoOutput.cpp
     video/VideoPip.cpp
+    video/VideoFilmScale.cpp
     video/VideoFastPath.cpp
+    video/VideoLookahead.cpp
+    video/ImageMotion.cpp
     video/VideoProcessingResources.cpp
     video/VideoRecorder.cpp
     video/VideoSession.cpp
@@ -195,6 +202,9 @@ rawrcam_module(video
     video/Mp4MetadataPatcher.cpp
     video/HevcLogMetadata.cpp
 )
+# The image-motion tracker's CPU loops (corners, Lucas-Kanade) must stay optimized in device Debug builds: at -O0
+# it took ~185 ms a frame on the 17U against 7 ms optimized on a PC.
+set_source_files_properties(video/ImageMotion.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 
 rawrcam_module(renderer
   DIRECTORY renderer
@@ -223,6 +233,11 @@ rawrcam_module(capture
     capture/single/SingleFrameCaptureDevelop.cpp
     capture/single/SingleFrameCaptureOutputs.cpp
     capture/single/SingleFrameCaptureContextBuilder.cpp
+    capture/single/TrailsSession.cpp
+    capture/single/CombineMath.cpp
+    capture/single/CombineSession.cpp
+    capture/single/AutoTrigger.cpp
+    capture/single/AutoTriggerDetector.cpp
     capture/multiframe/MultiframeDescription.cpp
     capture/multiframe/mfsr/MfsrCaptureService.cpp
     capture/multiframe/mfsr/MfsrCaptureJob.cpp

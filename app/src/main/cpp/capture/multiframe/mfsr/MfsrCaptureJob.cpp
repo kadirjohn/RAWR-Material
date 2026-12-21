@@ -1,5 +1,6 @@
 #include "capture/multiframe/mfsr/MfsrCaptureJob.h"
 #include "diagnostics/timing/CaptureStageTimer.h"
+#include "capture/multiframe/MultiframeReadbackPolicy.h"
 
 #include <android/log.h>
 #include <sys/system_properties.h>
@@ -12,6 +13,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iomanip>
 #include <optional>
 #include <sstream>
@@ -19,19 +22,24 @@
 #include <thread>
 #include <utility>
 
+#include <rawr/astro_stack/AstroStack.h>
 #include "capture/multiframe/BracketExposure.h"
 #include "capture/multiframe/MergeArenaEstimate.h"
 #include "capture/multiframe/MergedEdgeCrop.h"
 #include "capture/multiframe/MultiframeDescription.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
+#include "capture/multiframe/RawBurstUpload.h"
 #include "capture/multiframe/RzslCaptureWriter.h"
 #include "capture/multiframe/StripMerge.h"
 #include "capture/multiframe/mfsr/MergeProcessor.h"
 #include "capture/persistence/CaptureJob.h"
+#include "tonemap/ColorRenderProfile.h"
 #include "capture/persistence/FrameRecipe.h"
 #include "capture/persistence/ProcessingRecipe.h"
 #include "capture/single/SingleFrameCaptureContextBuilder.h"
 #include "capture/single/SingleFrameCaptureDevelop.h"
+#include "capture/single/SingleFrameCaptureOutputs.h"
+#include "capture/single/StillCfaRemosaic.h"
 #include "capture/single/StillEdgeCrop.h"
 #include "color/ColorMath.h"
 #include "color/FilmExposure.h"
@@ -63,6 +71,34 @@
 
 namespace rawrcam::capture::multiframe {
 namespace {
+// The frame was lit by the flash strobe (FIRED / PARTIAL); the torch is not a flash.
+bool flashStrobeFired(const metadata::FrameMetadataSnapshot& m) {
+    return (m.flashState == 3 /* FIRED */ || m.flashState == 4 /* PARTIAL */) && m.flashMode != 2 /* TORCH */;
+}
+// Largest frame whose demosaic workspace is allocated during the merge (beside the merge arena): 12 MP-class sizes.
+constexpr std::uint64_t kDemosaicPrewarmWorkspacePixels = 16'000'000u;
+// The journal is written beside the merge and the outputs wait for it, so it is not part of the stage sum above.
+std::string formatDemosaicPrewarm(double ms) {
+    if (ms < 0.0) return {};
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << "- JPEG demosaic engine built during the merge: " << ms
+        << " ms (not in the total)\n";
+    return out.str();
+}
+std::string formatLoadSummary(const FrozenBurst& burst) { return burst.loadSummary ? burst.loadSummary() : std::string(); }
+std::string formatJournalTimings(const std::function<JournalTimings()>& source) {
+    if (!source) return {};
+    const JournalTimings t = source();
+    if (!t.valid) return {};
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << "- Journal (RAW frames saved beside the merge): " << t.totalMs << " ms";
+    if (t.gpuReadback)
+        out << " (GPU readback " << t.readbackMs << " ms, " << (t.cachedReadback ? "cached" : "uncached")
+            << " memory; not in the total)\n";
+    else
+        out << " (not in the total)\n";
+    return out.str();
+}
 constexpr const char* kTag = "RawrCamNative";
 // Whole-frame merge window. The arena is laid out for the window, so this
 // threshold bounds the per-window arena (~3.40 GiB HDR+ / ~3.4 GiB Rexture at
@@ -187,16 +223,25 @@ void MfsrCaptureJob::runStages(Published& published) {
             }
         }
     }
-    const auto strips = job && job->setRowWindow
+    // Rawr 17U fork: LONG mode (Smooth / Light trails), from apos-fandango's rawr-xiaomi14u. His CPU stacker
+    // (native/astro_stack) reads the journal itself: no GPU merge, no strips. 1 average (tripod), 2 lighten (light
+    // trails), 3 average with each frame aligned to the middle one (handheld).
+    const bool stacker = isStackerMerge(work->tuning.mergeAlgorithm) && job && job->readRows;
+    const int motionCombine = work->tuning.mergeAlgorithm == kMergeAlgorithmMotionAverage   ? 1
+                              : work->tuning.mergeAlgorithm == kMergeAlgorithmMotionLighten ? 2
+                              : work->tuning.mergeAlgorithm == kMergeAlgorithmMotionAligned ? 3
+                                                                                            : 0;
+    const auto strips = job && job->setRowWindow && !stacker
                             ? stripWindows(ctx.rawWidth, ctx.rawHeight, stripPixels, 256, 128,
-                                           /*balanced=*/std::strcmp(stripReason, "memory") == 0)
+                                           /*balanced=*/std::strcmp(stripReason, "memory") == 0,
+                                           /*rowAlign=*/work->tuning.quadMerge ? 4u : 2u)
                             : std::vector<StripWindow>{};
     const bool stripMode = strips.size() > 1;
-    const bool jpegRequested = work->jpegRequested && !stripMode;
+    const bool jpegRequested = work->jpegRequested && !stripMode && !stacker;
     // A frame split only to fit memory (<= 56 MP) still gets its JPEG: the stitched CFA is on the CPU at full size and
     // develops like a single still once the arena is released. Larger frames (vivo 200 MP) stay DNG-only.
     const bool stripJpeg =
-        stripMode && work->jpegRequested && std::uint64_t(ctx.rawWidth) * ctx.rawHeight <= kStripMergePixels;
+        (stripMode || stacker) && work->jpegRequested && std::uint64_t(ctx.rawWidth) * ctx.rawHeight <= kStripMergePixels;
     bool stripJpegPublished = !stripJpeg;
     // Rexture JPEG from its own RGB (setting "JPEG demosaic: Rexture native"); the DNG is the mosaic either way.
     const bool nativeRgb = work->tuning.mergeAlgorithm == kMergeAlgorithmRexture && jpegRequested &&
@@ -235,6 +280,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                             : isExposureBracketed(job->metadata) ? bracketLiftEv(job->metadata, job->referenceIndex)
                                                                  : 0.0f;
     const float liftEv = headroomCapture ? 0.0f : dngLiftEv;
+    // Quad merge (FrozenBurst::quadMerge): the journal holds the corrected quad frames, merged as they are; the
+    // reference remosaiced to Bayer (quadMergeBayerBase) is the merge's base view and the base DNG.
+    const bool quadMerge = tuning.quadMerge != 0;
+    std::shared_ptr<std::vector<std::uint8_t>> quadBase;
     auto frozenTonemap = work->frozenTonemap;
     frozenTonemap.exposureEV += liftEv;
     if (liftEv > 0.0f) {
@@ -254,6 +303,11 @@ void MfsrCaptureJob::runStages(Published& published) {
         LOGI("MULTIFRAME_BRACKET lift=%.2fEV render=%.2fEV reference=%u capture=%u", dngLiftEv, liftEv,
              job->referenceIndex, tuning.bracketCapture);
     }
+    mergedJpeg.output.outputGamut = rawrcam::tonemap_integration::applyDisplayP3Output(
+                                        mergedJpeg.output.outputGamut == rawrcam::encoding::jpeg::OutputGamut::DisplayP3,
+                                        work->filmEnabled, frozenTonemap)
+                                        ? rawrcam::encoding::jpeg::OutputGamut::DisplayP3
+                                        : rawrcam::encoding::jpeg::OutputGamut::SRgb;
     const auto baseFrameMode = work->baseFrameMode;
     const auto sharpnessScores = work->sharpnessScores;
     const double sharpnessMs = work->sharpnessMs;
@@ -311,6 +365,7 @@ void MfsrCaptureJob::runStages(Published& published) {
     outputInfo.dualLabel = "n/a";
     outputInfo.fccSteps = mergedJpeg.develop.fccSteps;
     outputInfo.captureSharpenIterations = mergedJpeg.develop.captureSharpenIterations;
+    outputInfo.captureSharpenFineDetail = mergedJpeg.develop.captureSharpenFineDetail;
     outputInfo.lscEnabled = mergedJpeg.develop.lensShadingCorrectionEnabled;
     outputInfo.highlightReconstructionEnabled = mergedJpeg.develop.highlightReconstructionEnabled;
     outputInfo.highlightMethodLabel =
@@ -319,7 +374,9 @@ void MfsrCaptureJob::runStages(Published& published) {
     outputInfo.subsampling = rawrcam::encoding::jpeg::subsamplingLabel(mergedJpeg.output.subsampling);
     outputInfo.colorProfile = mergedJpeg.output.rendererDisplayName;
     const TonemapUiValues toneUi =
-        rawrcam::encoding::jpeg::toneParametersFrom(frozenTonemap, mergedJpeg.develop.colorRenderProfile);
+        rawrcam::encoding::jpeg::toneParametersFrom(frozenTonemap, mergedJpeg.develop.colorRenderProfile,
+                                                    mergedJpeg.develop.lookDescription,
+                                                    mergedJpeg.develop.lookDescriptionFilm);
     MultiframeStageTimings mfStages{};
     mfStages.sharpnessMs = sharpnessMs;
     mfStages.baseSelectMs = work->baseSelectMs;
@@ -385,6 +442,12 @@ void MfsrCaptureJob::runStages(Published& published) {
         captured->sourceRowStrideBytes = static_cast<int32_t>(packed.rowStrideBytes);
         captured->sourcePixelStrideBytes = static_cast<int32_t>(sizeof(std::uint16_t));
         captured->metadata = job->referenceMetadata;
+        // LONG (from apos-fandango's rawr-xiaomi14u): the EXIF exposure time is the time the frames cover (editors and
+        // galleries show e.g. "5 s"), not one frame's shutter; short daylight frames come one per 1/30 s at least.
+        if (stacker && !job->frames.empty()) {
+            const std::int64_t frameNs = std::max<std::int64_t>(job->referenceMetadata.exposureTimeNs, 33'333'333);
+            captured->metadata.exposureTimeNs = frameNs * static_cast<std::int64_t>(job->frames.size());
+        }
         captured->colorState = job->referenceColor;
         captured->raw16 = std::move(packed.pixels);
         // Padded raw edges (lens profile image.cropEdges) leave the base,
@@ -450,27 +513,71 @@ void MfsrCaptureJob::runStages(Published& published) {
         }
     };
     MultiframeOutputAdapter outputAdapter;
+    outputAdapter.setPreferCachedReadback(multiframeCopyFixes());
+    // The JPEG's demosaicer, per capture. Configured before the merge so its GPU pipelines are built on another thread
+    // while the merge runs (CPU work beside GPU work); frame-sized workspaces too where they fit (see below).
+    std::optional<develop::demosaic::amaze::AmazeStillProcessor> mergedAmazeSlot;
+    std::optional<develop::demosaic::dual::DualStillProcessor> mergedDualSlot;
+    std::optional<develop::demosaic::rcd::RcdStillProcessor> mergedRcdSlot;
+    std::future<double> demosaicPrewarm;  // its wall time, or < 0 when it failed (the demosaic then builds as before)
+    double demosaicPrewarmMs = -1.0;
+    const auto joinDemosaicPrewarm = [&] {
+        if (!demosaicPrewarm.valid()) return;
+        demosaicPrewarmMs = demosaicPrewarm.get();
+    };
     bool outputAdapterReady = false;
     // The base DNG is published like every output, only once the journal is durable. The journal is written while the
     // merge runs, so the base writer starts after the merge (or on the way out when the merge fails) instead of holding
     // the merge back until the journal is in.
     std::function<void()> startBaseDng;
+    // The base frame's bytes are in the journal (the live journal wrote them from this very GPU image; a reloaded
+    // burst uploaded its reference from that file): read them there once the journal is durable instead of a
+    // GPU readback (a reloaded burst's would be an upload and readback of the same file bytes). The GPU readback
+    // stays the fallback while the base image is still resident.
+    auto readBaseOnGpu = [&]() {
+        MultiframeOutputAdapter baseAdapter;
+        baseAdapter.setPreferCachedReadback(multiframeCopyFixes());
+        baseAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(), queueSubmit,
+                               ctx.rawWidth, ctx.rawHeight);
+        return baseAdapter.readBase(job->frames[job->referenceIndex].raw.image);
+    };
     if (baseRequested) try {
-            outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
-                                     queueSubmit, ctx.rawWidth, ctx.rawHeight);
-            outputAdapterReady = true;
-            const auto baseReadBegin = std::chrono::steady_clock::now();
-            auto basePacked = outputAdapter.readBase(job->frames[job->referenceIndex].raw.image);
-            baseReadMs = wallMs(baseReadBegin);
-            outputAdapter.reset();
-            outputAdapterReady = false;
-            auto baseFrame = makeCaptured(std::move(basePacked));
+            const bool baseFromJournal = quadMerge || (multiframeCopyFixes() && static_cast<bool>(job->readJournalFrame));
+            std::shared_ptr<rawrcam::imaging::RawSnapshot> baseFrame;
+            if (!baseFromJournal) {
+                const auto baseReadBegin = std::chrono::steady_clock::now();
+                baseFrame = makeCaptured(readBaseOnGpu());
+                baseReadMs = wallMs(baseReadBegin);
+            }
             baseDng.imageDescription = std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe base frame\n";
             auto context = std::make_shared<rawrcam::encoding::dng::DngCaptureContext>(std::move(baseDng));
-            rawrcam::capture::persistence::attachFrameRecipes(*context, *baseFrame);
-            startBaseDng = [&, baseFrame, context] {
+            startBaseDng = [&, baseFrame, context]() mutable {
                 if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
                 try {
+                    if (!baseFrame) {
+                        const auto baseReadBegin = std::chrono::steady_clock::now();
+                        rawr::raw_multiframe_output::PackedRaw16 packed{};
+                        packed.width = ctx.rawWidth;
+                        packed.height = ctx.rawHeight;
+                        packed.rowStrideBytes = ctx.rawWidth * static_cast<std::uint32_t>(sizeof(std::uint16_t));
+                        if (quadMerge) {
+                            // The journal's reference is quad: the DNG gets the Bayer base, never that frame.
+                            if (!quadBase) throw std::runtime_error("quad_base_missing");
+                            packed.pixels = std::move(*quadBase);
+                            quadBase.reset();
+                        } else try {
+                            job->readJournalFrame(job->referenceIndex, packed.pixels);
+                            if (packed.pixels.size() != std::size_t(packed.rowStrideBytes) * packed.height)
+                                throw std::runtime_error("journal frame size");
+                        } catch (const std::exception& e) {
+                            if (!job->frames[job->referenceIndex].raw.image) throw;
+                            LOGE("MULTIFRAME_BASE_FROM_JOURNAL_FAILED %s; reading the GPU image", e.what());
+                            packed = readBaseOnGpu();
+                        }
+                        baseFrame = makeCaptured(std::move(packed));
+                        baseReadMs = wallMs(baseReadBegin);
+                    }
+                    rawrcam::capture::persistence::attachFrameRecipes(*context, *baseFrame);
                     baseStarted = baseWriter.start(baseFrame, std::move(*context));
                     if (!baseStarted) {
                         failDng(baseDisplayName, "base_dng_start_rejected");
@@ -546,19 +653,30 @@ void MfsrCaptureJob::runStages(Published& published) {
         rawrcam::capture::applySingleFrameCaptureMetadata(jpegContext.output, *captured);
         jpegContext.output.appliedLensShadingCorrection = jpegContext.develop.lensShadingCorrectionEnabled;
         jpegContext.output.appliedFccSteps = jpegContext.develop.fccSteps;
-        outputInfo.demosaicLabel = "single-frame demosaic on the stitched merge";
-        outputInfo.jpegInput = "stitched strip merge CFA";
+        // The develop's stage timings: without them the TIMINGS Image Processing block reads all zeros.
+        rawrcam::capture::applySingleFrameDevelopTimings(jpegContext.output, *result);
+        outputInfo.demosaicLabel = stacker ? "single-frame demosaic on the long-exposure stack"
+                                           : "single-frame demosaic on the stitched merge";
+        outputInfo.jpegInput = !stacker             ? "stitched strip merge CFA"
+                               : motionCombine == 1 ? "long-exposure stack CFA (Smooth: frames averaged)"
+                               : motionCombine == 2 ? "long-exposure stack CFA (Light trails: brightest moments)"
+                                                    : "long-exposure stack CFA (Smooth handheld: frames aligned, then averaged)";
+        outputInfo.chromaDenoiseLabel = result->context && result->context->chromaDenoise
+                                            ? "chroma (measured per image, merged)"
+                                            : "off";
         {
             const bool filmActual = completed.filmRendered && !jpegContext.output.filmDescription.empty();
             jpegContext.output.imageDescription =
-                buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */) +
+                buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */, flashStrobeFired(job->referenceMetadata)) +
                 buildParametersBlock(tuningView, outputInfo, toneUi, filmActual ? jpegContext.output.filmDescription : "",
                                      filmActual, mergeResult->frameCount, ctx.rawWidth, ctx.rawHeight) +
                 buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                       static_cast<std::uint32_t>(job->frames.size()),
                                       tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
             jpegContext.output.hasMultiframeTimings = mergeResult.has_value();
-            jpegContext.output.multiframeTimingsBlock = formatMultiframeTimings(mfStages, baseFrameMode);
+            jpegContext.output.multiframeTimingsBlock =
+                formatMultiframeTimings(mfStages, baseFrameMode) + formatJournalTimings(work->journalTimings) +
+                formatLoadSummary(*job);
             jpegContext.output.multiframeTotalMs = mfStages.multiframeTotalMs();
             jpegContext.output.mfBaseReadMs = baseReadMs;
             jpegContext.output.mfProjectMs = projectMs;
@@ -599,6 +717,63 @@ void MfsrCaptureJob::runStages(Published& published) {
     };
     try {
         auto& coordinator = ctx.burstCoordinator;
+        // Quad merge: the Bayer base, built once from the journal's reference; each merge (window) gets its rows.
+        std::optional<RawBurstUpload> quadBaseUpload;
+        rawr::zsl_ring::GpuRawImageView quadBaseView{};
+        struct QuadBaseReset {
+            rawr::raw_gpu_pipeline::AndroidBurstCoordinator& coordinator;
+            ~QuadBaseReset() { coordinator.setRextureQuad(false, VK_NULL_HANDLE); }
+        } quadBaseReset{coordinator};  // declared after the upload: the view is cleared before the image goes
+        if (quadMerge) {
+            if (tuning.mergeAlgorithm != kMergeAlgorithmRexture || !job->readJournalFrame ||
+                !job->referenceMetadata.cameraContext)
+                throw std::runtime_error("quad_merge_needs_rexture_journal");
+            if (work->awaitDurable) work->awaitDurable();  // the reference is read from the journal
+            const auto begin = std::chrono::steady_clock::now();
+            auto base = std::make_shared<std::vector<std::uint8_t>>();
+            job->readJournalFrame(job->referenceIndex, *base);
+            if (base->size() != std::size_t(ctx.rawWidth) * ctx.rawHeight * sizeof(std::uint16_t))
+                throw std::runtime_error("quad_base_journal_frame_size");
+            const auto& black = job->referenceMetadata.blackLevelPhysicalRggb;
+            const float blackMean = 0.25f * (black[0] + black[1] + black[2] + black[3]);
+            bool onGpu = false;
+            {
+                std::unique_ptr<BlockRemosaicGpu> gpu;
+                try {
+                    gpu = std::make_unique<BlockRemosaicGpu>(ctx.vulkan, ctx.rawWidth, ctx.rawHeight);
+                } catch (const std::exception& e) {
+                    LOGE("QUAD_MERGE_BASE_GPU_UNAVAILABLE %s", e.what());
+                }
+                onGpu = quadMergeBayerBase(*base, ctx.rawWidth, ctx.rawHeight, *job->referenceMetadata.cameraContext,
+                                           blackMean, gpu.get());
+            }
+            quadBase = std::move(base);
+            quadBaseUpload.emplace().initialize(ctx.vulkan, std::size_t(ctx.rawWidth) *
+                                                      (stripMode ? strips.front().rows : ctx.rawHeight) *
+                                                      sizeof(std::uint16_t));
+            LOGI("QUAD_MERGE_BASE requestId=%llu ref=%u gpu=%d ms=%.1f", static_cast<unsigned long long>(requestId),
+                 job->referenceIndex, onGpu ? 1 : 0, wallMs(begin));
+        }
+        // The Bayer base rows [y0, y0 + rows) as the merge's base view (replacing the previous window's).
+        const auto setQuadBaseRows = [&](std::uint32_t y0, std::uint32_t rows) {
+            if (!quadMerge) return;
+            coordinator.setRextureQuad(false, VK_NULL_HANDLE);
+            if (quadBaseView.image) quadBaseUpload->release(quadBaseView);
+            quadBaseView = {};
+            const std::size_t rowBytes = std::size_t(ctx.rawWidth) * sizeof(std::uint16_t);
+            quadBaseView = quadBaseUpload->addFilled(ctx.vulkan, ctx.queue0Mutex, ctx.rawWidth, rows,
+                                                    job->referenceMetadata.timestampNs, [&](std::uint8_t* dst) {
+                                                        std::memcpy(dst, quadBase->data() + std::size_t(y0) * rowBytes,
+                                                                    std::size_t(rows) * rowBytes);
+                                                    });
+            coordinator.setRextureQuad(true, quadBaseView.view);
+        };
+        // After the last merge: the base image and its staging buffer go before the outputs develop.
+        const auto releaseQuadBase = [&] {
+            coordinator.setRextureQuad(false, VK_NULL_HANDLE);
+            quadBaseView = {};
+            quadBaseUpload.reset();
+        };
         if (stripMode) {
             // Each window: its rows of every frame from the journal, merged and
             // projected like a whole burst, then crossfaded into the full CFA.
@@ -616,6 +791,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                 CAPTURE_DEBUG_LOG("MERGE_STRIP_BEGIN requestId=%llu y0=%u rows=%u frames=%zu algorithm=%u",
                      static_cast<unsigned long long>(requestId), window.y0, window.rows, job->frames.size(), tuning.mergeAlgorithm);
                 job->setRowWindow(window.y0, window.rows);
+                setQuadBaseRows(window.y0, window.rows);
                 auto& stripHot = job->referenceMetadata.hotPixelMap;
                 stripHot.clear();
                 for (std::size_t i = 0; i + 1 < hotPixels.size(); i += 2)
@@ -655,21 +831,126 @@ void MfsrCaptureJob::runStages(Published& published) {
                 total.accumulationMs += t.accumulationMs;
                 total.finalizeMs += t.finalizeMs;
                 total.totalMs += t.totalMs;
+                // Where each strip's wall time went: without these the TIMINGS merge line reads GPU 0.0.
+                total.chunkCount += t.chunkCount;
+                total.chunkWallMs += t.chunkWallMs;
+                total.chunkRecordMs += t.chunkRecordMs;
+                total.chunkSubmitMs += t.chunkSubmitMs;
+                total.chunkWaitMs += t.chunkWaitMs;
+                total.chunkGpuMs += t.chunkGpuMs;
+                total.frameLoadWaitMs += t.frameLoadWaitMs;
                 LOGI("MULTIFRAME_STRIP y0=%u rows=%u write=%u..%u blend=%u mergeMs=%.1f", window.y0, window.rows,
                      window.writeBegin, window.writeEnd, window.blendEnd - window.writeBegin, t.totalMs);
                 mergeResult = std::move(merged);
             }
             job->referenceMetadata.hotPixelMap = hotPixels;
             job->setRowWindow(0, 0);
+            releaseQuadBase();
             mergeResult->timings = total;
             mergeResult->outputExtent = {ctx.rawWidth, ctx.rawHeight};
             stitched = std::move(packed);
             LOGI("MULTIFRAME_STRIPS count=%zu totalMs=%.1f", strips.size(), wallMs(stripsBegin));
+        } else if (stacker) {
+            // Rawr 17U fork: LONG mode, from apos-fandango's rawr-xiaomi14u (MfsrCaptureJob's stacker branch, Motion
+            // only: no stars, no look, no flat).
+            diagnostics::CaptureStageTimer stackTiming("long_stack", requestId);
+            rawr::astro_stack::Config cfg;
+            cfg.width = ctx.rawWidth;
+            cfg.height = ctx.rawHeight;
+            const auto blackByPhase =
+                rawrcam::geometry::reorderRggbByCode(job->referenceMetadata.blackLevelPhysicalRggb, ctx.cfa);
+            for (int i = 0; i < 4; ++i) cfg.black[i] = float(blackByPhase[std::size_t(i)]);
+            cfg.white = float(job->referenceMetadata.effectiveWhiteLevel);
+            // The merged DNG's widened 16-bit codes, as the strip merge writes them.
+            cfg.outputScale = rawr::raw_multiframe_output::sixteenBitCodeScale(job->referenceMetadata.effectiveWhiteLevel);
+            const auto frameCount = static_cast<std::uint32_t>(job->frames.size());
+            cfg.reference = frameCount / 2;  // handheld: the frames are aligned to the middle one
+            cfg.combine = motionCombine;
+            cfg.look = false;
+            cfg.clipSoft = true;  // Smooth: no hard-edged white shapes where moving water clips in some frames
+            auto stacked = rawr::astro_stack::stack(
+                cfg, frameCount,
+                [&](std::uint32_t i, std::uint32_t y0, std::uint32_t rows, std::uint16_t* dst) {
+                    job->readRows(i, y0, rows, dst);
+                },
+                [](const std::string& line) { LOGI("%s", line.c_str()); });
+            rawr::raw_multiframe_output::PackedRaw16 packed;
+            packed.width = ctx.rawWidth;
+            packed.height = ctx.rawHeight;
+            packed.rowStrideBytes = ctx.rawWidth * sizeof(std::uint16_t);
+            packed.pixels.resize(std::size_t(packed.rowStrideBytes) * ctx.rawHeight);
+            std::memcpy(packed.pixels.data(), stacked.cfa.data(), packed.pixels.size());
+            stitched = std::move(packed);
+            rawr::raw_gpu_pipeline::BurstRunResult r{};
+            r.referenceIndex = cfg.reference;
+            r.frameCount = frameCount;
+            r.outputExtent = {ctx.rawWidth, ctx.rawHeight};
+            r.timings.totalMs = stacked.totalMs;
+            mergeResult = std::move(r);
+            LOGI("LONG_STACK requestId=%llu combine=%d frames=%u aligned=%u hot=%u clippedOut=%u readMB=%.0f totalMs=%.0f",
+                 static_cast<unsigned long long>(requestId), motionCombine, frameCount, stacked.alignedFrames,
+                 stacked.hotPixels, stacked.clippedOut, double(stacked.bytesRead) / 1048576.0, stacked.totalMs);
         } else {
+            if (jpegRequested && !nativeRgb && multiframePrewarmDemosaic() && job->referenceMetadata.cameraContext)
+                try {
+                    const auto& camera = *job->referenceMetadata.cameraContext;
+                    const auto geometry = develop::StillDemosaicGeometry::SensorNative;
+                    VkQueue demosaicQueue = useMfQueue ? mfQueue : VK_NULL_HANDLE;
+                    std::mutex* demosaicMutex = useMfQueue ? &ctx.vulkan.mfSubmitMutex() : nullptr;
+                    // Frame-sized workspaces only at 12 MP-class sizes: at 50 MP they would sit beside the merge arena.
+                    const bool workspace = std::uint64_t(ctx.rawWidth) * ctx.rawHeight <= kDemosaicPrewarmWorkspacePixels;
+                    const auto algorithm = mergedJpeg.develop.demosaicAlgorithm;
+                    std::function<void()> build;
+                    if (algorithm == develop::DemosaicAlgorithm::Amaze) {
+                        auto& amaze = mergedAmazeSlot.emplace();
+                        amaze.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
+                                        ctx.rawWidth, ctx.rawHeight, ctx.cfa, geometry, demosaicQueue, demosaicMutex,
+                                        /*externalPackedInput=*/true);
+                        build = [&amaze, workspace] { amaze.prewarm(workspace); };
+                    } else if (!workspace) {
+                        // RCD and Dual keep frame-sized buffers in their pipelines: nothing light to build early.
+                    } else if (algorithm == develop::DemosaicAlgorithm::Rcd) {
+                        auto& rcd = mergedRcdSlot.emplace();
+                        rcd.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
+                                      ctx.rawWidth, ctx.rawHeight, ctx.cfa,
+                                      develop::demosaic::rcd::RcdStillInputMode::SharedHighlightPacked, geometry,
+                                      demosaicQueue, demosaicMutex, /*externalPackedInput=*/true);
+                        build = [&rcd] { rcd.prewarm(); };
+                    } else {
+                        auto& dual = mergedDualSlot.emplace();
+                        dual.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
+                                       ctx.rawWidth, ctx.rawHeight, ctx.cfa, mergedJpeg.develop.dualAutoContrast,
+                                       mergedJpeg.develop.dualContrastPercent,
+                                       mergedJpeg.develop.pipelineDiagnosticsEnabled, geometry, demosaicQueue,
+                                       demosaicMutex, /*externalPackedInput=*/true,
+                                       algorithm == develop::DemosaicAlgorithm::DualAmazeVng4 ? ::dual::Primary::Amaze
+                                                                                              : ::dual::Primary::Rcd);
+                        build = [&dual] { dual.prewarm(); };
+                    }
+                    if (build)
+                        demosaicPrewarm = std::async(std::launch::async, [build = std::move(build)] {
+                            const auto begin = std::chrono::steady_clock::now();
+                            try {
+                                build();
+                            } catch (const std::exception& e) {
+                                LOGE("MULTIFRAME_DEMOSAIC_PREWARM_FAILED %s", e.what());
+                                return -1.0;
+                            }
+                            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin)
+                                .count();
+                        });
+                } catch (const std::exception& e) {
+                    LOGE("MULTIFRAME_DEMOSAIC_PREWARM_SKIPPED %s", e.what());
+                    mergedAmazeSlot.reset();
+                    mergedRcdSlot.reset();
+                    mergedDualSlot.reset();
+                }
             diagnostics::CaptureStageTimer mergeTiming("merge_whole_compute_and_load", requestId);
+            setQuadBaseRows(0, ctx.rawHeight);
             mergeResult = MergeProcessor::run(ctx.vulkan, coordinator, *job, ctx.rawWidth, ctx.rawHeight, ctx.cfa,
                                               job->referenceColor.baselineWbRggb, tuning, dumpRzslRequested, queueSubmit,
                                               mergeSubmit);
+            releaseQuadBase();
         }
         if (work->awaitDurable) work->awaitDurable();  // outputs follow: the journal must be durable first
         if (startBaseDng) std::exchange(startBaseDng, {})();
@@ -721,6 +1002,7 @@ void MfsrCaptureJob::runStages(Published& published) {
             mfStages.mergeWallMs = t.totalMs;
             mfStages.mergeGpuMs = t.chunkGpuMs;
             mfStages.mergeWaitMs = t.chunkWaitMs;
+            mfStages.frameLoadWaitMs = t.frameLoadWaitMs;
             mfStages.cpuAlignedFrames = job->cpuAlignedFrames;
             mfStages.gpuAlignedFrames = job->gpuAlignedFrames;
             mfStages.initNote = mergeResult->resourcesReused
@@ -781,8 +1063,11 @@ void MfsrCaptureJob::runStages(Published& published) {
                         persistence::resolvedRecipe(work->frozenTonemap, scaledGain, work->filmEnabled, work->filmLook);
                     LOGI("MULTIFRAME_UNDER_LAYER frames=%u outputScale=-%.2fEV", tuning.underFrames, mergeResult->outputScaleEv);
                 }
-                // HDR+ Quality is an exposure-weighted mean on the raw grid; Rexture (per-pixel weights) has no
-                // closed-form noise, keep the reference profile there.
+                // The merged DNG's NoiseProfile is measured from its own mosaic (every algorithm: the reference frame's
+                // sensor profile describes one frame, and on some devices not even that). Where the mosaic cannot be
+                // measured, HDR+ Quality (an exposure-weighted mean on the raw grid) falls back to the reference profile
+                // scaled by its closed-form noise; Rexture (per-pixel weights) has none and keeps the reference profile.
+                mergedDng.measureNoiseProfile = true;
                 if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size()) {
                     mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(
                         job->metadata, job->referenceIndex, tuning.mergeAlgorithm == kMergeAlgorithmHdrPlusBracketed);
@@ -805,7 +1090,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                                                       ? mergedJpeg.output.filmDescription
                                                       : "";
                     mergedDng.imageDescription =
-                        buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */) +
+                        buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */, flashStrobeFired(job->referenceMetadata)) +
                         buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, work->filmEnabled,
                                              mergeResult->frameCount, mergeResult->outputExtent.width,
                                              mergeResult->outputExtent.height) +
@@ -886,7 +1171,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                 // With a highlight layer (outputScaleEv > 0) the pixels the reference clipped hold real data from the under
                 // frames, so the reference's clip mask would send them through highlight reconstruction: the merged data's own
                 // clip state is right instead (the output is scaled so the under frames' clip point lands at white).
-                if (job->referenceIndex < job->frames.size() &&
+                // Not for a quad merge: its reference is the quad frame, not the merged grid's mosaic.
+                if (!quadMerge && job->referenceIndex < job->frames.size() &&
                     job->frames[job->referenceIndex].raw.view != VK_NULL_HANDLE && !(mergeResult->outputScaleEv > 0.0f)) {
                     sensorClip.refRawView = job->frames[job->referenceIndex].raw.view;
                     sensorClip.refWidth = ctx.rawWidth;
@@ -971,9 +1257,30 @@ void MfsrCaptureJob::runStages(Published& published) {
             develop::rendered::StillImageRenderer localRendered(ctx.filesDir);
             // Per capture, like the single-frame still demosaicers. VNG4 alone
             // has no merged-CFA entry point and falls back to RCD+VNG4.
-            develop::demosaic::amaze::AmazeStillProcessor mergedAmaze;
-            develop::demosaic::dual::DualStillProcessor mergedDual;
-            develop::demosaic::rcd::RcdStillProcessor mergedRcd;
+            // (Possibly configured and prewarmed during the merge; destroyed at the end of this block as before.)
+            joinDemosaicPrewarm();  // the build never runs beside the demosaic itself
+            if (mergeResult && (mergeResult->outputExtent.width != ctx.rawWidth ||
+                                mergeResult->outputExtent.height != ctx.rawHeight)) {
+                // Prewarmed for the raw size; a merge at another size configures its own demosaicer.
+                mergedAmazeSlot.reset();
+                mergedDualSlot.reset();
+                mergedRcdSlot.reset();
+                demosaicPrewarmMs = -1.0;
+            }
+            if (!mergedAmazeSlot) mergedAmazeSlot.emplace();
+            if (!mergedDualSlot) mergedDualSlot.emplace();
+            if (!mergedRcdSlot) mergedRcdSlot.emplace();
+            auto& mergedAmaze = *mergedAmazeSlot;
+            auto& mergedDual = *mergedDualSlot;
+            auto& mergedRcd = *mergedRcdSlot;
+            struct ReleaseDemosaicers {
+                std::function<void()> release;
+                ~ReleaseDemosaicers() { release(); }
+            } releaseDemosaicers{[&] {
+                mergedAmazeSlot.reset();
+                mergedDualSlot.reset();
+                mergedRcdSlot.reset();
+            }};
             develop::rendered::StillImageRenderer& rendered =
                 ctx.persistentEngine ? ctx.renderedStill : localRendered;
             try {
@@ -985,6 +1292,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     camera.geometry.sensorOrientationDegrees, mergedJpeg.output.deviceRotationDegrees);
                 mergedJpeg.output.exifOrientation = turns == 1u ? 6u : (turns == 2u ? 3u : (turns == 3u ? 8u : 1u));
                 mergedJpeg.output.exposureTimeNs = job->referenceMetadata.exposureTimeNs;
+                if (job->referenceMetadata.flashState >= 0)
+                    mergedJpeg.output.exifFlash = flashStrobeFired(job->referenceMetadata) ? 1 : 0;
                 mergedJpeg.output.sensitivity = job->referenceMetadata.sensitivity;
                 mergedJpeg.output.aperture = job->referenceMetadata.aperture;
                 mergedJpeg.output.focalLengthMm = job->referenceMetadata.focalLengthMm;
@@ -992,6 +1301,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     camera.geometry.activeArray, job->referenceMetadata.scalerCropRegion);
                 mergedJpeg.output.captureSensorSizeMm = camera.sensorPhysicalSizeMm;
                 mergedJpeg.output.captureLensFacing = camera.lensFacing;
+                mergedJpeg.output.captureLensId = camera.lensId;
                 const auto widestAperture = rawrcam::encoding::widestLensAperture(camera.availableApertures);
                 mergedJpeg.output.captureLensOptics =
                     rawrcam::encoding::lensIdentityOptics(camera.availableFocalLengthsMm, widestAperture);
@@ -1034,7 +1344,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     outputInfo.demosaicLabel = "none (Rexture merged RGB)";
                     outputInfo.dualLabel = "n/a";
                 } else if (algorithm == develop::DemosaicAlgorithm::Amaze) {
-                    mergedAmaze.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
+                    if (!mergedAmaze.configured())
+                        mergedAmaze.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
                                           camera.cameraId, mergedW, mergedH, ctx.cfa, geometry, demosaicQueue,
                                           demosaicMutex, /*externalPackedInput=*/true);
                     runDemosaic(mergedAmaze, [&] {
@@ -1045,7 +1356,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     outputInfo.demosaicLabel = "AMaZE (merged CFA)";
                     outputInfo.dualLabel = "n/a";
                 } else if (algorithm == develop::DemosaicAlgorithm::Rcd) {
-                    mergedRcd.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
+                    if (!mergedRcd.configured())
+                        mergedRcd.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
                                         mergedW, mergedH, ctx.cfa,
                                         develop::demosaic::rcd::RcdStillInputMode::SharedHighlightPacked, geometry,
                                         demosaicQueue, demosaicMutex, /*externalPackedInput=*/true);
@@ -1057,7 +1369,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     outputInfo.dualLabel = "n/a";
                 } else {
                     const bool amazePrimary = algorithm == develop::DemosaicAlgorithm::DualAmazeVng4;
-                    mergedDual.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
+                    if (!mergedDual.configured())
+                        mergedDual.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration, camera.cameraId,
                                          mergedW, mergedH, ctx.cfa, mergedJpeg.develop.dualAutoContrast,
                                          mergedJpeg.develop.dualContrastPercent,
                                          mergedJpeg.develop.pipelineDiagnosticsEnabled, geometry, demosaicQueue,
@@ -1117,6 +1430,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                 renderedContext.filmLook.filmExposureEv += liftEv;
                 renderedContext.sensorToLinearSrgb = job->referenceColor.cameraToLinearSrgbRowMajor;
                 develop::applyDevelopSettings(renderedContext, mergedJpeg.develop);
+                renderedContext.mergedInput = true;
                 // The single-frame denoisers (Image > Denoise: wavelet) never
                 // runs here; Kotlin resolves them off and native
                 // enforces it. The multiframe Chroma Denoise toggle instead runs
@@ -1127,7 +1441,12 @@ void MfsrCaptureJob::runStages(Published& published) {
                 // texture, so the single-frame profile is never used.
                 renderedContext.denoiseStrength = 0.0f;
                 outputInfo.chromaDenoiseLabel = "off";
-                if (mergedJpeg.develop.multiframeChromaDenoise) {
+                if (mergedJpeg.develop.multiframeChromaDenoise && !develop::rendered::legacyDenoiseRequested()) {
+                    // Chroma denoise measures the merged image's noise level itself (burst-fit model not needed).
+                    renderedContext.chromaDenoise = true;
+                    renderedContext.chromaMerged = true;
+                    outputInfo.chromaDenoiseLabel = "chroma (measured per image, merged)";
+                } else if (mergedJpeg.develop.multiframeChromaDenoise) {
                     const auto& n = mergeResult->estimatedNoise;
                     // HDR+ Quality reports the frames' worth of averaging the merged image got: frames gated out of moving
                     // tiles do not lower the noise there. Rexture divides by the burst, but at most by
@@ -1270,6 +1589,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     mergedJpeg.output.highlightReconstructionMs = renderedDone->highlightReconstructionMs;
                     mergedJpeg.output.refinementMs = renderedDone->refinementMs;
                     mergedJpeg.output.tonemapMs = renderedDone->tonemapMs;
+                    mergedJpeg.output.lookStageMs = renderedDone->lookStageMs;
                     mergedJpeg.output.denoiseMs = renderedDone->denoiseMs;
                     mergedJpeg.output.gainmapMs = renderedDone->gainmapMs;
                     mergedJpeg.output.postTailMs = renderedDone->postTailMs;
@@ -1298,7 +1618,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                             mergedJpeg.output.filmRendered && !mergedJpeg.output.filmDescription.empty();
                         const std::string filmBlock = filmActual ? mergedJpeg.output.filmDescription : "";
                         mergedJpeg.output.imageDescription =
-                            buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */) +
+                            buildExifHeader(job->referenceMetadata.flashMode == 2 /* TORCH */, flashStrobeFired(job->referenceMetadata)) +
                             buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, filmActual,
                                                  mergeResult->frameCount, mergeResult->outputExtent.width,
                                                  mergeResult->outputExtent.height) +
@@ -1309,7 +1629,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                         // outer catch); guard anyway so a future early-exit path
                         // can never emit an all-zero multiframe block.
                         mergedJpeg.output.hasMultiframeTimings = mergeResult.has_value();
-                        mergedJpeg.output.multiframeTimingsBlock = formatMultiframeTimings(mfStages, baseFrameMode);
+                        mergedJpeg.output.multiframeTimingsBlock = formatMultiframeTimings(mfStages, baseFrameMode) +
+                                                                   formatJournalTimings(work->journalTimings) +
+                                                                   formatLoadSummary(*job) +
+                                                                   formatDemosaicPrewarm(demosaicPrewarmMs);
                         mergedJpeg.output.multiframeTotalMs = mfStages.multiframeTotalMs();
                         mergedJpeg.output.mfBaseReadMs = baseReadMs;
                         mergedJpeg.output.mfProjectMs = projectMs;

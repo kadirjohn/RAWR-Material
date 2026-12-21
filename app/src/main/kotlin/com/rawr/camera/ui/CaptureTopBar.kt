@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -29,10 +32,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,23 +72,29 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.rawr.camera.architecture.CancelSelfTimer
 import com.rawr.camera.architecture.CaptureDispatch
-import com.rawr.camera.architecture.CycleOutputFormat
-import com.rawr.camera.architecture.CycleSelfTimer
-import com.rawr.camera.architecture.CycleVideoFps
-import com.rawr.camera.architecture.CycleVideoResolution
+import com.rawr.camera.architecture.SetOutputFormat
 import com.rawr.camera.architecture.SetPhotoAspect
 import com.rawr.camera.architecture.SetVideoAspect
+import com.rawr.camera.architecture.SetVideoFps
+import com.rawr.camera.architecture.SetVideoResolution
 import com.rawr.camera.architecture.ToggleMonitorPanel
 import com.rawr.camera.architecture.ToggleVideoLog
 import com.rawr.camera.architecture.ToggleWhiteBalancePanel
+import com.rawr.camera.i18n.tr
 import com.rawr.camera.model.CaptureMode
 import com.rawr.camera.model.CaptureOutputFormat
 import com.rawr.camera.model.CaptureUiState
@@ -87,6 +103,7 @@ import com.rawr.camera.model.PhotoAspect
 import com.rawr.camera.model.PriorityToggleStyle
 import com.rawr.camera.model.WhiteBalanceMode
 import com.rawr.camera.model.effectiveVideoFps
+import com.rawr.camera.model.videoFpsChoices
 import com.rawr.camera.settings.SettingsActivity
 import com.rawr.camera.settings.model.SelfTimer
 import com.rawr.camera.settings.model.SettingsSection
@@ -118,8 +135,26 @@ internal fun CaptureTopBar(
      * its buttons are laid out upright and do not turn on their own.
      */
     turned: Boolean = false,
-    background: Color = Color.Unspecified
+    background: Color = Color.Unspecified,
+    /**
+     * Rawr 17U fork, dock layout: 0 the whole bar (M3E / Classic), 1 the pinned options row above the picture,
+     * 2 the Fn row over the picture's foot.
+     */
+    dockPart: Int = 0
 ) {
+    if (DockLayout.on && dockPart != 0) {
+        DockCaptureTopBar(
+            state = state,
+            dispatch = dispatch,
+            onOpenSettings = onOpenSettings,
+            videoLocked = videoLocked,
+            vfControlsHidden = vfControlsHidden,
+            turned = turned,
+            background = background,
+            dockPart = dockPart
+        )
+        return
+    }
     val haptics = LocalCaptureHaptics.current
     val o = if (turned) Orientation.Portrait else state.orientation
     val colorScheme = MaterialTheme.colorScheme
@@ -144,7 +179,7 @@ internal fun CaptureTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Left zone: mode-specific M3 Expressive tonal pill buttons (scrollable when Video's 6 pills exceed width).
+        // Left zone: mode-specific M3 Expressive tonal pill buttons (edge-faded horizontal scroll).
         Row(
             Modifier
                 .weight(1f)
@@ -185,39 +220,61 @@ internal fun CaptureTopBar(
                 val rawCodec = VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw
                 val shownResolution = if (rawCodec) VideoResolutionMode.OPEN_GATE else state.videoResolution
                 var resTick by remember { mutableIntStateOf(0) }
-                TopBarTonalPill(
-                    label = shownResolution.topBarLabel(),
-                    icon = shownResolution.topBarIcon(),
-                    iconModifier = Modifier.animateIconPopOnTap(resTick),
-                    active = shownResolution == VideoResolutionMode.OPEN_GATE && !rawCodec,
-                    enabled = !videoLocked && !rawCodec,
-                    orientation = o,
-                    testTag = CaptureTestTags.TOPBAR_VIDEO_RESOLUTION,
-                    description = if (rawCodec) "RAW video records Open Gate."
-                    else "Video resolution ${state.videoResolution.label}. Tap to change.",
-                    onClick = {
-                        resTick++
-                        haptics.selection()
-                        dispatch(CycleVideoResolution)
+                var resOpen by remember { mutableStateOf(false) }
+                val resChoices = {
+                    VideoResolutionMode.entries.map { r ->
+                        ChoiceItem(r.topBarLabel(), "", r == state.videoResolution, "video_res_${r.name}") {
+                            dispatch(SetVideoResolution(r))
+                        }
                     }
-                )
+                }
+                Box {
+                    TopBarTonalPill(
+                        label = shownResolution.topBarLabel(),
+                        icon = shownResolution.topBarIcon(),
+                        iconModifier = Modifier.animateIconPopOnTap(resTick),
+                        active = (shownResolution == VideoResolutionMode.OPEN_GATE && !rawCodec) || resOpen,
+                        enabled = !videoLocked && !rawCodec,
+                        orientation = o,
+                        testTag = CaptureTestTags.TOPBAR_VIDEO_RESOLUTION,
+                        description = if (rawCodec) "RAW video records Open Gate."
+                        else "Video resolution ${state.videoResolution.label}. Tap to choose.",
+                        onClick = {
+                            resTick++
+                            haptics.selection()
+                            if (openChoices("video_res", "RES", resChoices())) resOpen = true
+                        }
+                    )
+                    ChoiceMenu(resOpen, { resOpen = false }, "RES", resChoices(), o)
+                }
                 VideoAspectTopBarChoice(state = state, dispatch = dispatch, enabled = !videoLocked, turned = turned)
                 var fpsTick by remember { mutableIntStateOf(0) }
-                TopBarTonalPill(
-                    label = "${state.effectiveVideoFps()}",
-                    icon = Icons.Outlined.SlowMotionVideo,
-                    iconModifier = Modifier.animateIconPopOnTap(fpsTick),
-                    active = false,
-                    enabled = !videoLocked,
-                    orientation = o,
-                    testTag = CaptureTestTags.TOPBAR_VIDEO_FPS,
-                    description = "Video frame rate ${state.effectiveVideoFps()} fps. Tap to change.",
-                    onClick = {
-                        fpsTick++
-                        haptics.selection()
-                        dispatch(CycleVideoFps)
+                var fpsOpen by remember { mutableStateOf(false) }
+                val fpsChoices = {
+                    state.videoFpsChoices().map { f ->
+                        ChoiceItem("$f", "FPS", f == state.effectiveVideoFps(), "video_fps_$f") {
+                            dispatch(SetVideoFps(f))
+                        }
                     }
-                )
+                }
+                Box {
+                    TopBarTonalPill(
+                        label = "${state.effectiveVideoFps()}",
+                        icon = Icons.Outlined.SlowMotionVideo,
+                        iconModifier = Modifier.animateIconPopOnTap(fpsTick),
+                        active = fpsOpen,
+                        enabled = !videoLocked,
+                        orientation = o,
+                        testTag = CaptureTestTags.TOPBAR_VIDEO_FPS,
+                        description = "Video frame rate ${state.effectiveVideoFps()} fps. Tap to choose.",
+                        onClick = {
+                            fpsTick++
+                            haptics.selection()
+                            if (openChoices("video_fps", "FPS", fpsChoices())) fpsOpen = true
+                        }
+                    )
+                    ChoiceMenu(fpsOpen, { fpsOpen = false }, "FPS", fpsChoices(), o)
+                }
                 TopBarTonalPill(
                     label = "LOG",
                     active = state.videoLogEnabled,
@@ -250,26 +307,54 @@ internal fun CaptureTopBar(
                     CaptureOutputFormat.Dng -> Color(0xFF3F3110) to Color(0xFFFFDF8E)
                     CaptureOutputFormat.Jpeg -> Color(0xFF69101A) to Color(0xFFFFDAD9)
                 }
-                TopBarTonalPill(
-                    label = formatLabel,
-                    active = true,
-                    enabled = !dngOnly,
-                    orientation = o,
-                    containerColorOverride = if (dngOnly) formatBg.copy(alpha = 0.55f) else formatBg,
-                    contentColorOverride = if (dngOnly) formatFg.copy(alpha = 0.60f) else formatFg,
-                    testTag = CaptureTestTags.TOPBAR_JPEG,
-                    description = if (dngOnly) "Output format: RAW only on this lens"
-                    else "Output format: $formatLabel. Tap to cycle formats",
-                    onClick = {
-                        haptics.selection()
-                        dispatch(CycleOutputFormat)
+                var fileOpen by remember { mutableStateOf(false) }
+                val fileChoices = {
+                    CaptureOutputFormat.entries.map { f ->
+                        ChoiceItem(
+                            value = when (f) {
+                                CaptureOutputFormat.DngAndJpeg -> "RAW+JPG"
+                                CaptureOutputFormat.Jpeg -> "JPG"
+                                CaptureOutputFormat.Dng -> "RAW"
+                            },
+                            name = if (f == CaptureOutputFormat.DngAndJpeg) "DNG + JPEG" else "",
+                            selected = f == format,
+                            tag = "file_${f.name}"
+                        ) { dispatch(SetOutputFormat(f)) }
                     }
-                )
+                }
+                Box {
+                    TopBarTonalPill(
+                        label = formatLabel,
+                        active = true,
+                        enabled = !dngOnly,
+                        orientation = o,
+                        containerColorOverride = if (dngOnly) formatBg.copy(alpha = 0.55f) else formatBg,
+                        contentColorOverride = if (dngOnly) formatFg.copy(alpha = 0.60f) else formatFg,
+                        testTag = CaptureTestTags.TOPBAR_JPEG,
+                        description = if (dngOnly) "Output format: RAW only on this lens"
+                        else "Output format: $formatLabel. Tap to choose",
+                        onClick = {
+                            haptics.selection()
+                            if (openChoices("file_format", "FILE", fileChoices())) fileOpen = true
+                        }
+                    )
+                    ChoiceMenu(fileOpen, { fileOpen = false }, "FILE", fileChoices(), o)
+                }
                 PhotoAspectTopBarChoice(state = state, dispatch = dispatch, turned = turned)
+                val nightTab by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+                val panoTab by com.rawr.camera.pano.PanoMode.on.collectAsState()
+                if (!nightTab && !panoTab) {
+                    DriveTopBarChoice(orientation = o)
+                }
                 SelfTimerTopBarChoice(state = state, dispatch = dispatch, orientation = o)
                 FlashTopBarButton(state = state, orientation = o)
                 if (PriorityToggleState.style == PriorityToggleStyle.TOP_BAR && state.priorityToggleAvailable()) {
                     PriorityToggleTopBarButton(if (turned) state.copy(orientation = o) else state, dispatch)
+                }
+            }
+            if (DockDcp.classicKey) {
+                DockDcp.current?.takeIf { it.profiles.isNotEmpty() }?.let { dcp ->
+                    DcpTopBarPill(dcp = dcp, orientation = o)
                 }
             }
         }
@@ -327,6 +412,121 @@ internal fun CaptureTopBar(
                     onOpenSettings()
                 }
             )
+        }
+    }
+}
+
+/** M3 Expressive tonal pill for Photo DRIVE mode (SINGLE / BURST / INTERVAL / BRACKET / DOUBLE / SPLIT). */
+@Composable
+private fun DriveTopBarChoice(orientation: Orientation) {
+    val haptics = LocalCaptureHaptics.current
+    val context = LocalContext.current
+    val burstOn by com.rawr.camera.burst.BurstDrive.on.collectAsState()
+    val intervalOn by com.rawr.camera.burst.BurstDrive.intervalOn.collectAsState()
+    val bracketOn by com.rawr.camera.burst.BurstDrive.bracketOn.collectAsState()
+    val combineKind by com.rawr.camera.burst.BurstDrive.combineKind.collectAsState()
+    var driveOpen by remember { mutableStateOf(false) }
+    val label = if (!burstOn) "SINGLE"
+    else if (combineKind != 0) com.rawr.camera.burst.CombineDrive.name(combineKind)
+    else if (bracketOn) "BRACKET"
+    else if (intervalOn) "INTERVAL"
+    else "BURST"
+    val driveChoices = {
+        val drive = com.rawr.camera.burst.BurstDrive
+        val current = drive.mode()
+        drive.MODES.map { m ->
+            ChoiceItem(
+                value = m,
+                name = when (m) {
+                    "SINGLE" -> "1 photo"
+                    "BURST" -> "RAW"
+                    "INTERVAL" -> "Timed"
+                    "BRACKET" -> "Exposures"
+                    "DOUBLE" -> "Blend"
+                    else -> "Halves"
+                },
+                selected = m == current,
+                tag = "drive_$m"
+            ) { drive.select(m) }
+        }
+    }
+    Box {
+        TopBarTonalPill(
+            label = label,
+            active = burstOn || driveOpen,
+            enabled = true,
+            orientation = orientation,
+            testTag = "topbar_drive",
+            description = "Drive mode $label. Tap to choose, long press for burst viewer.",
+            onLongClickLabel = "Burst viewer",
+            onLongClick = {
+                haptics.longPress()
+                com.rawr.camera.burst.BurstViewerActivity.open(context)
+            },
+            onClick = {
+                haptics.selection()
+                if (openChoices("drive", "DRIVE", driveChoices())) driveOpen = true
+            }
+        )
+        ChoiceMenu(driveOpen, { driveOpen = false }, "DRIVE", driveChoices(), orientation)
+    }
+}
+
+/** M3 Expressive tonal pill for quick DCP profile selection in the top bar. */
+@Composable
+private fun DcpTopBarPill(
+    dcp: com.rawr.camera.model.DcpQuickState,
+    orientation: Orientation
+) {
+    val haptics = LocalCaptureHaptics.current
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    var expanded by remember(dcp.lensId) { mutableStateOf(false) }
+    val selected = dcp.profiles.firstOrNull { it.file == dcp.selectedFile }
+    val shortName = DockDcp.shortName(selected?.name)
+    Box {
+        TopBarTonalPill(
+            label = if (selected != null) "DCP $shortName" else "DCP",
+            active = selected != null || expanded,
+            enabled = true,
+            orientation = orientation,
+            testTag = CaptureTestTags.DCP_PROFILE,
+            description = "DCP profile: ${selected?.name ?: "Default"}. Tap to choose, long press for lens settings.",
+            onLongClickLabel = "DCP settings",
+            onLongClick = {
+                haptics.longPress()
+                context.startActivity(SettingsActivity.openIntent(context, SettingsSection.Lens))
+            },
+            onClick = {
+                haptics.selection()
+                expanded = true
+            }
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            (listOf(null to "Camera default") + dcp.profiles.map { it.file to it.name }).forEach { (file, name) ->
+                val isSelected = file == dcp.selectedFile
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            tr(name),
+                            color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 12.sp
+                        )
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) colorScheme.primaryContainer else Color.Transparent)
+                        .testTag(CaptureTestTags.dcpOption(file)),
+                    onClick = { expanded = false; haptics.selection(); DockDcp.select(file) }
+                )
+            }
         }
     }
 }
@@ -582,6 +782,13 @@ private fun VideoResolutionMode.topBarLabel(): String = when (this) {
     VideoResolutionMode.OPEN_GATE -> "OPEN"
 }
 
+// Rawr 17U fork (Paulo, Dec 8): one short name under every ratio in the FORMAT tray (the 1.85 alone showed ":1 FLAT",
+// cut from its full label, the others nothing).
+private val AspectTrayNames = mapOf(
+    "1.43" to "IMAX", "1.66" to "EUROPEAN", "1.85" to "FLAT", "1.90" to "DCI", "2.00" to "UNIVISIUM",
+    "2.20" to "TODD-AO", "2.39" to "SCOPE", "2.76" to "PANAVISION", "3:2" to "35MM", "1:1" to "SQUARE"
+)
+
 internal data class AspectChoice(val id: String, val label: String, val shortLabel: String, val group: String)
 
 @Composable
@@ -623,7 +830,7 @@ private fun PhotoAspectTopBarChoice(state: CaptureUiState, dispatch: CaptureDisp
 
 /**
  * Aspect ratio picker: tap for the formats, grouped. Portrait opens an M3 tonal dropdown;
- * landscape opens a turned panel aligned beside the bar.
+ * landscape opens a turned panel aligned beside the bar; Dock mode opens DockTray.
  */
 @Composable
 private fun AspectTopBarChoice(
@@ -637,6 +844,7 @@ private fun AspectTopBarChoice(
     options: List<AspectChoice>,
     groups: List<String>,
     turned: Boolean = false,
+    useDockFace: Boolean = false,
     onSelect: (String) -> Unit
 ) {
     val haptics = LocalCaptureHaptics.current
@@ -645,23 +853,48 @@ private fun AspectTopBarChoice(
     var tapTick by remember { mutableIntStateOf(0) }
     val aspect = current
     val cropped = aspect.id != defaultId
+    val o = if (turned) Orientation.Portrait else state.orientation
+    val onOpenClick = {
+        tapTick++
+        haptics.selection()
+        if (useDockFace && DockLayout.active) {
+            DockTray.toggle(DockTray.Spec("format_$testPrefix", "FORMAT", options.map { option ->
+                DockTray.Item(
+                    option.shortLabel,
+                    AspectTrayNames[option.id].orEmpty(),
+                    option.id == aspect.id,
+                    "${testPrefix}_${option.id}"
+                ) { onSelect(option.id) }
+            }))
+        } else {
+            open = true
+        }
+    }
 
     Box {
-        TopBarTonalPill(
-            label = aspect.shortLabel,
-            icon = icon,
-            iconModifier = Modifier.animateIconPopOnTap(tapTick),
-            active = cropped || open,
-            enabled = enabled,
-            orientation = if (turned) Orientation.Portrait else state.orientation,
-            testTag = testPrefix,
-            description = "$kind aspect ratio ${aspect.label}. Tap to choose.",
-            onClick = {
-                tapTick++
-                haptics.selection()
-                open = true
+        if (useDockFace) {
+            TextButton(
+                onClick = onOpenClick,
+                enabled = enabled,
+                modifier = Modifier.size(48.dp).testTag(testPrefix)
+                    .semantics { contentDescription = "$kind aspect ratio ${aspect.label}. Tap to choose." },
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                DockFace("FORMAT", aspect.shortLabel, cropped, enabled, o)
             }
-        )
+        } else {
+            TopBarTonalPill(
+                label = aspect.shortLabel,
+                icon = icon,
+                iconModifier = Modifier.animateIconPopOnTap(tapTick),
+                active = cropped || open,
+                enabled = enabled,
+                orientation = o,
+                testTag = testPrefix,
+                description = "$kind aspect ratio ${aspect.label}. Tap to choose.",
+                onClick = onOpenClick
+            )
+        }
         if (state.orientation == Orientation.Landscape) {
             if (open && enabled) {
                 val gap = with(LocalDensity.current) { 52.dp.roundToPx() }
@@ -688,7 +921,7 @@ private fun AspectTopBarChoice(
                                     val items = options.filter { it.group == group }
                                     if (items.isEmpty()) return@forEach
                                     Text(
-                                        group,
+                                        tr(group),
                                         color = colorScheme.onSurfaceVariant,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
@@ -697,7 +930,7 @@ private fun AspectTopBarChoice(
                                     items.forEach { option ->
                                         val selected = option.id == aspect.id
                                         Text(
-                                            option.label,
+                                            tr(option.label),
                                             color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             fontSize = 12.sp,
@@ -733,7 +966,7 @@ private fun AspectTopBarChoice(
                     val items = options.filter { it.group == group }
                     if (items.isEmpty()) return@forEach
                     Text(
-                        group,
+                        tr(group),
                         color = colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -744,7 +977,7 @@ private fun AspectTopBarChoice(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    option.label,
+                                    tr(option.label),
                                     color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 )
@@ -768,47 +1001,73 @@ private fun AspectTopBarChoice(
 }
 
 /**
- * Self-timer pill in both Photo and Video modes. Cycles Off → 3s → 5s → 10s;
- * while counting down it shows remaining whole seconds and a tap cancels.
+ * Self-timer & Auto Trigger pill in both Photo and Video modes. Opens ShutterTimerMenu
+ * (or DockTray in Dock mode); while counting down it shows remaining whole seconds and a tap cancels.
  */
 @Composable
 private fun SelfTimerTopBarChoice(
     state: CaptureUiState,
     dispatch: CaptureDispatch,
-    orientation: Orientation
+    orientation: Orientation,
+    useDockFace: Boolean = false
 ) {
     val haptics = LocalCaptureHaptics.current
     var timerTick by remember { mutableIntStateOf(0) }
     val remaining = state.selfTimerRemainingMs
     val counting = remaining != null
+    // Rawr 17U fork: the button opens the menu of the self-timer and AUTO TRIGGER (ShutterTimerMenu.kt); AUTO on
+    // shows as AUTO while no timer is set. A countdown still cancels with a tap.
+    val autoOn = AutoTriggerControl.setting != 0 && state.captureMode == CaptureMode.Photo
+    var menuOpen by remember { mutableStateOf(false) }
     val label = if (counting) {
         "${((remaining + 999) / 1000).toInt().coerceAtLeast(1)}s"
+    } else if (state.selfTimer == SelfTimer.Off && autoOn) {
+        "AUTO"
     } else {
         state.selfTimer.shortLabel
     }
-    val armed = counting || state.selfTimer != SelfTimer.Off
+    val armed = counting || state.selfTimer != SelfTimer.Off || autoOn
     val description = if (counting) {
         "Self timer counting down $label. Tap to cancel."
     } else {
-        "Self timer ${state.selfTimer.label}. Tap to change."
+        "Self timer ${state.selfTimer.label}. Tap to choose the timer or Auto Trigger."
     }
-    TopBarTonalPill(
-        label = label,
-        icon = if (armed) Icons.Outlined.Timer else Icons.Outlined.TimerOff,
-        iconModifier = Modifier.animateTimerWiggleOnTap(timerTick),
-        active = armed,
-        enabled = true,
-        orientation = orientation,
-        testTag = CaptureTestTags.TOPBAR_SELF_TIMER,
-        description = description,
-        onClick = {
-            timerTick++
-            haptics.selection()
-            dispatch(if (counting) CancelSelfTimer else CycleSelfTimer)
+    Box {
+        ShutterTimerMenu(menuOpen, { menuOpen = false }, state, dispatch)
+        if (useDockFace) {
+            TextButton(
+                onClick = {
+                    timerTick++
+                    haptics.selection()
+                    if (counting) dispatch(CancelSelfTimer)
+                    else if (openShutterTimerMenu(state, dispatch)) menuOpen = true
+                },
+                modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_SELF_TIMER)
+                    .semantics { contentDescription = description },
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                DockFace("TIMER", label, armed, true, orientation)
+            }
+        } else {
+            TopBarTonalPill(
+                label = label,
+                icon = if (armed) Icons.Outlined.Timer else Icons.Outlined.TimerOff,
+                iconModifier = Modifier.animateTimerWiggleOnTap(timerTick),
+                active = armed || menuOpen,
+                enabled = true,
+                orientation = orientation,
+                testTag = CaptureTestTags.TOPBAR_SELF_TIMER,
+                description = description,
+                onClick = {
+                    timerTick++
+                    haptics.selection()
+                    if (counting) dispatch(CancelSelfTimer)
+                    else if (openShutterTimerMenu(state, dispatch)) menuOpen = true
+                }
+            )
         }
-    )
+    }
 }
-
 
 /**
  * Rawr 17U fork: the codec button. A tap opens the list of formats (VideoCodecSettings.Format); picking HDR10 or DV
@@ -818,7 +1077,8 @@ private fun SelfTimerTopBarChoice(
 @Composable
 private fun VideoFormatChoice(
     videoLocked: Boolean,
-    orientation: Orientation
+    orientation: Orientation,
+    useDockFace: Boolean = false
 ) {
     val haptics = LocalCaptureHaptics.current
     val context = LocalContext.current
@@ -831,24 +1091,51 @@ private fun VideoFormatChoice(
         if (it != format) VideoCodecSettings.requestFormat(context, it)
     }
     val formats = VideoCodecSettings.availableFormats()
+    val onOpenClick = {
+        haptics.selection()
+        if (useDockFace && DockLayout.active) {
+            DockTray.toggle(DockTray.Spec("codec", "CODEC", formats.map { option ->
+                DockTray.Item(option.label, "", option == format, "topbar_video_format_${option.name}") { pick(option) }
+            }))
+        } else {
+            open = true
+        }
+    }
     Box {
-        TopBarTonalPill(
-            label = format.label,
-            active = (format != VideoCodecSettings.Format.Hevc || open) && !videoLocked,
-            enabled = !videoLocked,
-            orientation = orientation,
-            testTag = "topbar_video_codec",
-            description = "Video format ${format.label}. Tap to choose, long press for settings.",
-            onLongClickLabel = "Video encoder settings",
-            onLongClick = {
-                haptics.selection()
-                context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
-            },
-            onClick = {
-                haptics.selection()
-                open = true
+        if (useDockFace) {
+            Box(
+                Modifier.size(48.dp).testTag("topbar_video_codec")
+                    .then(
+                        if (!videoLocked) Modifier.captureCombinedClickable(
+                            shape = CapturePalette.shape(),
+                            onLongClickLabel = "Video encoder settings",
+                            onLongClick = {
+                                haptics.selection()
+                                context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
+                            }
+                        ) { onOpenClick() } else Modifier
+                    )
+                    .semantics { contentDescription = "Video format ${format.label}. Tap to choose, long press for settings." },
+                contentAlignment = Alignment.Center
+            ) {
+                DockFace("CODEC", format.label, format != VideoCodecSettings.Format.Hevc, !videoLocked, orientation)
             }
-        )
+        } else {
+            TopBarTonalPill(
+                label = format.label,
+                active = (format != VideoCodecSettings.Format.Hevc || open) && !videoLocked,
+                enabled = !videoLocked,
+                orientation = orientation,
+                testTag = "topbar_video_codec",
+                description = "Video format ${format.label}. Tap to choose, long press for settings.",
+                onLongClickLabel = "Video encoder settings",
+                onLongClick = {
+                    haptics.selection()
+                    context.startActivity(SettingsActivity.openIntent(context, SettingsSection.VideoEncoder))
+                },
+                onClick = onOpenClick
+            )
+        }
         if (orientation == Orientation.Landscape) {
             if (open && !videoLocked) {
                 val gap = with(LocalDensity.current) { 52.dp.roundToPx() }
@@ -870,7 +1157,7 @@ private fun VideoFormatChoice(
                         formats.forEach { option ->
                             val selected = option == format
                             Text(
-                                option.label,
+                                tr(option.label),
                                 color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontSize = 12.sp,
@@ -900,7 +1187,7 @@ private fun VideoFormatChoice(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                option.label,
+                                tr(option.label),
                                 color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
@@ -920,17 +1207,21 @@ private fun VideoFormatChoice(
 
 /**
  * Rawr 17U fork: the flash button beside the timer - Photo: OFF / AUTO / ON / TORCH (kept across launches), Video: the
- * torch (off at each launch). What the camera runs is sent from CaptureLayout (FlashEffect). From apos-fandango's
- * rawr-xiaomi14u (Dec 5 flash). Styled as an M3 Expressive tonal pill.
+ * torch (off at each launch). Long press in Photo jumps straight to TORCH and back.
+ * Styled as an M3 Expressive tonal pill (or Dock cell in Dock mode).
  */
 @Composable
-private fun FlashTopBarButton(state: CaptureUiState, orientation: Orientation) {
+private fun FlashTopBarButton(
+    state: CaptureUiState,
+    orientation: Orientation,
+    useDockFace: Boolean = false
+) {
     val haptics = LocalCaptureHaptics.current
     val video = state.captureMode == CaptureMode.Video
     val mode by com.rawr.camera.flash.FlashSettings.mode.collectAsState()
     val torch by com.rawr.camera.flash.FlashSettings.torch.collectAsState()
     val night by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
-    if (night && !video) return // NIGHT: no flash
+    if (night && !video) return // NIGHT / LONG: no flash
     var tapTick by remember { mutableIntStateOf(0) }
     val active = if (video) torch else mode != com.rawr.camera.flash.FlashMode.Off
     val icon = when {
@@ -940,8 +1231,20 @@ private fun FlashTopBarButton(state: CaptureUiState, orientation: Orientation) {
         else -> FlashIcons.Bolt
     }
     val label = if (video) (if (torch) "TORCH" else "OFF") else mode.label
+    if (useDockFace) {
+        if (!video) {
+            DockToggleCell("FLASH", label, active, orientation, onLongClick = { com.rawr.camera.flash.FlashSettings.toggleStillTorch() }) {
+                com.rawr.camera.flash.FlashSettings.cycle()
+            }
+        } else {
+            DockToggleCell("TORCH", label, active, orientation, onLongClick = {}) {
+                com.rawr.camera.flash.FlashSettings.toggleTorch()
+            }
+        }
+        return
+    }
     val description = if (video) "Torch ${if (torch) "on" else "off"}. Tap to switch."
-    else "Flash ${mode.label.lowercase()}. Tap to change."
+    else "Flash ${mode.label.lowercase()}. Tap to change, long press for torch."
     TopBarTonalPill(
         label = label,
         icon = icon,
@@ -951,6 +1254,11 @@ private fun FlashTopBarButton(state: CaptureUiState, orientation: Orientation) {
         orientation = orientation,
         testTag = "capture_topbar_flash",
         description = description,
+        onLongClickLabel = if (!video) "Toggle torch" else null,
+        onLongClick = if (!video) ({
+            haptics.longPress()
+            com.rawr.camera.flash.FlashSettings.toggleStillTorch()
+        }) else null,
         onClick = {
             tapTick++
             haptics.selection()
@@ -958,4 +1266,520 @@ private fun FlashTopBarButton(state: CaptureUiState, orientation: Orientation) {
             else com.rawr.camera.flash.FlashSettings.cycle()
         }
     )
+}
+
+/**
+ * Upstream Dock layout split bar (Studio / Minimal): part 1 is the pinned options row above the picture,
+ * part 2 is the Fn drawer row over the picture's foot with EDIT / RESET customization.
+ */
+@Composable
+private fun DockCaptureTopBar(
+    state: CaptureUiState,
+    dispatch: CaptureDispatch,
+    onOpenSettings: () -> Unit,
+    videoLocked: Boolean,
+    vfControlsHidden: Boolean,
+    turned: Boolean,
+    background: Color,
+    dockPart: Int
+) {
+    val haptics = LocalCaptureHaptics.current
+    val o = if (turned) Orientation.Portrait else state.orientation
+    val dockVideo = state.captureMode == CaptureMode.Video
+    fun part(id: String): Boolean = (dockPart == 1) == DockLayout.isPinned(dockVideo, id)
+    val dockContext = LocalContext.current
+    val memHelp = LocalControlHelp.current
+    val nightOn by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+    val dockMode = DockLayout.modeKey(dockVideo, nightOn)
+    val dockRow = if (dockPart == 1) "opt1" else "opt2"
+    val cells = mutableListOf<Pair<String, @Composable () -> Unit>>()
+    fun cell(id: String, content: @Composable () -> Unit) {
+        if (!part(id)) return
+        if (!DockLayout.editing && DockLayout.isHidden(dockMode, id)) return
+        cells += id to content
+    }
+    val dockPeaking: @Composable () -> Unit = {
+        val peaking = com.rawr.camera.model.OverlayMode.Peaking in state.armedOverlays
+        val always = peaking && com.rawr.camera.model.OverlayMode.PeakingAlways in state.armedOverlays
+        DockToggleCell("PEAKING", if (always) "ALWAYS" else if (peaking) "FOCUS" else "OFF", peaking, o,
+            onLongClick = { dispatch(ToggleMonitorPanel) }
+        ) {
+            dispatch(com.rawr.camera.architecture.ToggleOverlayArmed(
+                if (peaking && !always) com.rawr.camera.model.OverlayMode.PeakingAlways
+                else com.rawr.camera.model.OverlayMode.Peaking))
+        }
+    }
+    val dockWave: @Composable () -> Unit = {
+        val on = com.rawr.camera.model.ScopeType.Waveform in state.activeScopes
+        DockToggleCell("SCOPE", if (on) "ON" else "OFF", on, o, onLongClick = { dispatch(ToggleMonitorPanel) }) {
+            dispatch(com.rawr.camera.architecture.ToggleScope(com.rawr.camera.model.ScopeType.Waveform))
+        }
+    }
+    val dockReversed = state.orientation == Orientation.Landscape && DeviceLandscapeSide.turnDegrees == 90f
+    val resolvedBg = if (background != Color.Unspecified) background
+    else if (turned) CaptureColors.Surface.copy(alpha = .75f)
+    else CaptureColors.Surface
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (dockReversed) LayoutDirection.Rtl else LocalLayoutDirection.current
+    ) {
+        cells.clear()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(resolvedBg, if (turned) RoundedCornerShape(10.dp) else RectangleShape)
+                .height(CaptureDimens.TopBarHeight)
+                .dockRow()
+                .occupies(if (dockPart == 1) "top" else "fn"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (state.captureMode == CaptureMode.Video) {
+                cell("res") {
+                    val rawCodec = VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw
+                    val shownResolution = if (rawCodec) VideoResolutionMode.OPEN_GATE else state.videoResolution
+                    var resOpen by remember { mutableStateOf(false) }
+                    val resChoices = {
+                        VideoResolutionMode.entries.map { r ->
+                            ChoiceItem(r.topBarLabel(), "", r == state.videoResolution, "video_res_${r.name}") {
+                                dispatch(SetVideoResolution(r))
+                            }
+                        }
+                    }
+                    Box {
+                        TextButton(
+                            onClick = {
+                                haptics.selection()
+                                if (openChoices("video_res", "RES", resChoices())) resOpen = true
+                            },
+                            enabled = !videoLocked && !rawCodec,
+                            modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_RESOLUTION)
+                                .semantics {
+                                    contentDescription = if (rawCodec) "RAW video records Open Gate."
+                                    else "Video resolution ${state.videoResolution.label}. Tap to choose."
+                                },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            DockFace("RES", shownResolution.topBarLabel(), false, !videoLocked && !rawCodec, o)
+                        }
+                        ChoiceMenu(resOpen, { resOpen = false }, "RES", resChoices(), o)
+                    }
+                }
+                cell("aspect") {
+                    val options = VideoAspect.entries
+                    val rawCodec = VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw
+                    val shown = if (rawCodec) VideoAspect.Native else state.videoAspect
+                    AspectTopBarChoice(
+                        state = state,
+                        enabled = !videoLocked && !rawCodec,
+                        icon = Icons.Outlined.MovieFilter,
+                        kind = "Video",
+                        testPrefix = "topbar_video_aspect",
+                        current = shown.let { AspectChoice(it.id, it.label, it.shortLabel, it.group) },
+                        defaultId = VideoAspect.Native.id,
+                        options = options.map { AspectChoice(it.id, it.label, it.shortLabel, it.group) },
+                        groups = VideoAspect.groups,
+                        turned = turned,
+                        useDockFace = true
+                    ) { id -> options.firstOrNull { it.id == id }?.let { dispatch(SetVideoAspect(it)) } }
+                }
+                cell("fps") {
+                    var fpsOpen by remember { mutableStateOf(false) }
+                    val fpsChoices = {
+                        state.videoFpsChoices().map { f ->
+                            ChoiceItem("$f", "FPS", f == state.effectiveVideoFps(), "video_fps_$f") {
+                                dispatch(SetVideoFps(f))
+                            }
+                        }
+                    }
+                    Box {
+                        TextButton(
+                            onClick = {
+                                haptics.selection()
+                                if (openChoices("video_fps", "FPS", fpsChoices())) fpsOpen = true
+                            },
+                            enabled = !videoLocked,
+                            modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_FPS)
+                                .semantics { contentDescription = "Video frame rate ${state.effectiveVideoFps()} fps. Tap to choose." },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            DockFace("FPS", "${state.effectiveVideoFps()}", false, !videoLocked, o)
+                        }
+                        ChoiceMenu(fpsOpen, { fpsOpen = false }, "FPS", fpsChoices(), o)
+                    }
+                }
+                cell("log") {
+                    TextButton(
+                        onClick = { haptics.selection(); dispatch(ToggleVideoLog) },
+                        enabled = !videoLocked,
+                        modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_VIDEO_LOG)
+                            .semantics {
+                                contentDescription = "LOG recording"
+                                role = Role.Switch
+                                toggleableState = ToggleableState(state.videoLogEnabled)
+                            },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        DockFace("LOG", if (state.videoLogEnabled) "ON" else "OFF", state.videoLogEnabled, !videoLocked, o)
+                    }
+                }
+                cell("codec") { VideoFormatChoice(videoLocked, o, useDockFace = true) }
+                cell("timer") { SelfTimerTopBarChoice(state, dispatch, o, useDockFace = true) }
+                cell("torch") { FlashTopBarButton(state, o, useDockFace = true) }
+                if (!DockLayout.fnShowsLook && !DockLayout.lookUnderFn) cell("look") { DockLookCell(o, dockContext) }
+                remember { com.rawr.camera.video.FrontPip.load(dockContext) }
+                if (com.rawr.camera.video.FrontPip.buttonEnabled) cell("front") {
+                    FrontPipButton(
+                        locked = videoLocked,
+                        frontMain = state.capabilities.lenses.firstOrNull { it.id == state.selectedLensId }?.isFrontLens() == true
+                    )
+                }
+                cell("stab") {
+                    var saved by remember { mutableIntStateOf(com.rawr.camera.video.StabilizerSensor.mode(dockContext)) }
+                    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                        saved = com.rawr.camera.video.StabilizerSensor.mode(dockContext)
+                        DockLayout.stabMode = -1
+                        onPauseOrDispose { }
+                    }
+                    val stab = if (DockLayout.stabMode >= 0) DockLayout.stabMode else saved
+                    val stabRaw = stab > 0 && VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw
+                    DockToggleCell(
+                        "STAB", if (stabRaw) "RAW" else listOf("OFF", "STD", "STRONG")[stab], stab > 0 && !stabRaw, o,
+                        onLongClick = {
+                            dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.VideoEncoder))
+                        }
+                    ) {
+                        if (!videoLocked) {
+                            val next = (stab + 1) % 3
+                            com.rawr.camera.video.StabilizerSensor.setMode(dockContext, next)
+                            DockLayout.stabMode = next
+                        }
+                    }
+                }
+                cell("film") {
+                    val filmOut = if (state.videoLogEnabled) "LOG" else if (state.videoFps > 30) "30+"
+                    else if (DockDcp.current?.selectedFile != null) "DCP" else null
+                    DockToggleCell("FILM", if (!state.filmSimEnabled) "OFF" else filmOut ?: "ON",
+                        state.filmSimEnabled && filmOut == null, o,
+                        onLongClick = {
+                            dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.FilmSim))
+                        }
+                    ) { if (!videoLocked) dispatch(com.rawr.camera.architecture.ToggleFilmSim) }
+                }
+            } else {
+                cell("file") {
+                    val dngOnly = state.capabilities.dngOnly
+                    val format = CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, dngOnly)
+                    var fileOpen by remember { mutableStateOf(false) }
+                    val fileChoices = {
+                        CaptureOutputFormat.entries.map { f ->
+                            ChoiceItem(when (f) {
+                                CaptureOutputFormat.DngAndJpeg -> "BOTH"
+                                CaptureOutputFormat.Jpeg -> "JPEG"
+                                CaptureOutputFormat.Dng -> "DNG"
+                            }, if (f == CaptureOutputFormat.DngAndJpeg) "DNG + JPEG" else "", f == format,
+                                "file_${f.name}") { dispatch(SetOutputFormat(f)) }
+                        }
+                    }
+                    if (fileOpen) ChoiceMenu(true, { fileOpen = false }, "FILE", fileChoices(), o)
+                    TextButton(
+                        onClick = {
+                            haptics.selection()
+                            if (openChoices("file_format", "FILE", fileChoices())) fileOpen = true
+                        },
+                        enabled = !dngOnly,
+                        modifier = Modifier.size(48.dp).testTag(CaptureTestTags.TOPBAR_JPEG)
+                            .semantics {
+                                contentDescription = if (dngOnly) "Output format: DNG only on this lens"
+                                else "Output format: ${format.label}. Tap to choose"
+                            },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        DockFace(
+                            "FILE",
+                            when (format) {
+                                CaptureOutputFormat.Dng -> "DNG"
+                                CaptureOutputFormat.DngAndJpeg -> "DNG+JPG"
+                                CaptureOutputFormat.Jpeg -> "JPEG"
+                            },
+                            false, !dngOnly, o
+                        )
+                    }
+                }
+                cell("format") {
+                    val options = PhotoAspect.entries
+                    AspectTopBarChoice(
+                        state = state,
+                        enabled = true,
+                        icon = Icons.Outlined.AspectRatio,
+                        kind = "Photo",
+                        testPrefix = "topbar_photo_aspect",
+                        current = state.photoAspect.let { AspectChoice(it.id, it.label, it.shortLabel, it.group) },
+                        defaultId = options.first().id,
+                        options = options.map { AspectChoice(it.id, it.label, it.shortLabel, it.group) },
+                        groups = PhotoAspect.groups,
+                        turned = turned,
+                        useDockFace = true
+                    ) { id -> options.firstOrNull { it.id == id }?.let { dispatch(SetPhotoAspect(it)) } }
+                }
+                cell("timer") { SelfTimerTopBarChoice(state, dispatch, o, useDockFace = true) }
+                val nightTab by com.rawr.camera.night.NightSettings.modeOn.collectAsState()
+                val panoTab by com.rawr.camera.pano.PanoMode.on.collectAsState()
+                if (!nightTab && !panoTab) cell("drive") {
+                    val burstOn by com.rawr.camera.burst.BurstDrive.on.collectAsState()
+                    val intervalOn by com.rawr.camera.burst.BurstDrive.intervalOn.collectAsState()
+                    val bracketOn by com.rawr.camera.burst.BurstDrive.bracketOn.collectAsState()
+                    val combineKind by com.rawr.camera.burst.BurstDrive.combineKind.collectAsState()
+                    DockToggleCell("DRIVE", if (!burstOn) "SINGLE" else if (combineKind != 0) com.rawr.camera.burst.CombineDrive.name(combineKind)
+                    else if (bracketOn) "BRACKET" else if (intervalOn) "INTERVAL" else "BURST", burstOn, o, onLongClick = {
+                        com.rawr.camera.burst.BurstViewerActivity.open(dockContext)
+                    }) {
+                        val drive = com.rawr.camera.burst.BurstDrive
+                        val current = drive.mode()
+                        DockTray.toggle(DockTray.Spec("drive", "DRIVE", drive.MODES.map { m ->
+                            DockTray.Item(m, when (m) {
+                                "SINGLE" -> "1 photo"
+                                "BURST" -> "RAW"
+                                "INTERVAL" -> "Timed"
+                                "BRACKET" -> "Exposures"
+                                "DOUBLE" -> "Blend"
+                                else -> "Halves"
+                            }, m == current, "drive_$m") { drive.select(m) }
+                        }))
+                    }
+                }
+                if (!nightTab) cell("flash") { FlashTopBarButton(state, o, useDockFace = true) }
+                if (!DockLayout.fnShowsLook && !DockLayout.lookUnderFn) cell("look") { DockLookCell(o, dockContext) }
+                cell("film") {
+                    DockToggleCell("FILM", if (state.filmSimEnabled) "ON" else "OFF", state.filmSimEnabled, o,
+                        onLongClick = {
+                            dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.FilmSim))
+                        }
+                    ) { dispatch(com.rawr.camera.architecture.ToggleFilmSim) }
+                }
+                cell("multif") {
+                    DockToggleCell(
+                        "MULTI-F",
+                        if (!state.experimentalMultiframeEnabled) "OFF" else when (state.multiframeAlgorithm) {
+                            com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusQuality -> "HDR+ Q"
+                            com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusBracketed -> "HDR+ B"
+                            com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture -> "REXTURE"
+                        },
+                        state.experimentalMultiframeEnabled, o,
+                        onLongClick = {
+                            dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.Multiframe))
+                        }
+                    ) { dispatch(com.rawr.camera.architecture.ToggleMultiframe) }
+                }
+                if (!nightTab) cell("mem") {
+                    remember(MemSlots.session) { MemSlots.load(dockContext) }
+                    val memValue = MemSlots.keyValue(state)
+                    DockToggleCell("MEM", memValue, memValue != "—" || MemSlots.open, o, onLongClick = {
+                        val back = MemSlots.back(state, MemSlots.profiles)
+                        memHelp?.show(if (back != null) "MEM: back to the settings before" else "MEM: nothing to go back to")
+                    }) {
+                        MemSlots.toggle()
+                    }
+                }
+                cell("frames") {
+                    val frameRevision = com.rawr.camera.frame.FrameStore.revision.intValue
+                    val frame = remember(frameRevision) { com.rawr.camera.frame.FrameStore.load(dockContext) }
+                    DockToggleCell("P.FRAME", if (frame.enabled) frame.style.label else "OFF", frame.enabled, o, onLongClick = {
+                        com.rawr.camera.frame.FrameStore.save(dockContext, frame.copy(enabled = !frame.enabled))
+                        memHelp?.show(if (frame.enabled) "Photo frame: off" else "Photo frame: on")
+                    }) {
+                        dockContext.startActivity(com.rawr.camera.frame.FrameActivity.openIntent(dockContext))
+                    }
+                }
+                cell("dcp") {
+                    val dcp = DockDcp.current
+                    val profiles = dcp?.profiles.orEmpty()
+                    val selected = profiles.firstOrNull { it.file == dcp?.selectedFile }
+                    DockToggleCell("DCP", if (profiles.isEmpty()) "—" else DockDcp.shortName(selected?.name), selected != null, o,
+                        onLongClick = {
+                            dockContext.startActivity(SettingsActivity.openIntent(dockContext, SettingsSection.Lens))
+                        }
+                    ) {
+                        if (dcp == null || profiles.isEmpty()) {
+                            memHelp?.show("DCP: no profiles for this lens (Settings > Lens)")
+                        } else {
+                            DockTray.toggle(DockTray.Spec("dcp_${dcp.lensId}", "DCP PROFILE",
+                                listOf(DockTray.Item("DEFAULT", "CAMERA", dcp.selectedFile == null, "dock_dcp_default") {
+                                    DockDcp.select(null)
+                                }) + profiles.map { profile ->
+                                    DockTray.Item(DockDcp.shortName(profile.name), DockDcp.restOfName(profile.name),
+                                        profile.file == dcp.selectedFile, "dock_dcp_${profile.file}") { DockDcp.select(profile.file) }
+                                }))
+                        }
+                    }
+                }
+                if (PriorityToggleState.style == PriorityToggleStyle.TOP_BAR && state.priorityToggleAvailable()) {
+                    cell("si") { PriorityToggleTopBarButton(if (turned) state.copy(orientation = o) else state, dispatch) }
+                }
+            }
+            cell("peaking") { dockPeaking() }
+            cell("scope") { dockWave() }
+            cell("view") {
+                IconToggleButton(
+                    checked = state.monitorPanelOpen || state.armedOverlays.isNotEmpty() ||
+                        state.falseColorManual || state.activeScopes.isNotEmpty() || vfControlsHidden,
+                    onCheckedChange = {
+                        haptics.selection()
+                        dispatch(ToggleMonitorPanel)
+                    },
+                    modifier = Modifier.testTag(CaptureTestTags.TOPBAR_MONITOR)
+                        .semantics { contentDescription = "Monitoring and overlays" },
+                    colors = IconButtonDefaults.iconToggleButtonColors(
+                        contentColor = CaptureColors.Muted,
+                        checkedContentColor = CaptureColors.Accent
+                    )
+                ) {
+                    DockFace("VIEW", "\u00B7\u00B7\u00B7", LocalContentColor.current == CaptureColors.Accent, true, o)
+                }
+            }
+            cell("setup") {
+                IconButton(
+                    onClick = { haptics.selection(); onOpenSettings() },
+                    enabled = !videoLocked,
+                    modifier = Modifier.testTag(CaptureTestTags.TOPBAR_SETTINGS)
+                        .semantics { contentDescription = "Open Settings" },
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = CaptureColors.Muted.copy(alpha = .82f))
+                ) {
+                    DockFace("SETUP", "\u00B7\u00B7\u00B7", false, !videoLocked, o)
+                }
+            }
+            val shownCells = DockLayout.ordered(dockMode, dockRow, cells) { it.first }
+            val shownIds = shownCells.map { it.first }
+            shownCells.forEach { (id, content) ->
+                androidx.compose.runtime.key(id) {
+                    DockEditable(dockMode, dockRow, id, shownIds,
+                        Modifier.weight(1f).fillMaxHeight().dockCell(false),
+                        hideable = id != "setup",
+                        onTap = { haptics.selection(); DockLayout.togglePin(dockContext, dockVideo, id) }
+                    ) { content() }
+                }
+            }
+            if (dockPart == 2) {
+                if (DockLayout.editing) TopBarSlot {
+                    DockToggleCell("RESET", "ALL", false, o, onLongClick = {}) {
+                        DockLayout.reset(dockContext, dockMode, dockVideo)
+                    }
+                }
+                TopBarSlot {
+                    DockToggleCell("EDIT", if (DockLayout.editing) "DONE" else "\u00B7\u00B7\u00B7", DockLayout.editing, o, onLongClick = {}) {
+                        DockLayout.editing = !DockLayout.editing
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TopBarSlot(content: @Composable () -> Unit) {
+    Box(
+        Modifier.weight(1f).fillMaxHeight().dockCell(false),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/**
+ * Rawr 17U fork, dock layout: an option's face - its name over its value, white with a dot when it is on, grey
+ * otherwise (no icons, no theme colour).
+ */
+@Composable
+private fun DockFace(
+    label: String,
+    value: String,
+    active: Boolean,
+    enabled: Boolean,
+    orientation: Orientation
+) {
+    val turned = orientation == Orientation.Landscape
+    Column(
+        Modifier.uprightInLandscape(orientation).dockDot(active),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            tr(label),
+            color = if (active) Color(0xFFC9CCD1) else DockLayout.Label,
+            fontFamily = CaptureMono,
+            fontSize = 7.5.sp,
+            lineHeight = 9.sp,
+            letterSpacing = .8.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+        )
+        val joined = !turned && value.count { it == '+' } == 1 && value.length > 5
+        Text(
+            if (joined) buildAnnotatedString {
+                val (left, right) = value.split('+')
+                append(left)
+                withStyle(SpanStyle(fontSize = 7.sp, color = DockLayout.Label)) { append("+") }
+                append(right)
+            } else AnnotatedString(if (turned) tr(value).replace(' ', '\n') else tr(value)),
+            color = when {
+                !enabled -> Color(0xFF5A5C61)
+                active -> DockLayout.AccentText
+                else -> DockLayout.Idle
+            },
+            fontFamily = CaptureMono,
+            fontSize = if (turned) (if (value.split(' ').maxOf { it.length } > 5) 8.5.sp else 10.5.sp)
+            else if (joined) 9.5.sp
+            else if (value.length > 8) 9.sp else if (value.length > 5) 10.sp else 11.5.sp,
+            lineHeight = if (turned) 11.sp else 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = if (turned) 2 else 1,
+            softWrap = false
+        )
+    }
+}
+
+/** Dock layout: a cell that switches something on and off at a tap; a long press opens its settings. */
+@Composable
+private fun DockToggleCell(
+    label: String,
+    value: String,
+    active: Boolean,
+    o: Orientation,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit
+) {
+    val haptics = LocalCaptureHaptics.current
+    Box(
+        Modifier.fillMaxSize().testTag("dock_cell_$label")
+            .captureCombinedClickable(
+                shape = CapturePalette.shape(),
+                onLongClickLabel = "$label settings",
+                onLongClick = {
+                    haptics.longPress()
+                    onLongClick()
+                }
+            ) {
+                haptics.selection()
+                onClick()
+            }
+            .semantics { contentDescription = "$label $value. Tap to switch, long press for settings." },
+        contentAlignment = Alignment.Center
+    ) {
+        DockFace(label, value, active, true, o)
+    }
+}
+
+/** Dock layout: the look in use; a tap opens the look sheet (the film sheet with Film on), a long press its settings. */
+@Composable
+private fun DockLookCell(o: Orientation, context: android.content.Context) {
+    DockToggleCell(
+        "LOOK", LookSheetState.label.uppercase(), LookSheetState.open, o,
+        onLongClick = {
+            val section = if (LookSheetState.film) SettingsSection.FilmSim
+            else SettingsSection.LookHub
+            context.startActivity(SettingsActivity.openIntent(context, section))
+        }
+    ) {
+        LookSheetState.open = !LookSheetState.open
+    }
 }

@@ -12,6 +12,14 @@
 //
 // Caller guarantees GENERAL layouts. Math runs in full float precision even
 // though storage is half/byte (MoltenVK + Adreno parity requirement).
+//
+// GAINMAP_PLAIN=1 builds the variant for captures with no clip boost and no
+// film glow (the default): the flatness probe, the 7x7 clip loop and the glow
+// loads only feed terms that are then exactly zero, so they are compiled out
+// instead of being loaded from the fallback texels. Same output.
+#ifndef GAINMAP_PLAIN
+#define GAINMAP_PLAIN 0
+#endif
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -29,6 +37,8 @@ layout(set = 0, binding = 3, r16ui) uniform readonly uimage2D clipImage;
 // the caller has no glow map; the load is pinned to a 1.0 fallback texel.
 layout(set = 0, binding = 4, rgba16f) uniform readonly image2D glowImage;
 
+// Flags: bit 0 full-res map, 1 HDR chromaticity plane, 2 AgX tap, 3 grade tap, 4 look tap, 5 tonemap tap, 6 tonemap tap
+// in Display P3.
 // AgX tap (flags bit 2): tonemap::AgxGpuBlock for the display headroom; its
 // input matrix maps the HDR input to linear Rec2020 and lookLuma.w is the
 // headroom the result is scaled by. Always bound; read only when flagged.
@@ -51,6 +61,49 @@ layout(std140, set = 0, binding = 5) uniform AgxTap {
 } P;
 #include "../../tonemap_engine/shaders/agx.glsl"
 
+// Look tap (flags bit 4): the look engine's look (GainmapParams::lookTapData / lookStageData). Always bound.
+#define RAWR_LOOK_TAP_BINDING 6
+#define RAWR_LOOK_STAGE_BINDING 7
+#include "../../tonemap_engine/shaders/look/look_tap.glsl"
+
+// Tonemap tap (flags bit 5, GAINMAP_TONEMAP builds only): the look engine's tonemap rendered for the display headroom
+// (tonemap/look/LookTonemap.h packTonemapperHdr). Binding 8: the two RawrScreenFit blocks (sRGB, Display P3; white =
+// headroom; config.y = curve knee, 0 = no stretch; config.z = headroom; config.w = tonemap kind 1 Sigmoid, 2 filmic
+// rgb, 3 Custom curve, 4 Profile curve), binding 9: the tonemap's own block (the four alias it, as in tonemap.comp).
+#ifndef GAINMAP_TONEMAP
+#define GAINMAP_TONEMAP 0
+#endif
+#if GAINMAP_TONEMAP
+#include "../../tonemap_engine/shaders/tonemappers/gamut_mapping.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/screen_fit.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/sigmoid.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/filmic.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/basecurve.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/profilecurve.glsl"
+layout(std140, binding = 8) readonly buffer RawrScreenFitBuffer { RawrScreenFit fit[2]; } rawrFitData;
+layout(std140, binding = 9) readonly buffer RawrTmSigmoidBuffer { RawrSigmoid p; } rawrTmSigmoid;
+layout(std140, binding = 9) readonly buffer RawrTmFilmicBuffer { RawrFilmic p[2]; } rawrTmFilmic;
+layout(std140, binding = 9) readonly buffer RawrTmCurveBuffer { RawrBaseCurve p; } rawrTmCurve;
+layout(std430, binding = 9) readonly buffer RawrTmProfileBuffer { RawrProfileCurve p; } rawrTmProfile;
+#define RAWR_BASECURVE rawrTmCurve.p
+#include "../../tonemap_engine/shaders/tonemappers/basecurve.glsl"
+#define RAWR_PROFILECURVE rawrTmProfile.p
+#include "../../tonemap_engine/shaders/tonemappers/profilecurve.glsl"
+#include "../../tonemap_engine/shaders/tonemappers/hdr_stretch.glsl"
+
+// Look table output (linear DWG) -> the tonemap rendered for the headroom -> linear output RGB in [0, headroom].
+vec3 rawrHdrTonemap(vec3 dwg, uint outIndex) {
+    vec3 rec2020 = (RAWR_SRGB_TO_REC2020 * (RAWR_DWG_TO_SRGB * dwg));
+    uint kind = uint(rawrFitData.fit[outIndex].config.w + 0.5);
+    if (kind == 2u) return rawrFilmicRenderOut(rawrTmFilmic.p[outIndex], rec2020);
+    vec3 display = kind == 1u ? rawrSigmoidRender(rawrTmSigmoid.p, rec2020)
+                 : kind == 3u ? rawrBaseCurveRender(rec2020)
+                              : rawrProfileCurveRender(rec2020);
+    display = rawrHdrStretch(rawrFitData.fit[outIndex], display);
+    return rawrScreenFit(rawrFitData.fit[outIndex], display);
+}
+#endif
+
 layout(push_constant) uniform Push {
     uint mapWidth;
     uint mapHeight;
@@ -72,7 +125,7 @@ layout(push_constant) uniform Push {
     float glowStrength;
     float glowMax;
     float hdrToLinearSrgb[9];
-    uint flags;  // bit 0 full-res map, bit 1 write HDR chromaticity plane, bit 2 AgX tap, bit 3 grade tap
+    uint flags;  // bit 0 full-res map, bit 1 write HDR chromaticity plane, bit 2 AgX tap, bit 3 grade tap, bit 4 look tap
     // SDR adaptive tone curve (lift, key, highlight EV), pre-shifted into the
     // exposed HDR tap's log2 AP1 luminance. Keeps the block at 128 bytes.
     float adaptiveTone[3];
@@ -181,6 +234,7 @@ void main() {
     // must not count as detail. <1% spread: pinned; >8%: real detail.
     // (Calibrated on replay dumps: recovery leaves 0% of masked blocks
     // pinned, ceiling clip leaves ~21% pinned.)
+#if !GAINMAP_PLAIN
     int bx0 = ((pc.flags & 1u) != 0u) ? int(gid.x) : int(gid.x) * 2;
     int by0 = ((pc.flags & 1u) != 0u) ? int(gid.y) : int(gid.y) * 2;
     int bx1 = min(bx0 + 1, int(pc.hdrWidth) - 1);
@@ -193,6 +247,7 @@ void main() {
     vec3 bmx = max(max(fbt0, fbt1), max(fbt2, fbt3));
     vec3 brel = (bmx - bmn) / max(bmx, vec3(1e-3));
     float pinFlat = 1.0 - smoothstep(0.01, 0.08, max(brel.x, max(brel.y, brel.z)));
+#endif
 
     // Scene-exposure match: the SDR base contains the capture exposure gain
     // (tonemap renderExposureEV / film folded EV) but the HDR tap is
@@ -243,10 +298,12 @@ void main() {
     // dark rocks) bounded; strength scales the effect (0 = pure scene tap).
     // Per-channel so halo warmth survives approximately (luma would discard
     // it); the white-tap luma fallback below still guards hue-less cores.
+#if !GAINMAP_PLAIN
     vec3 glowG = max(sanitize(sampleBilinearGlow(uv)), vec3(0.0));
     float glowOn = (pc.useGlow != 0u) ? clamp(pc.glowStrength, 0.0, 1.0) : 0.0;
     vec3 glowT = min(max(glowG, vec3(1.0)), vec3(max(pc.glowMax, 1.0)));
     hdrWork *= mix(vec3(1.0), glowT, glowOn);
+#endif
 
     // HDR working (camera RGB; caller supplies the calibrated
     // camera->linear-sRGB matrix) -> linear sRGB (row-major 3x3 push const).
@@ -257,10 +314,22 @@ void main() {
     // AgX profile: render the exposed tap through AgX for the display
     // headroom so the quotient carries AgX's own highlight color (less
     // desaturated with more headroom) rather than raw scene color.
-    if ((pc.flags & 4u) != 0u) hdrLin = agxRender(hdrWork) * P.agxLookLuma.w;
+    // With the look tap on, AgX runs after the look (below), as in the SDR render.
+    if ((pc.flags & 4u) != 0u && (pc.flags & 16u) == 0u) hdrLin = agxRender(hdrWork) * P.agxLookLuma.w;
     if (gradeChroma != 1.0) {
         float hdrY = dot(vec3(0.21532597, 0.71600819, 0.06866589), hdrLin);
         hdrLin = vec3(hdrY) + (hdrLin - vec3(hdrY)) * gradeChroma;
+    }
+    // Look engine: the SDR's look runs after its grade and before the tonemap; the tap gets the same look.
+    if ((pc.flags & 16u) != 0u) {
+#if GAINMAP_TONEMAP
+        if ((pc.flags & 32u) != 0u)
+            hdrLin = rawrHdrTonemap(rawrLookTapDwg(hdrLin), (pc.flags & 64u) != 0u ? 1u : 0u);
+        else
+#endif
+            hdrLin = rawrLookTap(hdrLin);
+        // AgX behind the look: its input matrix then takes the tap's linear space (not camera RGB) to its base.
+        if ((pc.flags & 4u) != 0u) hdrLin = agxRender(hdrLin) * P.agxLookLuma.w;
     }
     hdrLin = max(hdrLin, vec3(0.0));
 
@@ -340,6 +409,7 @@ void main() {
     // imageLoad: Adreno rejects vkCreateComputePipelines (UNKNOWN) for the
     // branched form. When useClip is off, binding 3 holds a 1x1 all-clear
     // image and the loads are pinned to (0,0), so they stay in bounds.
+#if !GAINMAP_PLAIN
     uint clipBits = 0u;
     uint clipCenter = 0u;
     // Clip mask lives on the half-res sensor grid regardless of map density.
@@ -369,6 +439,7 @@ void main() {
     // being flattened into a hard-edged disc. The chroma term keeps the
     // boost from white-washing saturated pins (their chroma survives).
     float boostW = cover * pinFlat * (1.0 - satW);
+#endif
     // Clipped-core hue fallback: highlight recovery's full-core path emits
     // neutral white (no surviving channel), so the HDR numerator is hue-less
     // while the SDR base still carries color (tonemap curve / film warmth).
@@ -392,7 +463,9 @@ void main() {
     float useLuma = max(1.0 - mcOn, hdrWhiteW * mcOn);
     vec3 logFinal =
         mix(logGain3 * toneScale, vec3(logGainLuma * toneScale), useLuma);
+#if !GAINMAP_PLAIN
     logFinal = mix(logFinal, vec3(log2(max(pc.clipBoost, 1e-9))), boostW);
+#endif
     vec3 norm3 = clamp((logFinal - pc.minLog2) / max(pc.maxLog2 - pc.minLog2, 1e-6), 0.0, 1.0);
     vec3 recovery3 = pow(norm3, vec3(pc.gamma));
     vec3 dithered3 = recovery3 + vec3((ign(vec2(float(gid.x), float(gid.y))) - 0.5) / 255.0);

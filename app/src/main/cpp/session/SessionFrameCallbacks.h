@@ -3,7 +3,9 @@
 #include "color/ExposureNormalizer.h"
 #include "color/HdrHeadroomMeter.h"
 #include "color/RawrAutoExposure.h"
+#include "imaging/LoficAutoExposure.h"
 
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include "image_scopes/types.h"
@@ -18,6 +20,17 @@ class SessionFrameCallbacks final : public pipeline::FrameLifecyclePort,
    public:
     explicit SessionFrameCallbacks(SessionEngine* engine);
     void postDiagnostic(const std::string& line) override;
+    // Night Astro's probe (Dec 9): the latest viewfinder frame's exposure and scene brightness, as JSON
+    // {"valid","ageMs","shutterNs","iso","keyEv","p90Ev","clipEv"} (log2 luma, relative to the frame's clip luma).
+    std::string nightProbe() const;
+    // While on, the scene meter runs on every viewfinder frame even with rawr AE off (Night's manual exposure).
+    void setNightProbeActive(bool on) {
+        nightProbeActive_.store(on, std::memory_order_relaxed);
+        if (on) {
+            std::lock_guard<std::mutex> lock(probeMutex_);
+            probe_ = NightProbe{};
+        }
+    }
     void observePreviewBlackFloor(const metadata::FrameMetadataSnapshot& frame,
                                    const std::optional<std::array<float, 4>>& floor) override;
     void postAudit(const std::string& line) override;
@@ -71,6 +84,9 @@ class SessionFrameCallbacks final : public pipeline::FrameLifecyclePort,
     void recordMultiframeFrame(VkCommandBuffer command, VkImage rawCopy, uint64_t timestampNs,
                                const metadata::FrameMetadataSnapshot& metadata,
                                const color::FrameColorTransform& color) override;
+    void recordMultiframeFrameFromBuffer(VkCommandBuffer command, VkBuffer rawBuffer, uint32_t rowLengthPixels,
+                                         uint64_t timestampNs, const metadata::FrameMetadataSnapshot& metadata,
+                                         const color::FrameColorTransform& color) override;
     void commitMultiframeFrame(uint64_t timestampNs) noexcept override;
     void discardMultiframeFrame(uint64_t timestampNs) noexcept override;
     void retireMultiframeFrame(uint64_t timestampNs) noexcept override;
@@ -86,12 +102,25 @@ class SessionFrameCallbacks final : public pipeline::FrameLifecyclePort,
     rawrcam::color::ExposureNormalizer normalizer_;
     // rawr auto exposure: metered at slot retire, read by postGainFor.
     mutable std::mutex rawrAeMutex_;
+    struct NightProbe {
+        std::uint64_t timestampNs = 0;
+        double shutterNs = 0, iso = 0;
+        float keyEv = 0, p90Ev = 0, clipEv = 0;
+        bool valid = false;
+    };
+    mutable std::mutex probeMutex_;
+    NightProbe probe_;
+    std::atomic<bool> nightProbeActive_{false};
     rawrcam::color::rawr_ae::Controller rawrAe_;
+    rawrcam::imaging::lofic_ae::LiveController loficAe_;
+    rawrcam::imaging::lofic_ae::PreviewIso loficPreviewIso_;
+    rawrcam::color::rawr_ae::ExposureFilter loficNormal_;
+    std::uint32_t loficAeLogCounter_ = 0;
     std::uint64_t rawrAeCameraGeneration_ = 0;
     bool rawrAeEngaged() const;
     // WB sampler: turns the measured sample into a Manual WB request. Rawr 17U fork.
     void updateWbPick(const image_scopes::SceneExposureStatsData* stats);
-    void updateRawrAe(const image_scopes::SceneExposureStatsData* stats, float clipLuma,
+    void updateRawrAe(const image_scopes::SceneExposureStatsData* stats, float clipLuma, float meterScale,
                       const rawrcam::metadata::FrameMetadataSnapshot& metadata, std::uint64_t timestampNs);
     void updateHdrHeadroom(const image_scopes::SceneExposureStatsData* stats, float clipLuma,
                            const rawrcam::metadata::FrameMetadataSnapshot& metadata, std::uint64_t timestampNs);

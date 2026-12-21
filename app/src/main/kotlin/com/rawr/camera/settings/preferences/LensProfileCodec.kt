@@ -369,13 +369,16 @@ internal object LensProfileCodec {
                 }
                 choice(layout, "colourOrder", COLOUR_ORDERS.toList())
                 choice(layout, "liveRemosaic", LIVE_REMOSAIC_QUALITIES.toList())
-                choice(layout, "photoRemosaic", PHOTO_REMOSAIC_QUALITIES.toList())
+                // Older profiles' "standard" / "high" stay valid: they read as Detail.
+                choice(layout, "photoRemosaic", PHOTO_REMOSAIC_QUALITIES + listOf("standard", "high"))
                 choice(layout, "photoOutput", PHOTO_OUTPUTS)
                 flags(layout, "photoPhaseFit")
-                if (layout.optString("photoOutput", "full") != "full")
-                    require(layout.optInt("photoBlock", 1) in listOf(1, 4)) { "photoOutput reduced needs photoBlock 1 or 4" }
+                // Rawr 17U fork: half also on a quad 2x2 photo (the 50>25 Q lenses: remosaic, then the 25 MP
+                // reduction), as the native profile reader allows (CameraProfileJson.cpp).
                 if (layout.optString("photoOutput", "full") == "half")
-                    require(layout.optInt("photoBlock", 1) == 1) { "photoOutput half needs photoBlock 1" }
+                    require(layout.optInt("photoBlock", 1) in listOf(1, 2)) { "photoOutput half needs photoBlock 1 or 2" }
+                else if (layout.optString("photoOutput", "full") != "full")
+                    require(layout.optInt("photoBlock", 1) in listOf(1, 4)) { "photoOutput reduced needs photoBlock 1 or 4" }
             }
             objectField(image, "distortion")
             choice(image, "mirror", LensMirror.entries.map { it.wireName })
@@ -611,7 +614,7 @@ internal object LensProfileCodec {
                     block = layout?.optInt("block", 1)?.takeIf { it in SENSOR_LAYOUT_BLOCKS } ?: 1,
                     colourOrder = layout?.optString("colourOrder")?.takeIf { it in COLOUR_ORDERS },
                     liveRemosaic = layout?.optString("liveRemosaic")?.takeIf { it in LIVE_REMOSAIC_QUALITIES } ?: "standard",
-                    photoRemosaic = layout?.optString("photoRemosaic")?.takeIf { it in PHOTO_REMOSAIC_QUALITIES } ?: "high",
+                    photoRemosaic = layout?.optString("photoRemosaic")?.takeIf { it in PHOTO_REMOSAIC_QUALITIES } ?: "detail",
                     photoBlock = layout?.optInt("photoBlock", 1)?.takeIf { it in SENSOR_LAYOUT_BLOCKS } ?: 1,
                     photoOutput = layout?.optString("photoOutput")?.takeIf { it in PHOTO_OUTPUTS } ?: "full",
                     photoPhaseFit = layout?.optBoolean("photoPhaseFit", false) ?: false

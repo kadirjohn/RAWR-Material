@@ -12,10 +12,34 @@
 #include <vector>
 
 #include "capture/persistence/FrameRecipe.h"
+#include "tonemap/ColorRenderProfile.h"
 #include "develop/render/DenoiseProfile.h"
 #include "encoding/jpeg/JpegPublicDescription.h"
 
 namespace rawrcam::capture {
+void applySingleFrameDevelopTimings(encoding::jpeg::JpegCaptureContext& output, const SingleFrameDevelopResult& result) {
+    const auto& completed = result.completion;
+    output.demosaicMs = result.demosaicMs;
+    output.demosaicSetupMs = result.demosaicSetupMs;
+    output.colorProcessingMs = completed.colorProcessingMs;
+    output.highlightReconstructionMs = completed.highlightReconstructionMs;
+    output.refinementMs = completed.refinementMs;
+    output.tonemapMs = completed.tonemapMs;
+    output.lookStageMs = completed.lookStageMs;
+    output.denoiseMs = completed.denoiseMs;
+    output.gainmapMs = completed.gainmapMs;
+    output.postTailMs = completed.postTailMs;
+    output.captureSharpenMs = completed.captureSharpenMs;
+    output.highlightStage = completed.highlightStage;
+    output.defringeEnabled = completed.defringeEnabled;
+    output.filmRendered = completed.filmRendered;
+    output.filmFallbackMemory = completed.filmFallbackMemory;
+    output.renderSetupMs = completed.renderSetupMs;
+    output.renderEngineBuildMs = completed.engineBuildMs;
+    output.queueGapsMs = completed.queueGapsMs;
+    output.readbackMs = completed.readbackMs;
+    output.renderTotalMs = result.demosaicMs + completed.totalMs;
+}
 SingleFrameCaptureOutputs::~SingleFrameCaptureOutputs() {
     cancelDng();
     resetJpeg();
@@ -29,9 +53,17 @@ void SingleFrameCaptureOutputs::accept(encoding::dng::DngCaptureContext dng, Jpe
     dng_ = std::move(dng);
     if (jpegRequested) jpeg_ = std::move(jpeg);
 }
+void SingleFrameCaptureOutputs::resolveOutputGamut(tonemap::TonemapParams& tone, bool filmEnabled) {
+    if (!jpeg_) return;
+    const bool p3 = tonemap_integration::applyDisplayP3Output(
+        jpeg_->output.outputGamut == encoding::jpeg::OutputGamut::DisplayP3, filmEnabled, tone);
+    jpeg_->output.outputGamut = p3 ? encoding::jpeg::OutputGamut::DisplayP3 : encoding::jpeg::OutputGamut::SRgb;
+}
 void SingleFrameCaptureOutputs::prepare(const imaging::RawSnapshot& captured, const tonemap::TonemapParams& tone,
                                         float gain, bool filmEnabled) {
-    std::string description = encoding::kCapturedWith;
+    // A DNG-only capture keeps the description its context was given (the look text from the recipe).
+    std::string description = !jpeg_ && dng_ && !dng_->imageDescription.empty() ? dng_->imageDescription
+                                                                               : std::string(encoding::kCapturedWith);
     if (jpeg_) {
         if (captured.metadata.cameraContext) applySingleFrameCaptureMetadata(jpeg_->output, captured);
         auto frozen = tone;
@@ -44,7 +76,8 @@ void SingleFrameCaptureOutputs::prepare(const imaging::RawSnapshot& captured, co
                 : 0.0f;
         description = encoding::jpeg::buildPublicDescription(
             settings, frozen, jpeg_->output.rendererDisplayName, jpeg_->output.quality, jpeg_->output.subsampling,
-            filmEnabled, jpeg_->output.filmDescription, strength, a, b);
+            filmEnabled, jpeg_->output.filmDescription, strength, a, b, /*rendererExport=*/false,
+            settings.denoiseStrength > 0 && !develop::rendered::legacyDenoiseRequested());
         jpeg_->output.imageDescription = description;
     }
     // Flash (from apos-fandango's rawr-xiaomi14u) (Dec 5, user): a line when the flash fired (or the torch lit) this frame. ASCII only: EXIF
@@ -102,7 +135,8 @@ bool SingleFrameCaptureOutputs::startJpeg(const SingleFrameDevelopResult& result
         jpeg_->output.imageDescription = encoding::jpeg::buildPublicDescription(
             jpeg_->develop, result.context->tonemapParams, jpeg_->output.rendererDisplayName, jpeg_->output.quality,
             jpeg_->output.subsampling, /*filmRendered=*/false, jpeg_->output.filmDescription,
-            result.context->denoiseStrength, result.context->denoiseNoiseA, result.context->denoiseNoiseB);
+            result.context->denoiseStrength, result.context->denoiseNoiseA, result.context->denoiseNoiseB,
+            /*rendererExport=*/false, result.context->chromaDenoise);
         emit("JPEG_FILM_FALLBACK_DESCRIPTION requestId=" + std::to_string(completed.requestId));
     }
 
@@ -115,25 +149,7 @@ bool SingleFrameCaptureOutputs::startJpeg(const SingleFrameDevelopResult& result
     jpegContext.output.appliedLensShadingCorrection = jpegContext.develop.lensShadingCorrectionEnabled;
     jpegContext.output.appliedFccSteps = jpegContext.develop.fccSteps;
     jpeg_.reset();
-    jpegContext.output.demosaicMs = result.demosaicMs;
-    jpegContext.output.demosaicSetupMs = result.demosaicSetupMs;
-    jpegContext.output.colorProcessingMs = completed.colorProcessingMs;
-    jpegContext.output.highlightReconstructionMs = completed.highlightReconstructionMs;
-    jpegContext.output.refinementMs = completed.refinementMs;
-    jpegContext.output.tonemapMs = completed.tonemapMs;
-    jpegContext.output.denoiseMs = completed.denoiseMs;
-    jpegContext.output.gainmapMs = completed.gainmapMs;
-    jpegContext.output.postTailMs = completed.postTailMs;
-    jpegContext.output.captureSharpenMs = completed.captureSharpenMs;
-    jpegContext.output.highlightStage = completed.highlightStage;
-    jpegContext.output.defringeEnabled = completed.defringeEnabled;
-    jpegContext.output.filmRendered = completed.filmRendered;
-    jpegContext.output.filmFallbackMemory = completed.filmFallbackMemory;
-    jpegContext.output.renderSetupMs = completed.renderSetupMs;
-    jpegContext.output.renderEngineBuildMs = completed.engineBuildMs;
-    jpegContext.output.queueGapsMs = completed.queueGapsMs;
-    jpegContext.output.readbackMs = completed.readbackMs;
-    jpegContext.output.renderTotalMs = result.demosaicMs + completed.totalMs;
+    applySingleFrameDevelopTimings(jpegContext.output, result);
     const std::string displayName = jpegContext.output.displayName;
     const bool ultraHdr =
         jpegContext.output.ultraHdr.enabled && result.pixels.gainmapPixels && result.pixels.gainmapBytes > 0;

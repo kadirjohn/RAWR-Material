@@ -1,6 +1,8 @@
 // Rawr 17U fork: RAW video (video/RawVideoWriter) from Kotlin (com.rawr.camera.video.RawVideoNative).
 #include <jni.h>
 
+#include <algorithm>
+
 #include <string>
 
 #include "video/RawVideoWriter.h"
@@ -33,6 +35,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_RawVideoNative_nati
     rawrcam::video::RawVideoWriter::instance().offerAudio(reinterpret_cast<const uint8_t*>(data), size_t(bytes),
                                                          int64_t(timestampNs));
     env->ReleaseByteArrayElements(pcm, data, JNI_ABORT);
+}
+
+// Rawr 17U fork, Photo's BURST drive: keep 1 camera frame in `every`, `maxFrames` at most.
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_RawVideoNative_nativeBurst(JNIEnv*, jclass, jint every,
+                                                                                      jint maxFrames) {
+    rawrcam::video::RawVideoWriter::instance().setBurst(uint32_t(std::max(1, int(every))),
+                                                        uint32_t(std::max(0, int(maxFrames))));
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_RawVideoNative_nativeViewfinderHidden(JNIEnv*, jclass) {
@@ -110,6 +119,28 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_RawVideoConvertN
         p.focalLengthMm = d[62];
         p.aperture = d[63];
     }
+    // Rawr 17U fork: [64] 1 = write the lens distortion, then width, height, fx, fy, cx, cy, k[8], outputScale of the
+    // profile's model and the raw frame's width and height.
+    if (env->GetArrayLength(doubles) >= 82) {
+        jdouble d[18];
+        env->GetDoubleArrayRegion(doubles, 64, 18, d);
+        if (d[0] > 0.5 && d[1] > 0 && d[2] > 0 && d[16] > 0 && d[17] > 0) {
+            rawrcam::geometry::LensDistortionModel m;
+            m.width = uint32_t(d[1]);
+            m.height = uint32_t(d[2]);
+            m.fx = d[3];
+            m.fy = d[4];
+            m.cx = d[5];
+            m.cy = d[6];
+            for (int k = 0; k < 8; ++k) m.k[size_t(k)] = d[7 + k];
+            m.outputScale = d[15] > 0 ? d[15] : 1.0;
+            if (rawrcam::geometry::isValid(m)) {
+                p.distortion = m;
+                p.rawWidth = uint32_t(d[16]);
+                p.rawHeight = uint32_t(d[17]);
+            }
+        }
+    }
     std::string* s[4] = {&p.make, &p.model, &p.uniqueModel, &p.software};
     const jsize n = std::min<jsize>(4, env->GetArrayLength(strings));
     for (jsize k = 0; k < n; ++k) {
@@ -130,6 +161,30 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_RawVideoConvertN
     std::string error;
     converter(handle)->writeDng(size_t(index), fd, compressed == JNI_TRUE, error);
     return env->NewStringUTF(error.c_str());
+}
+
+// Rawr 17U fork, burst viewer: frames merged into one DNG; "" or the error, then '|' and the stacker's report.
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_RawVideoConvertNative_nativeMerge(
+    JNIEnv* env, jclass, jlong handle, jint first, jint count, jint combine, jint fd) {
+    std::string error, report;
+    converter(handle)->mergeDng(size_t(std::max(0, int(first))), size_t(std::max(0, int(count))), int(combine), fd,
+                                error, report);
+    return env->NewStringUTF((error + "|" + report).c_str());
+}
+
+// Rawr 17U fork, burst viewer: {width, height, pixels...} (0xAARRGGBB), or an empty array when the frame can't be read.
+extern "C" JNIEXPORT jintArray JNICALL Java_com_rawr_camera_video_RawVideoConvertNative_nativeThumbnail(
+    JNIEnv* env, jclass, jlong handle, jint index, jint shift) {
+    std::vector<uint32_t> argb;
+    uint32_t w = 0, h = 0;
+    std::string error;
+    if (!converter(handle)->thumbnail(size_t(index), int(shift), argb, w, h, error)) return env->NewIntArray(0);
+    jintArray out = env->NewIntArray(jsize(argb.size() + 2));
+    if (!out) return nullptr;
+    const jint size[2] = {jint(w), jint(h)};
+    env->SetIntArrayRegion(out, 0, 2, size);
+    env->SetIntArrayRegion(out, 2, jsize(argb.size()), reinterpret_cast<const jint*>(argb.data()));
+    return out;
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_RawVideoConvertNative_nativeWav(JNIEnv* env, jclass,

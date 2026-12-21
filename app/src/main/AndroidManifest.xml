@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -23,6 +24,23 @@
         <intent>
             <action android:name="android.intent.action.GET_CONTENT" />
             <data android:mimeType="*/*" />
+        </intent>
+        <!-- Rawr 17U fork: the gallery button asks Android which app opens photos and videos (MainActivity.openGalleryImage). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.provider.action.REVIEW" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_GALLERY" />
         </intent>
         <!-- Rawr 17U fork: Anton Tretiakov's LOFIC RAW app (Settings > Photo > Capture > LOFIC RAW app). -->
         <package android:name="app.loficraw" />
@@ -95,6 +113,10 @@
             android:enableOnBackInvokedCallback="true"
             android:label="@string/settings_title"
             android:theme="@style/Theme.SettingsBaseline" />
+        <!-- Rawr 17U fork: the burst viewer (DRIVE on BURST). -->
+        <activity android:name=".burst.BurstViewerActivity" android:exported="false" android:label="Rawr Bursts" />
+        <!-- Rawr 17U fork: the Frames screen (photo frames). -->
+        <activity android:name=".frame.FrameActivity" android:exported="false" android:label="Rawr Frames" />
         <!-- Rawr 17U fork: LOFIC camera of the Xiaomi 17 Ultra main camera (Anton Tretiakov's X17U LOFIC RAW). -->
         <activity
             android:name=".lofic.LoficActivity"
@@ -123,6 +145,22 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+        </activity>
+        <!-- Rawr 17U fork: Rawr in Android's camera list (the double press on the power button opens it in Photo; the
+             video camera action in Video). It only brings the viewfinder to the front (CameraIntentActivity). -->
+        <activity
+            android:name=".CameraIntentActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.VIDEO_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- Rawr 17U fork: the Photography Kit grip. Attaching it offers Rawr in the system's "open with" dialog; with
              "always" the USB permission is kept, so Rawr reads the grip without asking each time. -->

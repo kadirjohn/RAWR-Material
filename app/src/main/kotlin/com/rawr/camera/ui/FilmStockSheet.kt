@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -92,17 +93,33 @@ private class Card(
 /** The sheet's tabs; [quickGroup] names the PARAMS quick-card group shown above the sheet for the tab. */
 internal enum class FilmSheetTab(val label: String, val quickGroup: String?) {
     Presets("PRESETS", null), Negative("NEGATIVE", "EXPOSURE"), Cinema("CINEMA", "EXPOSURE"),
-    Slide("SLIDE", "EXPOSURE"), Paper("PAPER", "EXPOSURE"), Filter("FILTER", "DIFFUSION"),
+    Slide("SLIDE", "EXPOSURE"), Bw("B&W", "EXPOSURE"), Paper("PAPER", "EXPOSURE"), Filter("FILTER", "DIFFUSION"),
     Grain("GRAIN", "GRAIN"), Halation("HALATION", "HALATION")
 }
 
 private typealias Tab = FilmSheetTab
 
 // Positions in FilmStocks.films (the native profile order).
-private val NegativeFilms = listOf(2, 1, 3, 4, 5, 0, 6, 7, 13, 14, 15)
+private val NegativeFilms = listOf(2, 1, 3, 4, 5, 0, 6, 7, 13, 14, 15, 20, 21, 22, 23, 24)
 private val CinemaFilms = listOf(8, 9, 10, 11, 12)
-private val SlideFilms = listOf(16, 17, 18, 19)
-private val FujiFilms = setOf(13, 14, 15, 18, 19)
+private val SlideFilms = listOf(16, 17, 25, 18, 19)
+// Rawr 17U fork: black-and-white films from FLX Film Lab, by maker.
+private val BwFilms = listOf(26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44)
+
+private fun filmBrand(i: Int): String = when (i) {
+    13, 14, 15, 18, 19, 38, 39 -> "FUJIFILM"
+    20, 21, 22 -> "KONICA"
+    23, 24, 40, 41, 42 -> "AGFA"
+    43, 44 -> "POLAROID"
+    in 31..37 -> "ILFORD"
+    else -> "KODAK"
+}
+
+private fun paperBrand(i: Int): String = when (i) {
+    5 -> "FUJIFILM"
+    8, 9 -> "ILFORD"
+    else -> "KODAK"
+}
 
 /**
  * Rawr 17U fork: what the viewfinder shows while a card is held, for [FilmCompareOverlay]: the look in use on the
@@ -172,6 +189,7 @@ private fun stockEdit(field: FilmSimDiscreteField, index: Int): LookEdit =
 internal fun filmSheetTabOf(film: Int): FilmSheetTab = when (film) {
     in CinemaFilms -> Tab.Cinema
     in SlideFilms -> Tab.Slide
+    in BwFilms -> Tab.Bw
     else -> Tab.Negative
 }
 
@@ -181,13 +199,26 @@ private val GrainSteps = listOf(0.5f to "Light", 1f to "Medium", 2f to "Strong")
 // Halation shows only around bright lights; 1 is the stock default, so the steps go up from there (max 4).
 private val HalationSteps = listOf(1f to "Low", 2f to "Medium", 4f to "High")
 
+/** Rawr 17U fork: whether the capture screen is in Video, where the film leaves some effects out. */
+internal object FilmVideoLimits {
+    var video by mutableStateOf(false)
+    const val HALATION_NOTE = "Not in video: halation is too heavy to run on every frame. Photos keep it."
+    const val SCANNER_NOTE = "Not in video: the scanner is too heavy to run on every frame. Photos keep it."
+    const val PRINT_DIFFUSION_NOTE = "Not in video: print diffusion is too heavy to run on every frame. Photos keep it."
+    const val PHOTO_ONLY = "Photo only"
+    const val LOG_NOTICE = "FILM is not recorded with LOG or HDR on. This video keeps the LOG / HDR picture."
+    const val DCP_NOTICE = "FILM is not recorded with a lens DCP profile. This video keeps the DCP colour."
+    const val FPS_NOTICE = "FILM is not recorded above 30 fps. This video keeps the picture without the film."
+}
+
 /** Long-press help for the sheet's tabs. */
 private fun tabHelp(tab: FilmSheetTab): String = when (tab) {
     FilmSheetTab.Presets -> "Presets: saved film looks (stock, paper and settings). Tap a card to use one; hold it to see it on the viewfinder."
     FilmSheetTab.Negative -> "Negative film: colour negative stocks, printed on the paper chosen in PAPER. Tap to use, hold to see it on the viewfinder."
     FilmSheetTab.Cinema -> "Cinema film: Kodak motion picture negatives - Vision3 daylight (D) and tungsten (T), and Verita - printed on the paper chosen in PAPER."
     FilmSheetTab.Slide -> "Slide film: reversal stocks, scanned directly with no print, so PAPER goes away while one is in use."
-    FilmSheetTab.Paper -> "Print paper: the paper the negative is printed on; it sets the print's contrast and colour. 2383 and 2393 are cinema print films."
+    FilmSheetTab.Bw -> "Black-and-white film, printed on a black-and-white paper (Multigrade RC), chosen on its own. Polaroid 553 and Polapan Pro 100 are instant prints, with no paper. Tap to use, hold to see it on the viewfinder."
+    FilmSheetTab.Paper -> "Print paper: the paper the negative is printed on; it sets the print's contrast and colour. 2383 and 2393 are cinema print films; Multigrade RC and FB are black-and-white papers, 2302 a black-and-white print film."
     FilmSheetTab.Filter -> "Filter: a diffusion filter in front of the lens, a glow around the highlights. Pick the filter, then its strength from 1/8 to 2, as on the glass."
     FilmSheetTab.Grain -> "Grain: the film's grain over the picture. Light, medium or strong; amount and size in the settings above."
     FilmSheetTab.Halation -> "Halation: the red glow of light bouncing back through the film base around bright lights. Best seen on lamps, the sun or reflections; a flat scene shows little."
@@ -213,7 +244,7 @@ private fun cardsFor(tab: Tab, quick: FilmSimQuickState): List<Card> {
     val film = quick.discretes["Film"]?.selectedIndex ?: -1
     val paper = quick.discretes["Paper"]?.selectedIndex ?: -1
     fun films(list: List<Int>) = list.map { i ->
-        Card("film$i", if (i in FujiFilms) "FUJIFILM" else "KODAK", FilmStocks.films.getOrElse(i) { "?" },
+        Card("film$i", filmBrand(i), FilmStocks.films.getOrElse(i) { "?" },
             stockEdit(FilmSimDiscreteField.Film, i), i == film)
     }
     return when (tab) {
@@ -224,8 +255,9 @@ private fun cardsFor(tab: Tab, quick: FilmSimQuickState): List<Card> {
         Tab.Negative -> films(NegativeFilms)
         Tab.Cinema -> films(CinemaFilms)
         Tab.Slide -> films(SlideFilms)
+        Tab.Bw -> films(BwFilms)
         Tab.Paper -> FilmStocks.papers.mapIndexed { i, name ->
-            Card("paper$i", if (i == 5) "FUJIFILM" else "KODAK", name, stockEdit(FilmSimDiscreteField.Paper, i), i == paper)
+            Card("paper$i", paperBrand(i), name, stockEdit(FilmSimDiscreteField.Paper, i), i == paper)
         }
         Tab.Filter -> {
             val on = quick.flags["CameraDiffusionEnabled"]?.enabled == true
@@ -279,7 +311,9 @@ internal fun FilmSheetPanel(
     /** Rawr 17U fork: opens ALL PARAMS (every film parameter); null hides the chip. */
     onAllParams: (() -> Unit)? = null,
     /** Rawr 17U fork: picks a Rawr photo whose film look becomes a preset; null hides "+ FROM PHOTO". */
-    onImportPhoto: (() -> Unit)? = null
+    onImportPhoto: (() -> Unit)? = null,
+    /** Rawr 17U fork: with the look engine on (#230), the LOOKS chip switches to the look library; null hides it. */
+    onLooks: (() -> Unit)? = null
 ) {
     val film = quick.discretes["Film"]?.selectedIndex ?: -1
     var tab by remember { mutableStateOf(filmSheetTabOf(film)) }
@@ -303,6 +337,7 @@ internal fun FilmSheetPanel(
             onClose = onClose,
             onAllParams = onAllParams,
             onImportPhoto = onImportPhoto,
+            onLooks = onLooks,
             onSelectPreset = onSelectPreset,
             onApply = onApply,
             onHold = { edit ->
@@ -334,7 +369,9 @@ internal fun FilmStockSheet(
      * instead of above the sheet; null: no chip.
      */
     groupLabel: String? = null,
-    groupContent: (@Composable () -> Unit)? = null
+    groupContent: (@Composable () -> Unit)? = null,
+    /** Rawr 17U fork: the LOOKS chip (look engine on, #230); null hides it. */
+    onLooks: (() -> Unit)? = null
 ) {
     var showGroup by remember(tab) { mutableStateOf(false) }
     val showHelp = rememberControlHelp()
@@ -347,6 +384,14 @@ internal fun FilmStockSheet(
     LaunchedEffect(undoLook) { if (undoLook != null) { kotlinx.coroutines.delay(5000); undoLook = null } }
     LookPanel(modifier.testTag("film_stock_sheet")) {
         LookPanelHeader("Film", "Close Film", "film_sheet_close", onClose) {
+            // Rawr 17U fork: with the look engine on (#230) a film look is one of the looks: back to the library.
+            if (onLooks != null) {
+                LookSheetHeaderButton(
+                    label = "Looks",
+                    tag = "film_sheet_looks",
+                    onClick = onLooks
+                )
+            }
             val undo = undoLook
             LookSheetHeaderButton(
                 label = if (undo != null) "Undo" else "Reset",
@@ -376,8 +421,11 @@ internal fun FilmStockSheet(
             selectedTab = tab.name,
             tagFor = { "film_sheet_tab:$it" },
             labelFor = { name ->
-                tabs.firstOrNull { it.name == name }?.label
-                    ?.lowercase()?.replaceFirstChar { it.uppercase() } ?: name
+                when (val t = tabs.firstOrNull { it.name == name }) {
+                    FilmSheetTab.Bw -> "B&W"
+                    null -> name
+                    else -> t.label.lowercase().replaceFirstChar { it.uppercase() }
+                }
             },
             onSelect = { name ->
                 tabs.firstOrNull { it.name == name }?.let(onTab)
@@ -385,10 +433,10 @@ internal fun FilmStockSheet(
         )
         if (groupLabel != null && groupContent != null) {
             LookPanelAction(
-                label = tr(groupLabel) + if (showGroup) " ▴" else " ▾",
+                label = tr("Settings") + if (showGroup) " ▴" else " ▾",
                 tag = "film_sheet_group",
                 modifier = Modifier.padding(start = 8.dp),
-                onHelp = { showHelp("Show the settings for this tab. Tap again to return to film choices.") },
+                onHelp = { showHelp("$groupLabel: this tab's settings, in place of the cards. Tap again for the cards.") },
                 onClick = { showGroup = !showGroup }
             )
         }
@@ -404,6 +452,16 @@ internal fun FilmStockSheet(
         }
         if (showGroup && groupContent != null) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { groupContent() }
+            return@LookPanel
+        }
+        // Rawr 17U fork: halation is not part of the film in video (FilmSimLook.forVideo).
+        if (FilmVideoLimits.video && tab == FilmSheetTab.Halation) {
+            Text(
+                tr(FilmVideoLimits.HALATION_NOTE),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)
+            )
             return@LookPanel
         }
         val cards = cardsFor(tab, quick)

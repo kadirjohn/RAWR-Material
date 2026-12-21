@@ -16,9 +16,15 @@ import androidx.compose.ui.unit.dp
 internal enum class ThemePreset(val label: String, val accent: Long, val accentSoft: Long) {
     Leica("LEICA", 0xFFE2001A, 0xFFFF4D5E),
     Monet("MONET", 0xFFA8C7FA, 0xFFD3E3FD),
+    // Rawr 17U fork: the new layout's first red, warmer and softer than LEICA (Paulo, Dec 8).
+    Ember("EMBER", 0xFFE5483F, 0xFFFF7A70),
     Mono("MONO", 0xFFEDEDED, 0xFFBDBDBD),
     Steel("STEEL", 0xFF7F9BB3, 0xFFA9BED0),
     Sage("SAGE", 0xFF8FA88A, 0xFFB3C7AE),
+    // Rawr 17U fork: the new layout's tones, now themes for both layouts (Layout > Colours).
+    Amber("AMBER", 0xFFF2A33A, 0xFFF7C27A),
+    Green("GREEN", 0xFF7FD38B, 0xFFA8E2B0),
+    Blue("BLUE", 0xFF6FB1FF, 0xFF9CCBFF),
     Custom("CUSTOM", 0xFFE2001A, 0xFFFF4D5E)
 }
 
@@ -49,7 +55,8 @@ internal enum class ThemeColor(val label: String, val description: String, val l
  */
 internal object CapturePalette {
     private var prefs: SharedPreferences? = null
-    var preset by mutableStateOf(ThemePreset.Leica)
+    // EMBER by default (Paulo, Dec 8).
+    var preset by mutableStateOf(ThemePreset.Ember)
         private set
     private val overrides = mutableStateMapOf<ThemeColor, Color>()
     private val monetColors = mutableStateMapOf<ThemeColor, Color>()
@@ -128,7 +135,7 @@ internal object CapturePalette {
         val p = app.getSharedPreferences("rawr_theme", Context.MODE_PRIVATE)
         prefs = p
         preset = p.getString(KEY_PRESET, null)?.let { name -> ThemePreset.entries.firstOrNull { it.name == name } }
-            ?: ThemePreset.Leica
+            ?: ThemePreset.Ember
         buttonShape = p.getString(KEY_SHAPE, null)?.let { n -> ButtonShapeStyle.entries.firstOrNull { it.name == n } }
             ?: ButtonShapeStyle.Pill
         valueBackgrounds = p.getBoolean(KEY_BACKGROUNDS, true)
@@ -163,7 +170,7 @@ internal object CapturePalette {
         save()
     }
 
-    fun reset() = selectPreset(ThemePreset.Leica)
+    fun reset() = selectPreset(ThemePreset.Ember)
 
     private fun save() {
         val p = prefs ?: return

@@ -40,6 +40,47 @@ internal class CaptureSettingsSync(
     private var started = false
     private var encoderPrewarmRetry: Job? = null
 
+    /** While true the preview shows the look at its defaults; saved settings are never touched. */
+    @Volatile private var comparing = false
+
+    /**
+     * Hold-to-compare: shows the preview with this look's own defaults (neutral tone, the AgX preset's values, the
+     * film preset's look) while held, then puts the edited values back. Only the live preview changes.
+     */
+    fun setLookCompare(active: Boolean) {
+        if (comparing == active) return
+        comparing = active
+        val settings = latestSettings()
+        runCatching {
+            // The look engine's look: "before" is the saved look the tweaks came from.
+            if (settings.lookEngineEnabled) {
+                val shown = if (active) settings.activeSavedLook()?.look?.let { settings.effectiveLookForMode(it) } else null
+                (shown ?: settings.effectiveLookForMode()).let { previewCoordinator.setLook(it.toControls(), it.lookLutId.orEmpty()) }
+            }
+            if (active) {
+                LiveTonemapState.values.value?.let { live ->
+                    val contract = com.rawr.camera.model.TonemapControlContract
+                    previewCoordinator.setTonemapParameters(live.copy(
+                        renderExposure = 0f, blacks = contract.TONE_UI_NEUTRAL, shadows = contract.TONE_UI_NEUTRAL,
+                        contrast = contract.TONE_UI_NEUTRAL, midtones = contract.TONE_UI_NEUTRAL,
+                        highlights = contract.TONE_UI_NEUTRAL, whites = contract.TONE_UI_NEUTRAL,
+                        saturation = contract.SATURATION_NEUTRAL, vibrance = contract.VIBRANCE_NEUTRAL
+                    ))
+                }
+                if (settings.isAgxActive()) previewCoordinator.setAgxParameters(settings.activeAgxDefaults())
+                if (settings.filmOn() && !settings.isVideo) {
+                    val base = settings.selectedFilmPreset()?.look
+                    if (base != null) previewCoordinator.setFilmSimLook(base.toFloatArray(), base.toIntArray())
+                }
+            } else {
+                LiveTonemapState.values.value?.let { previewCoordinator.setTonemapParameters(it) }
+                LiveTonemapState.agx.value?.let { previewCoordinator.setAgxParameters(it) }
+                val shown = settings.filmValues().forVideo(settings.isVideo)
+                previewCoordinator.setFilmSimLook(shown.toFloatArray(), shown.toIntArray())
+            }
+        }
+    }
+
     fun start() {
         check(!started)
         started = true
@@ -50,11 +91,16 @@ internal class CaptureSettingsSync(
         syncSetting({ it.controlSurfaceStyle }) { controller.dispatch(SetControlSurfaceStyle(it)) }
         syncSetting({ it.lensBarGrouping }) { controller.dispatch(com.rawr.camera.architecture.SetLensBarGrouping(it)) }
         syncSetting({ it.lensBarSize }) { controller.dispatch(com.rawr.camera.architecture.SetLensBarSize(it)) }
-        // OIS follows its setting, except while the gyro stabilisation is applied to the recording
+        // OIS follows its setting, except while the gyro-only stabilisation is applied to the recording
         // (video/NativeStabilizer.kt: StabilizerState.applied; Rawr 17U fork: it was off whenever Stabilisation was set).
+        // Optical + image stabilisation keeps it on: the correction is measured on the picture OIS already steadied.
         syncStream(
-            combine(values.map { it.oisEnabledPreference }, com.rawr.camera.video.StabilizerState.applied) { ois, stab ->
-                ois && !stab
+            combine(
+                values.map { it.oisEnabledPreference },
+                com.rawr.camera.video.StabilizerState.applied,
+                com.rawr.camera.video.StabilizerState.imageStab
+            ) { ois, stab, image ->
+                ois && (!stab || image)
             }.distinctUntilChanged()
         ) {
             com.rawr.camera.video.StabilizerState.setOis(it)
@@ -76,6 +122,15 @@ internal class CaptureSettingsSync(
         ) { previewCoordinator.setAntibandingMode(it) }
         // rawr AE keeps its shutter in step with it under Auto, PWM LEDs included (native FlickerPeriod.h).
         syncStream(sensedFlickerPeriodNs) { previewCoordinator.setSensedFlickerPeriodNs(it) }
+        // Rawr 17U fork: Open Gate's stabilisation crop (video/VideoStabCrop): the viewfinder frames it at once, and
+        // the next take's pipeline and encoder are prepared at the cropped size.
+        var stabCropFirst = true
+        syncStream(com.rawr.camera.video.VideoStabCrop.sixtyFourths) { _ ->
+            val state = controller.state.value
+            applyStabCrop(state.captureMode, state.videoResolution)
+            if (stabCropFirst) stabCropFirst = false
+            else if (state.videoResolution == VideoResolutionMode.OPEN_GATE) prewarmVideo()
+        }
         syncSetting({ it.highlightProtection }) {
             previewCoordinator.setPostGainKneeWidthEv(com.rawr.camera.settings.model.postGainKneeWidthEvFor(it))
         }
@@ -102,6 +157,12 @@ internal class CaptureSettingsSync(
             previewCoordinator.setAutoMinFps(com.rawr.camera.settings.model.autoMinFpsForId(it))
         }
         syncSetting({ it.persistZslRingEnabled }) { previewCoordinator.setPersistZslRingEnabled(it) }
+        // Rawr 17U fork: Video mode and fps reach the engine before the camera opens (this binding is part of the
+        // initial-config gate). At 60 fps the 1x pads more sensor rows; sent later, the first viewfinder frames
+        // were cropped for 30 fps and then jumped ~12% sideways (4K60 opening).
+        syncSetting({ it.isVideo to com.rawr.camera.settings.model.videoFpsOrDefault(it.videoFps) }) { (video, fps) ->
+            previewCoordinator.setVideoMode(video, fps)
+        }
         syncSetting({ it.photoLensShadingEnabled }) { previewCoordinator.setLensShadingCorrectionEnabled(it) }
         // The viewfinder frames what the current mode saves.
         syncSetting({ if (it.isVideo) it.videoDistortionCorrectionEnabled else it.distortionCorrectionEnabled }) {
@@ -127,20 +188,31 @@ internal class CaptureSettingsSync(
             ) it.activeMultiframeTuning.bracketEv else 0f
         }) { previewCoordinator.setHdrPlusHeadroomMaxEv(it) }
         syncSetting({ it.persistentEngineEnabled }) { previewCoordinator.setPersistentEngineEnabled(it) }
+        // The look first, so enabling the engine builds it with the current look (native keeps it while off).
+        syncSetting({ it.effectiveLookForMode().let { l -> l.toControls().toList() to l.lookLutId.orEmpty() } }) { (controls, id) ->
+            previewCoordinator.setLook(controls.toFloatArray(), id)
+        }
+        syncSetting({ it.lookEngineEnabled }) { previewCoordinator.setLookEngineEnabled(it) }
         // Keyed on profile identity + LUT structure (tone normalized out):
         // native profile switches rebuild the tonemap engine, so tone-only
         // edits must not retrigger them (tone flows via setTonemapParameters).
         syncSetting({ it.renderProfileSyncKey() }) { (profile, id, _) ->
             previewCoordinator.setColorRenderProfile(profile, id)
         }
-        // Film simulation is a photo look; the Video viewfinder must not apply it.
-        syncSetting({ it.filmSimEnabled && !it.isVideo }) { previewCoordinator.setFilmSim(it) }
+        // Rawr 17U fork: in Video the viewfinder shows the film only where a recording runs it - not with LOG / HDR
+        // on and not above 30 fps (VideoRecorder's filmWanted, videoFilmAllowed): it kept showing the film with LOG
+        // on while the recording had the LOG picture (Paulo, Dec 13). filmOn() so the look engine's film counts too.
+        syncSetting({ it.filmOn() && !(it.isVideo && (it.videoLogEnabled || it.videoFps > 30)) }) {
+            previewCoordinator.setFilmSim(it)
+        }
         // Rawr 17U fork: Photo and Video each keep their own viewfinder resolution.
         syncSetting({ if (it.isVideo) it.videoViewfinderDivisor else it.viewfinderDivisor }) {
             previewCoordinator.setViewfinderDivisor(it)
         }
-        syncSetting({ it.filmSimLook }) { look ->
-            previewCoordinator.setFilmSimLook(look.toFloatArray(), look.toIntArray())
+        // Rawr 17U fork: in Video the viewfinder shows the film as a recording runs it (FilmSimLook.forVideo).
+        syncSetting({ it.isVideo }) { com.rawr.camera.ui.FilmVideoLimits.video = it }
+        syncSetting({ it.filmValues().forVideo(it.isVideo) }) { look ->
+            if (!comparing) previewCoordinator.setFilmSimLook(look.toFloatArray(), look.toIntArray())
         }
         syncSetting({ it.peakingSensitivityId }) { id ->
             com.rawr.camera.ui.PeakingLevelState.id = id
@@ -153,7 +225,7 @@ internal class CaptureSettingsSync(
             previewCoordinator.setFocusPeakingSensitivity(sensitivity)
         }
         syncStream(LiveTonemapState.values.filterNotNull()) { applyTonemapState(it) }
-        syncStream(LiveTonemapState.agx.filterNotNull()) { previewCoordinator.setAgxParameters(it) }
+        syncStream(LiveTonemapState.agx.filterNotNull()) { if (!comparing) previewCoordinator.setAgxParameters(it) }
         firstApplies = bindings.size
         bindings.forEach { collect -> scope.launch { collect() } }
     }
@@ -182,7 +254,19 @@ internal class CaptureSettingsSync(
      * Open Gate and Photo show the full frame (clear). Output sizes are
      * sensor-landscape, matching the recorder's frame sizes.
      */
+    /**
+     * Rawr 17U fork: Open Gate's stabilisation crop goes native only in Video at Open Gate. Native frames the idle
+     * viewfinder's "no crop" case (Photo, and Open Gate) the same way, so a crop left set showed in Photo too
+     * (itzdfplayer, Dec 14: the 23mm's Strong crop on the 59mm's viewfinder, presentation crop 1664x1248 of 2048x1536).
+     */
+    private fun applyStabCrop(mode: CaptureMode, resolution: VideoResolutionMode) {
+        val n = if (mode == CaptureMode.Video && resolution == VideoResolutionMode.OPEN_GATE)
+            com.rawr.camera.video.VideoStabCrop.sixtyFourths.value else 0
+        previewCoordinator.setVideoStabCrop(n)
+    }
+
     fun updatePreviewCrop(mode: CaptureMode, resolution: VideoResolutionMode) {
+        applyStabCrop(mode, resolution)
         // The recorder's frame (VideoCropRequest); native resolves Open Gate and applies the
         // aspect and halving with the same rule, for the viewfinder and the prewarm.
         val state = controller.state.value
@@ -248,6 +332,16 @@ internal class CaptureSettingsSync(
         val setup = encoderSetup(resolution)
         if (setup != null) {
             previewCoordinator.prewarmVideoEncoder(setup)
+            // Rawr 17U fork: asked again once the camera has settled on the new size (Dec 15: after 1080p -> 4K the
+            // first take found no encoder prepared). Native builds nothing when the same one is already held.
+            encoderPrewarmRetry = scope.launch {
+                for (wait in ENCODER_PREWARM_SETTLE_MS) {
+                    delay(wait)
+                    val state = controller.state.value
+                    if (state.captureMode != CaptureMode.Video) return@launch
+                    encoderSetup(state.videoResolution)?.let(previewCoordinator::prewarmVideoEncoder)
+                }
+            }
             return
         }
         encoderPrewarmRetry = scope.launch {
@@ -269,7 +363,8 @@ internal class CaptureSettingsSync(
         val frameSize = runCatching {
             // Same size as the recording (CaptureRecordingBackend): above 30 fps Open Gate keeps the 30 fps aspect.
             resolution.resolve(org.json.JSONObject(previewCoordinator.cameraControlSnapshot()), state.videoAspect,
-                highFps = state.effectiveVideoFps() > 30)
+                highFps = state.effectiveVideoFps() > 30,
+                stabCrop = com.rawr.camera.video.VideoStabCrop.sixtyFourths.value)
         }.getOrNull() ?: when (resolution) {
             VideoResolutionMode.HD1080 -> VideoFrameSize(1920, 1080)
             VideoResolutionMode.UHD4K -> VideoFrameSize(3840, 2160)
@@ -282,7 +377,7 @@ internal class CaptureSettingsSync(
 
     private fun applyTonemapState(tone: com.rawr.camera.model.ImageToneState) {
         runCatching {
-            previewCoordinator.setTonemapParameters(tone)
+            if (!comparing) previewCoordinator.setTonemapParameters(tone)
         }.onFailure {
             // A native hiccup must never cancel the LiveTonemapState collector,
             // or settings -> capture tone sync would die for the rest of the session.
@@ -295,5 +390,7 @@ internal class CaptureSettingsSync(
         const val ENCODER_PREWARM_RETRY_DELAY_MS = 250L
         /** About 6 s: a cold session publishes the snapshot well within it. */
         const val ENCODER_PREWARM_RETRY_ATTEMPTS = 24
+        /** Rawr 17U fork: the asks after a prepared one, as the camera settles (ms between them). */
+        val ENCODER_PREWARM_SETTLE_MS = longArrayOf(1_000L, 2_000L)
     }
 }

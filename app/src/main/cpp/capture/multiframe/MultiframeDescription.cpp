@@ -25,8 +25,9 @@ std::string f3(float value) {
 
 }  // namespace
 
-std::string buildExifHeader(bool torch) {
-    return std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe GPU merge" + (torch ? ", torch on" : "") + "\n";
+std::string buildExifHeader(bool torch, bool flashFired) {
+    return std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe GPU merge" + (torch ? ", torch on" : "") +
+           (flashFired ? ", flash fired" : "") + "\n";
 }
 
 std::string buildParametersBlock(const MultiframeTuningView& tuning, const MultiframeOutputInfo& output,
@@ -43,7 +44,14 @@ std::string buildParametersBlock(const MultiframeTuningView& tuning, const Multi
         mp << std::fixed << std::setprecision(1) << megapixels;
         out << "- Output: " << outWidth << 'x' << outHeight << " (" << scale.str() << "x, ~" << mp.str() << " MP)\n";
     }
-    if (tuning.mergeAlgorithm == 4u) {
+    if (tuning.mergeAlgorithm == 9u) {
+        out << "- Merge: Long exposure, Smooth (frames averaged without alignment, hot pixels from the run)\n";
+    } else if (tuning.mergeAlgorithm == 10u) {
+        out << "- Merge: Long exposure, Light trails (each pixel's brightest moment where something passed, else the "
+               "average; no alignment; hot pixels from the run)\n";
+    } else if (tuning.mergeAlgorithm == 11u) {
+        out << "- Merge: Long exposure, Smooth handheld (frames aligned to the middle one, then averaged)\n";
+    } else if (tuning.mergeAlgorithm == 4u) {
         out << "- Merge: Rexture (kernel-regression merge of the whole burst; base = best of the last 0.25 s)\n";
     } else if (tuning.mergeAlgorithm == 3u) {
         const auto f3 = [](float v) {
@@ -78,11 +86,12 @@ std::string buildParametersBlock(const MultiframeTuningView& tuning, const Multi
         << "- Noise profile: " << output.noiseProfile << '\n'
         << "- JPEG input: " << output.jpegInput << '\n';
     out << '\n' << encoding::formatOutputParameters(output) << '\n' << encoding::formatAdaptiveTone(tonemap);
+    if (!tonemap.lookDescription.empty()) out << '\n' << encoding::formatLookParameters(tonemap, filmRendered && !filmDescription.empty());
     if (filmRendered && !filmDescription.empty()) {
         // Kotlin-curated film summary (stock/paper names live there); kept
         // verbatim so EXIF matches the app's film vocabulary.
         out << '\n' << filmDescription << '\n';
-    } else {
+    } else if (tonemap.lookDescription.empty()) {
         out << '\n' << encoding::formatToneParameters(tonemap);
     }
     return out.str();
@@ -139,6 +148,9 @@ std::string formatMultiframeTimings(const MultiframeStageTimings& stages, Multif
             << ", queue/GPU idle " << ms1(std::max(stages.mergeWaitMs - stages.mergeGpuMs, 0.0)) << ", host "
             << ms1(std::max(stages.mergeWallMs - stages.mergeWaitMs, 0.0))
             << "; the stages below are GPU-timestamped)\n";
+        if (stages.frameLoadWaitMs > 0.0)
+            out << "- Waiting for frame loads: " << ms1(stages.frameLoadWaitMs)
+                << " ms (merge blocked on frames from the journal; part of the wall time)\n";
     }
     if (mode == MultiframeBaseFrameMode::Sharpest && stages.sharpnessMs > 0.0) {
         out << "- Sharpness: " << ms1(stages.sharpnessMs) << " ms\n";

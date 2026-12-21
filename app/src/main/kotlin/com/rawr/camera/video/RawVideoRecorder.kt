@@ -35,11 +35,24 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
     private var audio: AudioRecord? = null
     private var audioThread: Thread? = null
     @Volatile private var audioOn = false
+    // Rawr 17U fork: the Gyroflow log (Settings > Video, as HEVC and APV): <clip>.gcsv beside the .rraw, copied into
+    // the CinemaDNG folder by the conversion, so a RAW clip can be stabilised in Gyroflow.
+    private var gyroLog: GyroflowLogger? = null
+    private var clipName = ""
     override val isRecording: Boolean get() = running
     override val outputUri: Uri? get() = uri
 
     @SuppressLint("MissingPermission")
-    @Synchronized fun start(fps: Int, deviceRotationDegrees: Int, mode: String, aspect: String, startTone: Boolean) {
+    @Synchronized fun start(fps: Int, deviceRotationDegrees: Int, mode: String, aspect: String, startTone: Boolean,
+                            gyroflowLog: Boolean = false, distortionCorrection: Boolean = false,
+                            /**
+                             * Rawr 17U fork, Photo's BURST drive (burst/BurstDrive): a burst is a short .rraw without
+                             * sound, [burstFrames] frames at the camera's [fps] / [burstEvery], with Photo's own
+                             * viewfinder left on. 0 = a RAW video.
+                             */
+                            burstFrames: Int = 0, burstEvery: Int = 1,
+                            /** DRIVE on INTERVAL: milliseconds between the burst's frames (0 = a burst at a frame rate). */
+                            burstIntervalMs: Int = 0) {
         check(!running) { "Video recording already active" }
         val rotation = preview.videoRotationDegrees(deviceRotationDegrees)
         check(rotation >= 0) { "Camera orientation is not ready for recording" }
@@ -53,7 +66,8 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
             val rawHeight = snapshot.optInt("rawHeight")
             check(rawWidth > 0 && rawHeight > 0) { "RAW stream size unknown" }
             val captureTime = CaptureTime.snapshot()
-            val name = CaptureFileNames.baseName(captureTime) + ".rraw"
+            val burst = burstFrames > 0
+            val name = CaptureFileNames.baseName(captureTime) + (if (burst) "_BURST" else "") + ".rraw"
             val values = ContentValues().apply {
                 put(MediaStore.Files.FileColumns.DISPLAY_NAME, name)
                 put(MediaStore.Files.FileColumns.MIME_TYPE, "application/octet-stream")
@@ -66,6 +80,14 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
             val fd = requireNotNull(context.contentResolver.openFileDescriptor(requireNotNull(uri), "rw"))
                 .use { it.detachFd() }
             val header = header(snapshot, chosen, rotation, mode, aspect, captureTime.wallClockUnixMillis)
+            // Rawr 17U fork: Settings > Video's distortion correction: the CinemaDNGs then carry the lens profile's
+            // distortion (snapshot.profileDistortion) as WarpRectilinear, as the photos' DNGs do.
+            header.put("distortionCorrection", distortionCorrection)
+            if (burst) {
+                header.put("fps", (chosen / burstEvery.coerceAtLeast(1)).coerceAtLeast(1))
+                header.put("burstFrames", burstFrames)
+                if (burstIntervalMs > 0) header.put("burstIntervalMs", burstIntervalMs)
+            }
             // The largest frame: 16 bits per pixel (a RAW10 stream needs less). The recorded area: RawVideoArea.
             val area = RawVideoArea.of(snapshot, chosen)
             header.put("area", JSONObject().put("x", area.x).put("width", area.width).put("rows", area.rows))
@@ -77,12 +99,17 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
                 "RAW writer did not start"
             }
             running = true
+            if (burst) RawVideoNative.nativeBurst(burstEvery.coerceAtLeast(1), burstFrames)
             // The viewfinder shows the camera's own picture while recording (RawVideoMonitorSurface).
-            if (preview.setRawVideoMonitorActive(true)) {
+            if (!burst && preview.setRawVideoMonitorActive(true)) {
                 com.rawr.camera.ui.RawVideoMonitor.active = true
                 RawVideoNative.nativeViewfinderHidden()
             }
-            startAudio()
+            if (!burst) startAudio()
+            clipName = name
+            if (gyroflowLog) {
+                gyroLog = GyroflowLogger(context).takeIf { it.start(name, "RAWR ${BuildConfig.VERSION_NAME}") }
+            }
             android.util.Log.i("RawrRawVideo",
                 "RAW video $rawWidth x $rawHeight at $chosen fps, area ${area.width}x${area.rows} from column ${area.x} -> $name ${thermal()}")
         } catch (error: Throwable) {
@@ -153,13 +180,45 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
         record.startRecording()
         audioThread = Thread({
             val buffer = ByteArray(CHUNK_BYTES)
-            val chunkNs = CHUNK_BYTES / 4 * 1_000_000_000L / AUDIO_RATE
+            // Rawr 17U fork: a chunk is stamped with the time its first sample was recorded, counted in samples from
+            // the first one (boot time, as the sensor's). It was stamped with the time it was handed over, which comes
+            // in fits and starts (a 30 Nov .rraw: 123 chunks of 20 ms up to ~50 ms out of place, none lost), and a
+            // reader that places chunks by their stamps (Klipp 0.23's 8 ms rule) cut and padded the sound. Chunks are
+            // moved later only when sound was really lost: the hand-over falling LOST_NS further behind than it began.
+            val stamp = android.media.AudioTimestamp()
+            var frames = 0L
+            var startNs = 0L
+            var firstLagNs = 0L
+            var recorderClock = false
+            var worstLagNs = 0L
+            var losses = 0
             while (audioOn) {
                 val n = record.read(buffer, 0, buffer.size)
                 if (n <= 0) continue
-                // The chunk ended about now: its first sample is one chunk earlier (boot time, as the sensor's).
-                RawVideoNative.nativeAudio(buffer, n, SystemClock.elapsedRealtimeNanos() - chunkNs * n / CHUNK_BYTES)
+                val read = n / 4
+                val arrivedNs = SystemClock.elapsedRealtimeNanos() - read * 1_000_000_000L / AUDIO_RATE
+                if (startNs == 0L) {
+                    val known = runCatching {
+                        record.getTimestamp(stamp, android.media.AudioTimestamp.TIMEBASE_BOOTTIME) == AudioRecord.SUCCESS
+                    }.getOrDefault(false) && stamp.nanoTime > 0L
+                    val recordedNs = if (known) stamp.nanoTime - stamp.framePosition * 1_000_000_000L / AUDIO_RATE else 0L
+                    // The recorder's own clock when it is believable (within half a second of the hand-over).
+                    recorderClock = known && kotlin.math.abs(arrivedNs - recordedNs) < 500_000_000L
+                    startNs = if (recorderClock) recordedNs else arrivedNs
+                    firstLagNs = arrivedNs - startNs
+                }
+                var atNs = startNs + frames * 1_000_000_000L / AUDIO_RATE
+                val lostNs = arrivedNs - atNs - firstLagNs
+                if (lostNs > LOST_NS) {
+                    startNs += lostNs
+                    atNs += lostNs
+                    losses++
+                } else if (lostNs > worstLagNs) worstLagNs = lostNs
+                RawVideoNative.nativeAudio(buffer, n, atNs)
+                frames += read
             }
+            android.util.Log.i("RawVideo", "RAW_AUDIO_STAMPS frames=$frames clock=${if (recorderClock) "recorder" else "arrival"} " +
+                "firstLagMs=${firstLagNs / 1_000_000} worstLateMs=${worstLagNs / 1_000_000} losses=$losses")
         }, "RawVideoAudio").apply { start() }
     }
 
@@ -185,6 +244,7 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
         runCatching { preview.setRawVideoMonitorActive(false) }
         val result = runCatching { JSONObject(RawVideoNative.nativeStop()) }.getOrDefault(JSONObject())
         android.util.Log.i("RawrRawVideo", "RAW video stopped: $result ${thermal()}")
+        saveGyroLog(result)
         runCatching { preview.endVideoFps() }
         val target = uri
         if (target != null) {
@@ -198,6 +258,38 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
         }
     }
 
+    /**
+     * The Gyroflow log as Documents/Rawr RAW/<clip>.gcsv, its t = 0 at the first recorded frame (the CinemaDNG's
+     * frame 0; the DNGs keep real time, missed frames filled). A failed log never fails the recording.
+     */
+    private fun saveGyroLog(result: JSONObject) {
+        val logger = gyroLog ?: return
+        gyroLog = null
+        val raw = logger.stop() ?: return
+        runCatching {
+            val stats = result.optJSONObject("stats")
+            val firstNs = stats?.optLong("firstFrameNs", 0L) ?: 0L
+            check(result.optBoolean("ok") && firstNs > 0) { "no recording to sync to" }
+            val log = logger.retime(raw, Gcsv.VideoTimeline(firstNs / 1000, 1.0))
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Files.FileColumns.DISPLAY_NAME, Gcsv.sidecarName(clipName))
+                    // Not text/csv: MediaStore would add ".csv" (<clip>.gcsv.csv, which Gyroflow and the conversion miss).
+                    put(MediaStore.Files.FileColumns.MIME_TYPE, "application/octet-stream")
+                    put(MediaStore.Files.FileColumns.RELATIVE_PATH, "Documents/Rawr RAW")
+                }
+                val uri = checkNotNull(context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values))
+                checkNotNull(context.contentResolver.openOutputStream(uri)).use { out -> log.inputStream().use { it.copyTo(out) } }
+                android.util.Log.i("RawrRawVideo", "RAW video Gyroflow log saved: ${Gcsv.sidecarName(clipName)}")
+            } finally {
+                log.delete()
+            }
+        }.onFailure {
+            raw.delete()
+            android.util.Log.w("RawrRawVideo", "RAW video Gyroflow log not saved: ${it.message}")
+        }
+    }
+
     /** Heat at the start and end of a recording (status 0 none .. 6 shutdown; headroom 1.0 = throttling). */
     private fun thermal(): String = runCatching {
         val pm = context.getSystemService(android.os.PowerManager::class.java)
@@ -206,6 +298,8 @@ class RawVideoRecorder(private val context: Context, private val preview: RawPre
 
     private companion object {
         const val AUDIO_RATE = 48_000
+        /** Sound counted as lost once its hand-over is this much later than its place by the sample count. */
+        const val LOST_NS = 200_000_000L
         const val CHUNK_BYTES = 48_000 / 50 * 4  // 20 ms of stereo 16-bit
     }
 }
@@ -242,6 +336,8 @@ internal object RawVideoNative {
     @JvmStatic external fun nativeAudio(pcm: ByteArray, bytes: Int, timestampNs: Long)
     /** The RAW viewfinder is under the monitor: fewer frames for it (metering only). */
     @JvmStatic external fun nativeViewfinderHidden()
+    /** Photo's BURST drive: keep 1 camera frame in [every], [maxFrames] at most. */
+    @JvmStatic external fun nativeBurst(every: Int, maxFrames: Int)
     @JvmStatic external fun nativeStop(): String
     @JvmStatic external fun nativeStats(): String
 }

@@ -72,6 +72,7 @@ std::string serializeCameraControlState(const CameraControlState& st) {
       << ",\"isoPrioritySupported\":" << (c.isoPrioritySupported ? "true" : "false")
        << ",\"tapAfSupported\":" << (c.tapAfSupported ? "true" : "false")
        << ",\"dngOnly\":" << (c.dngOnly ? "true" : "false")
+       << ",\"wideRaw\":" << (c.wideRaw ? "true" : "false")
        // Rawr 17U fork: the highest video frame rate the lens's sensor mode runs (0 = no limit), for the fps button.
        << ",\"videoFpsMax\":" << c.sensorModeFpsCeiling
        << ",\"lensUnavailable\":" << (c.lensUnavailable ? "true" : "false")
@@ -86,6 +87,7 @@ std::string serializeCameraControlState(const CameraControlState& st) {
        << ",\"exposureMode\":" << static_cast<int>(st.exposureMode)
        << ",\"focusMode\":" << static_cast<int>(st.focusMode)
        << ",\"tapAfActive\":" << (st.tapAfActive ? "true" : "false")
+       << ",\"tapKept\":" << (st.tapKept ? "true" : "false")
        << ",\"focusRequestId\":" << st.focusRequestId
        << ",\"spotAeActive\":" << (st.spotAeActive ? "true" : "false")
        << ",\"videoMode\":" << (st.videoMode ? "true" : "false")

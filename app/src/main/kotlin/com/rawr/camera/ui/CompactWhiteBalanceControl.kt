@@ -1,6 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import com.rawr.camera.ui.icons.Icons
 import com.rawr.camera.ui.icons.outlined.Thermostat
 import androidx.compose.runtime.Composable
@@ -14,7 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.rawr.camera.architecture.CaptureDispatch
@@ -52,8 +50,6 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
     var gestureTint by remember { mutableIntStateOf(effectiveTint) }
     var accumulatedTintPx by remember { mutableFloatStateOf(0f) }
     var lastTintBucket by remember { mutableIntStateOf(latestTint / 5) }
-    var lastTapMs by remember { mutableStateOf(0L) }
-    val doubleTapMs = LocalViewConfiguration.current.doubleTapTimeoutMillis
 
     fun enterManualIfNeeded() {
         if (!manualSupported || latestLocked) return
@@ -103,31 +99,25 @@ internal fun CompactWbButton(state: CaptureUiState, dispatch: CaptureDispatch, m
                 "Scrub horizontally for temperature slider, vertically for tint wheel. " +
                 "Long press to lock, double tap for auto.",
         modifier = modifier
-            .pointerInput(manualSupported, CapturePalette.tapSliderBar, doubleTapMs) {
+            .pointerInput(manualSupported, CapturePalette.tapSliderBar) {
                 fun resetToAuto() {
                     if (latestLocked) {
                         haptics.selection()
                         dispatch(SetWhiteBalanceMode(WhiteBalanceMode.Auto))
                     }
                 }
-                detectTapGestures(
+                detectTapsNoDoubleTapWait(
                     onTap = {
                         if (!dragging && manualSupported && CapturePalette.tapSliderBar) {
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (now - lastTapMs < doubleTapMs) {
-                                lastTapMs = 0L
-                                resetToAuto()
-                                SliderBar.close()
-                            } else {
-                                lastTapMs = now
-                                haptics.selection()
-                                openBar()
-                            }
+                            haptics.selection()
+                            openBar()
                         }
                     },
-                    // Omit onDoubleTap when tapSliderBar is on so onTap fires immediately on release without waiting 300ms.
-                    onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
-                        if (!dragging) resetToAuto()
+                    onDoubleTap = {
+                        if (!dragging) {
+                            resetToAuto()
+                            SliderBar.close()
+                        }
                     },
                     onLongPress = {
                         if (!dragging && manualSupported && !latestLocked) {

@@ -97,8 +97,9 @@ class StillOutputStore(
         filmFallback: Boolean = false,
         recipe: String = ""
     ): PreparedCapture? {
-        val base = captureBaseName(wallClockMillis)
-        val destination = CaptureSaveLocation.fromId(saveLocationId)
+        val base = captureBaseName(wallClockMillis) + CaptureFileNames.takeStillSuffix()  // Rawr 17U fork: PANO / BRACKET tags
+        val destination = CaptureFileNames.stillFolder?.let { CaptureSaveLocation(it, hidden = true) }
+            ?: CaptureSaveLocation.fromId(saveLocationId)
         require(dngEnabled || jpegEnabled)
         val multiframe = multiframeFrames >= 2
         val conditional = !dngEnabled && jpegEnabled && filmFallback
@@ -410,6 +411,21 @@ class StillOutputStore(
 
     private fun prepareFile(displayName: String, mimeType: String, destination: CaptureSaveLocation): PreparedFile? {
         val resolver = context.contentResolver
+        if (destination.hidden) {
+            // Not an image row: a plain file in Documents, out of every gallery.
+            val values = ContentValues().apply {
+                put(MediaStore.Files.FileColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.Files.FileColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Files.FileColumns.RELATIVE_PATH, destination.relativePath.trimEnd('/') + "/")
+                put(MediaStore.Files.FileColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return null
+            val pfd = resolver.openFileDescriptor(uri, "w") ?: run {
+                deleteUri(uri)
+                return null
+            }
+            return PreparedFile(uri, pfd.detachFd(), displayName)
+        }
         val treeUri = destination.treeUri?.toUri()
         val mediaUri =
             if (destination.relativePath.isEmpty()) {

@@ -1,8 +1,14 @@
 #include "rawr/raw_ingress/RawRemosaicker.h"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string>
+#ifdef RAWR_PIPELINE_STATS_PROBE
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#endif
 
 #include "raw_convert.h"
 #include "raw_disparity.h"
@@ -22,12 +28,20 @@ struct PushConstants {
     std::uint32_t fieldRow0, fieldHeight;
     std::uint32_t disparity;
     float noiseSlope, noiseFloor;
+    std::uint32_t dstBuffer, dstRowFirst, dstRowEnd;
+    std::uint32_t hot, hotCapacity, hotRow0, hotFrameHeight, hotRowFirst, hotRowEnd;
 };
+static_assert(sizeof(PushConstants) <= 128, "push constants beyond the guaranteed 128 bytes");
 struct ConvertPushConstants {
     std::uint32_t width, height, pass, order;
     float blackLevel, clipLevel;
     std::uint32_t cw, ch;
+    float noiseSlope, noiseFloor;
 };
+constexpr bool isBufferBinding(std::uint32_t i) { return i == 0 || i == 4 || i == 7 || i == 15 || i == 16; }
+constexpr std::uint32_t kMainBuffers = 5;
+// QuadConvert::kNoiseSlope, kNoiseFloor: the chroma stage's noise model when the frame brings none.
+constexpr float kConvertNoiseSlope = 0.2f, kConvertNoiseFloor = 0.25f;
 void memoryBarrier(VkCommandBuffer command, VkAccessFlags src, VkAccessFlags dst) {
     VkMemoryBarrier b{};
     b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -36,22 +50,66 @@ void memoryBarrier(VkCommandBuffer command, VkAccessFlags src, VkAccessFlags dst
     vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b,
                          0, nullptr, 0, nullptr);
 }
+#ifdef RAWR_PIPELINE_STATS_PROBE
+// Bench-only (tmp harness defines it): per-pipeline driver statistics (registers, shared memory, occupancy).
+void dumpPipelineStats(VkDevice device, VkPipeline pipeline, std::uint32_t label) {
+    if (!std::getenv("RAWR_PIPELINE_STATS")) return;
+    auto props = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+        vkGetDeviceProcAddr(device, "vkGetPipelineExecutablePropertiesKHR"));
+    auto stats = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+        vkGetDeviceProcAddr(device, "vkGetPipelineExecutableStatisticsKHR"));
+    if (!props || !stats) return;
+    VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, nullptr, pipeline};
+    std::uint32_t n = 0;
+    props(device, &pi, &n, nullptr);
+    for (std::uint32_t e = 0; e < n; ++e) {
+        VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR, nullptr, pipeline, e};
+        std::uint32_t m = 0;
+        stats(device, &ei, &m, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> v(m);
+        for (auto& x : v) x.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
+        stats(device, &ei, &m, v.data());
+        std::printf("pstat %u", label);
+        for (auto& x : v) {
+            if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR)
+                std::printf(" [%s]=%llu", x.name, static_cast<unsigned long long>(x.value.u64));
+            else if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR)
+                std::printf(" [%s]=%lld", x.name, static_cast<long long>(x.value.i64));
+            else if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR)
+                std::printf(" [%s]=%g", x.name, x.value.f64);
+            else
+                std::printf(" [%s]=%d", x.name, static_cast<int>(x.value.b32));
+        }
+        std::printf("\n");
+    }
+}
+#endif
 }  // namespace
 
+// The heavy passes each get a pipeline specialized to that pass (constant_id 0): the driver compiles only its code
+// and shared memory, where a pass picked at run time carries the registers and shared tiles of every pass in the
+// module, which caps how many workgroups a GPU core holds.
 struct RawRemosaicker::Pipelines {
     VkDevice device{};
     VkDescriptorSetLayout setLayout{};
     VkPipelineLayout layout{};
-    VkPipeline general{}, detail{}, disparity{};
+    VkPipeline general{};
+    VkPipeline load{}, detailGreen{}, detail{};  // passes 14, 8, 9
+    VkPipeline detailGreenConvert{}, detailConvert{};  // passes 8, 9 with the chroma stage (cell statistics, Bayer
+                                                       // into the raw image)
+    VkPipeline chroma{};                               // pass 17, the chroma stage's pixel pass
+    VkPipeline quadOut{}, quadHot{};                   // passes 18, 19: quad out, the hot pixel tests
+    VkPipeline gate{}, correct{};                // passes 15, 16
     VkDescriptorSetLayout convertSetLayout{};
     VkPipelineLayout convertLayout{};
-    VkPipeline convert{};
+    VkPipeline convert{};  // both cell-grid passes (specializing convert passes made the stage slower)
     ~Pipelines() {
         if (convert) vkDestroyPipeline(device, convert, nullptr);
         if (convertLayout) vkDestroyPipelineLayout(device, convertLayout, nullptr);
         if (convertSetLayout) vkDestroyDescriptorSetLayout(device, convertSetLayout, nullptr);
-        if (disparity) vkDestroyPipeline(device, disparity, nullptr);
-        if (detail) vkDestroyPipeline(device, detail, nullptr);
+        for (const VkPipeline p :
+             {gate, correct, load, detailGreen, detail, detailGreenConvert, detailConvert, chroma, quadOut, quadHot})
+            if (p) vkDestroyPipeline(device, p, nullptr);
         if (general) vkDestroyPipeline(device, general, nullptr);
         if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
         if (setLayout) vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
@@ -67,18 +125,12 @@ std::shared_ptr<RawRemosaicker::Pipelines> RawRemosaicker::prepare(const rawr::v
     auto& pipelineLayout_ = result->layout;
     auto& pipeline_ = result->general;
     auto& detailPipeline_ = result->detail;
-    std::array<VkDescriptorSetLayoutBinding, 11> bindings{};
-    bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[6] = {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[7] = {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[8] = {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[9] = {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[10] = {10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    // Storage images except the four buffers (0 source, 4 diff, 7 its readonly alias, 15 the buffer destination);
+    // 11-14 the chroma stage's cell grids.
+    std::array<VkDescriptorSetLayoutBinding, kMainBindings> bindings{};
+    for (std::uint32_t i = 0; i < bindings.size(); ++i)
+        bindings[i] = {i, isBufferBinding(i) ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                       1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo li{};
     li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     li.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -107,14 +159,36 @@ std::shared_ptr<RawRemosaicker::Pipelines> RawRemosaicker::prepare(const rawr::v
     ci.stage.module = module;
     ci.stage.pName = "main";
     ci.layout = pipelineLayout_;
-    VkResult created = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &pipeline_);
-    if (created == VK_SUCCESS) {
-        const std::uint32_t enabled = 9u;
-        VkSpecializationMapEntry entry{0, 0, sizeof(enabled)};
-        VkSpecializationInfo spec{1, &entry, sizeof(enabled), &enabled};
+    // One pipeline of the current module (ci.stage.module, ci.layout) specialized to a pass (constant 0) and, for
+    // Detail's passes 8 and 9, to the fused chroma stage (constant 1).
+    const auto specialized = [&](std::uint32_t pass, VkPipeline& out, [[maybe_unused]] std::uint32_t label = 0u,
+                                 bool fusedConvert = false) {
+        const std::uint32_t values[2] = {pass, fusedConvert ? VK_TRUE : VK_FALSE};
+        const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(std::uint32_t)}, {1, 4, sizeof(std::uint32_t)}};
+        VkSpecializationInfo spec{2, entries, sizeof(values), values};
         ci.stage.pSpecializationInfo = &spec;
-        created = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &detailPipeline_);
-    }
+        const VkResult r = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &out);
+        ci.stage.pSpecializationInfo = nullptr;
+#ifdef RAWR_PIPELINE_STATS_PROBE
+        if (r == VK_SUCCESS) dumpPipelineStats(d, out, label ? label : pass);
+#endif
+        return r;
+    };
+#ifdef RAWR_PIPELINE_STATS_PROBE
+    if (std::getenv("RAWR_PIPELINE_STATS")) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+#endif
+    VkResult created = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &pipeline_);
+#ifdef RAWR_PIPELINE_STATS_PROBE
+    if (created == VK_SUCCESS) dumpPipelineStats(d, pipeline_, 99u);
+#endif
+    if (created == VK_SUCCESS) created = specialized(9u, detailPipeline_);
+    if (created == VK_SUCCESS) created = specialized(14u, result->load);
+    if (created == VK_SUCCESS) created = specialized(8u, result->detailGreen);
+    if (created == VK_SUCCESS) created = specialized(8u, result->detailGreenConvert, 108u, true);
+    if (created == VK_SUCCESS) created = specialized(9u, result->detailConvert, 109u, true);
+    if (created == VK_SUCCESS) created = specialized(17u, result->chroma);
+    if (created == VK_SUCCESS) created = specialized(18u, result->quadOut);
+    if (created == VK_SUCCESS) created = specialized(19u, result->quadHot);
     vkDestroyShaderModule(d, module, nullptr);
     check(created, "pipeline");
     // Disparity correction: its own module (shared memory), same layout.
@@ -122,15 +196,15 @@ std::shared_ptr<RawRemosaicker::Pipelines> RawRemosaicker::prepare(const rawr::v
     mi.pCode = reinterpret_cast<const std::uint32_t*>(raw_disparity_spv);
     check(vkCreateShaderModule(d, &mi, nullptr, &module), "disparity shader module");
     ci.stage.module = module;
-    ci.stage.pSpecializationInfo = nullptr;
-    created = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &result->disparity);
+    created = specialized(15u, result->gate);
+    if (created == VK_SUCCESS) created = specialized(16u, result->correct);
     vkDestroyShaderModule(d, module, nullptr);
     check(created, "disparity pipeline");
 
-    // Thin-feature stage: its own descriptor set (corrected quad, Detail's output, destination, four cell grids,
-    // each written through one view and read through a readonly alias).
+    // Chroma stage cell-grid passes: their own descriptor set (statistics, coarse planes written and read
+    // through a readonly alias, fine planes (+ the per-cell colour test, read back by pass 2), weights).
     {
-        std::array<VkDescriptorSetLayoutBinding, 11> cb{};
+        std::array<VkDescriptorSetLayoutBinding, kConvertBindings> cb{};
         for (std::uint32_t i = 0; i < cb.size(); ++i)
             cb[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo cli{};
@@ -150,7 +224,6 @@ std::shared_ptr<RawRemosaicker::Pipelines> RawRemosaicker::prepare(const rawr::v
         mi.pCode = reinterpret_cast<const std::uint32_t*>(raw_convert_spv);
         check(vkCreateShaderModule(d, &mi, nullptr, &module), "convert shader module");
         ci.stage.module = module;
-        ci.stage.pSpecializationInfo = nullptr;
         ci.layout = result->convertLayout;
         created = vkCreateComputePipelines(d, cache, 1, &ci, nullptr, &result->convert);
         vkDestroyShaderModule(d, module, nullptr);
@@ -172,14 +245,13 @@ RawRemosaicker::RawRemosaicker(const rawr::vk::GpuContext& context, std::shared_
     pipelineLayout_ = pipelines_->layout;
     pipeline_ = pipelines_->general;
     detailPipeline_ = pipelines_->detail;
-    disparityPipeline_ = pipelines_->disparity;
     convertSetLayout_ = pipelines_->convertSetLayout;
     convertPipelineLayout_ = pipelines_->convertLayout;
-    convertPipeline_ = pipelines_->convert;
     try {
         const VkDevice d = context_.device;
         std::array<VkDescriptorPoolSize, 2> sizes{
-            {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * kSlots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (8 + 11) * kSlots}}};
+            {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMainBuffers * kSlots},
+             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (kMainBindings - kMainBuffers + kConvertBindings) * kSlots}}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pi.maxSets = 2 * kSlots;
@@ -214,8 +286,6 @@ void RawRemosaicker::destroy() noexcept {
     pool_ = VK_NULL_HANDLE;
     pipeline_ = VK_NULL_HANDLE;
     detailPipeline_ = VK_NULL_HANDLE;
-    disparityPipeline_ = VK_NULL_HANDLE;
-    convertPipeline_ = VK_NULL_HANDLE;
     convertPipelineLayout_ = VK_NULL_HANDLE;
     convertSetLayout_ = VK_NULL_HANDLE;
     pipelineLayout_ = VK_NULL_HANDLE;
@@ -227,8 +297,6 @@ void RawRemosaicker::releaseScratch() noexcept {
     rawr::vk::destroyOwnedImage(d, scratch_.raw);
     rawr::vk::destroyOwnedImage(d, scratch_.green);
     rawr::vk::destroyOwnedImage(d, scratch_.moments);
-    rawr::vk::destroyOwnedImage(d, scratch_.pd);
-    rawr::vk::destroyOwnedImage(d, scratch_.detailOut);
     rawr::vk::destroyOwnedImage(d, scratch_.cell);
     rawr::vk::destroyOwnedImage(d, scratch_.ls);
     rawr::vk::destroyOwnedImage(d, scratch_.lf);
@@ -239,10 +307,12 @@ void RawRemosaicker::releaseScratch() noexcept {
 }
 
 void RawRemosaicker::ensureScratch(std::uint32_t width, std::uint32_t height, std::uint32_t block, bool needsDiff,
-                                   bool needsMoments, bool needsPd, bool needsConvert) {
+                                   bool needsField, bool needsMoments, bool needsPd, bool needsConvert, bool needsGreen,
+                                   bool needsHotMask) {
     if (scratch_.raw.image && scratch_.width == width && scratch_.height == height && scratch_.block == block &&
-        scratch_.needsDiff == needsDiff && scratch_.needsMoments == needsMoments && scratch_.needsPd == needsPd &&
-        scratch_.needsConvert == needsConvert)
+        scratch_.needsDiff == needsDiff && scratch_.needsField == needsField && scratch_.needsMoments == needsMoments &&
+        scratch_.needsPd == needsPd && scratch_.needsConvert == needsConvert && scratch_.needsGreen == needsGreen &&
+        scratch_.needsHotMask == needsHotMask)
         return;
     releaseScratch();
     const VkDevice d = context_.device;
@@ -276,28 +346,30 @@ void RawRemosaicker::ensureScratch(std::uint32_t width, std::uint32_t height, st
         const std::uint32_t bw = (width + block - 1) / block, bh = (height + block - 1) / block;
         scratch_.raw = rawr::vk::createOwnedImage(context_.physicalDevice, d, width, height, VK_FORMAT_R16_UINT,
                                                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        scratch_.green = rawr::vk::createOwnedImage(context_.physicalDevice, d, width, height, VK_FORMAT_R16_UINT,
-                                                    VK_IMAGE_USAGE_STORAGE_BIT);
+        // Green also serves as the disparity input (the loaded raw, binding 10): the disparity passes are done with
+        // it before any remosaic pass writes green. Quad out without the disparity correction never touches it
+        // (a 1x1 placeholder: the set always binds it).
+        scratch_.green = rawr::vk::createOwnedImage(context_.physicalDevice, d, needsGreen ? width : 1u,
+                                                    needsGreen ? height : 1u, VK_FORMAT_R16_UINT,
+                                                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         // Detail block moments: one texel per red/blue block (bx >> 1, by); a 1x1 placeholder otherwise. The
         // disparity correction keeps its regression terms here first (one texel per 4 x 4-block cell).
         const std::uint32_t momentsWidth = std::max(needsMoments ? (bw + 1) / 2 : 1u, needsPd ? (bw + 3) / 4 : 1u);
         const std::uint32_t momentsHeight = std::max(needsMoments ? bh : 1u, needsPd ? (bh + 3) / 4 : 1u);
         scratch_.moments = rawr::vk::createOwnedImage(context_.physicalDevice, d, momentsWidth, momentsHeight,
                                                       VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT);
-        // Disparity input (the loaded raw); a 1x1 placeholder otherwise.
-        scratch_.pd = rawr::vk::createOwnedImage(context_.physicalDevice, d, needsPd ? width : 1, needsPd ? height : 1,
-                                                 VK_FORMAT_R16_UINT,
-                                                 VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        // Thin-feature stage: Detail's output and the cell grids (1x1 placeholders otherwise).
+        // Chroma stage cell grids (1x1 placeholders otherwise: the remosaic set always binds them).
         const std::uint32_t cells = needsConvert ? width / 4 : 1u, cellRows = needsConvert ? height / 4 : 1u;
-        scratch_.detailOut = rawr::vk::createOwnedImage(context_.physicalDevice, d, needsConvert ? width : 1,
-                                                        needsConvert ? height : 1, VK_FORMAT_R16_UINT,
-                                                        VK_IMAGE_USAGE_STORAGE_BIT);
         for (auto* grid : {&scratch_.cell, &scratch_.ls, &scratch_.lf, &scratch_.wm})
             *grid = rawr::vk::createOwnedImage(context_.physicalDevice, d, cells, cellRows, VK_FORMAT_R16G16B16A16_SFLOAT,
                                                VK_IMAGE_USAGE_STORAGE_BIT);
-        // Detail needs no block statistics; retain a valid minimal descriptor when phase fitting is off.
-        make(needsDiff ? std::max<VkDeviceSize>(VkDeviceSize(bw) * bh * 8u, kGainFieldFloats * 4u) : VkDeviceSize(4),
+        // Block statistics (Standard/Fast, phase fit); Detail with the gain field holds only its coefficients; quad
+        // out's hot pixel tests add a bit per block after them (raw_remosaic.comp HOT_MASK_BASE); a valid minimal
+        // descriptor otherwise.
+        const VkDeviceSize hotMaskBytes = needsHotMask ? VkDeviceSize((bw + 31u) / 32u) * bh * 4u : 0u;
+        make(needsDiff                   ? std::max<VkDeviceSize>(VkDeviceSize(bw) * bh * 8u, kGainFieldFloats * 4u)
+             : needsField || needsHotMask ? VkDeviceSize(kGainFieldFloats * 4u) + hotMaskBytes
+                                          : VkDeviceSize(4),
              scratch_.diff, scratch_.diffMemory);
     } catch (...) {
         releaseScratch();
@@ -307,13 +379,17 @@ void RawRemosaicker::ensureScratch(std::uint32_t width, std::uint32_t height, st
     scratch_.height = height;
     scratch_.block = block;
     scratch_.needsDiff = needsDiff;
+    scratch_.needsField = needsField;
     scratch_.needsMoments = needsMoments;
     scratch_.needsPd = needsPd;
     scratch_.needsConvert = needsConvert;
+    scratch_.needsGreen = needsGreen;
+    scratch_.needsHotMask = needsHotMask;
 }
 
 void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const Frame& f) {
-    if (slot >= kSlots || !f.source || !f.destination || f.width < 2u * f.block || f.height < 2u * f.block ||
+    const bool bufferOut = f.destinationBuffer != VK_NULL_HANDLE;
+    if (slot >= kSlots || !f.source || bufferOut == (f.destination != VK_NULL_HANDLE) || f.width < 2u * f.block || f.height < 2u * f.block ||
         f.width % 2u != 0 || (f.block != 2u && f.block != 4u) || f.order > 3u || (f.raw10 && f.width % 4u != 0) ||
         (!f.raw10 && f.rowStrideBytes % 2u != 0))
         throw std::invalid_argument("raw remosaic: invalid record arguments");
@@ -330,30 +406,51 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
     const bool convert = f.convert;
     if (convert && (f.quality != Quality::Detail || f.block != 2u || f.hexadecaToQuad || f.width % 4u || f.height % 4u ||
                     f.width < 32u || f.height < 32u))
-        throw std::invalid_argument("raw remosaic: the thin-feature stage needs quad Detail, dimensions a multiple of 4");
-    const bool quadOnly = f.quality == Quality::High || f.quality == Quality::Detail;
+        throw std::invalid_argument("raw remosaic: the chroma stage needs quad Detail, dimensions a multiple of 4");
+    if (f.quadOut && (f.raw10 || f.hexadecaToQuad || f.block != 2u || convert || f.width < 16u || f.height < 16u))
+        throw std::invalid_argument("raw remosaic: quad out needs quad RAW16 without the reduction or the chroma stage");
+    if (!f.quadOut && (f.hotPixels || f.hotList)) throw std::invalid_argument("raw remosaic: hot pixels need quad out");
+    if (f.hotList && (!f.hotPixels || f.hotListBytes < 8u || f.hotListOffset % 4u))
+        throw std::invalid_argument("raw remosaic: invalid hot pixel list");
+    const bool quadOnly = !f.quadOut && (f.quality == Quality::High || f.quality == Quality::Detail);
     if ((f.hexadecaToQuad && (f.block != 4u || !quadOnly || f.width % 8u || f.height % 8u)) ||
         (quadOnly && !f.hexadecaToQuad && f.block != 2u) || static_cast<unsigned>(f.quality) > 3u)
         throw std::invalid_argument("raw remosaic: unsupported High/reduction configuration");
     const auto width = f.hexadecaToQuad ? f.width / 2u : f.width;
     const auto height = f.hexadecaToQuad ? f.height / 2u : f.height;
     const auto block = f.hexadecaToQuad ? 2u : f.block;
-    ensureScratch(width, height, block, f.quality != Quality::Detail || f.phaseFit || field, f.quality == Quality::Detail,
-                  disparity, convert);
+    if (bufferOut && (width % 2u || f.destinationRowFirst >= f.destinationRowEnd || f.destinationRowEnd > height))
+        throw std::invalid_argument("raw remosaic: invalid destination rows");
+    if (f.quadOut)
+        ensureScratch(width, height, block, false, field, false, disparity, false, disparity, f.hotPixels);
+    else
+        ensureScratch(width, height, block, f.quality != Quality::Detail || f.phaseFit, field,
+                      f.quality == Quality::Detail, disparity, convert, true);
     // The slot has retired before record(). Always refresh descriptors:
     // callers may destroy/recreate buffers and views with recycled handle
     // values, which cannot safely serve as resource-lifetime cache keys.
     {
-        VkDescriptorBufferInfo source{f.source, 0, VK_WHOLE_SIZE};
-        // With the thin-feature stage Detail writes its own image and `destination` receives the final result.
-        VkDescriptorImageInfo image{VK_NULL_HANDLE, convert ? scratch_.detailOut.view : f.destination,
+        VkDescriptorBufferInfo source{f.source, f.sourceOffset, f.sourceRange};
+        // The unused destination form gets a placeholder (the shader takes the one pc.dstBuffer selects).
+        VkDescriptorImageInfo image{VK_NULL_HANDLE, bufferOut ? scratch_.raw.view : f.destination,
                                     VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorBufferInfo out{scratch_.diff, 0, VK_WHOLE_SIZE};
+        if (bufferOut)
+            out = {f.destinationBuffer, f.destinationOffset,
+                   VkDeviceSize(f.destinationRowEnd - f.destinationRowFirst) * width * 2u};
         VkDescriptorImageInfo raw{VK_NULL_HANDLE, scratch_.raw.view, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo green{VK_NULL_HANDLE, scratch_.green.view, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorBufferInfo diff{scratch_.diff, 0, VK_WHOLE_SIZE};
         VkDescriptorImageInfo moments{VK_NULL_HANDLE, scratch_.moments.view, VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo pd{VK_NULL_HANDLE, scratch_.pd.view, VK_IMAGE_LAYOUT_GENERAL};
-        std::array<VkWriteDescriptorSet, 11> writes{};
+        VkDescriptorImageInfo pd{VK_NULL_HANDLE, scratch_.green.view, VK_IMAGE_LAYOUT_GENERAL};  // see ensureScratch
+        VkDescriptorImageInfo cell{VK_NULL_HANDLE, scratch_.cell.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorImageInfo ls{VK_NULL_HANDLE, scratch_.ls.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorImageInfo lf{VK_NULL_HANDLE, scratch_.lf.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorImageInfo wm{VK_NULL_HANDLE, scratch_.wm.view, VK_IMAGE_LAYOUT_GENERAL};
+        // The hot pixel list, or a placeholder (the diff buffer: pass 18 writes the list only when pc.hot asks).
+        const VkDescriptorBufferInfo hot = f.hotList ? VkDescriptorBufferInfo{f.hotList, f.hotListOffset, f.hotListBytes}
+                                                     : VkDescriptorBufferInfo{scratch_.diff, 0, VK_WHOLE_SIZE};
+        std::array<VkWriteDescriptorSet, kMainBindings> writes{};
         for (std::uint32_t i = 0; i < writes.size(); ++i) {
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = sets_[slot];
@@ -375,14 +472,21 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
         writes[8].pImageInfo = &moments;
         writes[9].pImageInfo = &moments;
         writes[10].pImageInfo = &pd;
+        writes[11].pImageInfo = &cell;
+        writes[12].pImageInfo = &ls;
+        writes[13].pImageInfo = &lf;
+        writes[14].pImageInfo = &wm;
+        writes[15].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[15].pBufferInfo = &out;
+        writes[16].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[16].pBufferInfo = &hot;
         vkUpdateDescriptorSets(context_.device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
         if (convert) {
-            const VkImageView views[11] = {scratch_.raw.view,  scratch_.detailOut.view, f.destination,      scratch_.cell.view,
-                                           scratch_.cell.view, scratch_.ls.view,        scratch_.ls.view,   scratch_.lf.view,
-                                           scratch_.lf.view,   scratch_.wm.view,        scratch_.wm.view};
-            VkDescriptorImageInfo infos[11];
-            std::array<VkWriteDescriptorSet, 11> cw{};
-            for (std::uint32_t i = 0; i < 11; ++i) {
+            const VkImageView views[kConvertBindings] = {scratch_.cell.view, scratch_.ls.view, scratch_.ls.view,
+                                                         scratch_.lf.view, scratch_.wm.view};
+            VkDescriptorImageInfo infos[kConvertBindings];
+            std::array<VkWriteDescriptorSet, kConvertBindings> cw{};
+            for (std::uint32_t i = 0; i < kConvertBindings; ++i) {
                 infos[i] = {VK_NULL_HANDLE, views[i], VK_IMAGE_LAYOUT_GENERAL};
                 cw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 cw[i].dstSet = convertSets_[slot];
@@ -391,7 +495,7 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
                 cw[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 cw[i].pImageInfo = &infos[i];
             }
-            vkUpdateDescriptorSets(context_.device, 11, cw.data(), 0, nullptr);
+            vkUpdateDescriptorSets(context_.device, kConvertBindings, cw.data(), 0, nullptr);
         }
     }
     const std::uint32_t bw = (width + block - 1) / block, bh = (height + block - 1) / block;
@@ -416,7 +520,16 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
                      f.fieldHeight,
                      disparity ? 1u : 0u,
                      f.noiseSlope,
-                     f.noiseFloor};
+                     f.noiseFloor,
+                     bufferOut ? 1u : 0u,
+                     f.destinationRowFirst,
+                     f.destinationRowEnd,
+                     (f.hotPixels ? 1u : 0u) | (f.hotList ? 2u : 0u),
+                     f.hotList ? std::uint32_t(std::min<VkDeviceSize>(f.hotListBytes / 4u - 1u, UINT32_MAX)) : 0u,
+                     f.hotRow0,
+                     f.hotFrameHeight,
+                     f.hotRowFirst != f.hotRowEnd ? f.hotRowFirst : (bufferOut ? f.destinationRowFirst : 0u),
+                     f.hotRowFirst != f.hotRowEnd ? f.hotRowEnd : (bufferOut ? f.destinationRowEnd : height)};
     const auto stamp = [&](std::uint32_t index) {
         if (f.timestamps) vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, f.timestamps, index);
     };
@@ -424,8 +537,8 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
     // The scratch is shared across slots: the previous frame's passes must be
     // done with it before this frame writes it. Its contents never carry over,
     // so each frame starts from UNDEFINED.
-    VkImageMemoryBarrier toWrite[9]{};
-    for (int i = 0; i < 9; ++i) {
+    VkImageMemoryBarrier toWrite[8]{};
+    for (int i = 0; i < 8; ++i) {
         toWrite[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         toWrite[i].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         toWrite[i].dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -437,10 +550,9 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
     toWrite[0].image = scratch_.raw.image;
     toWrite[1].image = scratch_.green.image;
     toWrite[2].image = scratch_.moments.image;
-    toWrite[3].image = scratch_.pd.image;
-    std::uint32_t transitions = 4;
+    std::uint32_t transitions = 3;
     if (convert)
-        for (auto* image : {&scratch_.detailOut, &scratch_.cell, &scratch_.ls, &scratch_.lf, &scratch_.wm})
+        for (auto* image : {&scratch_.cell, &scratch_.ls, &scratch_.lf, &scratch_.wm})
             toWrite[transitions++].image = image->image;
     vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
@@ -448,11 +560,21 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &sets_[slot], 0, nullptr);
     const auto pass = [&](std::uint32_t index, std::uint32_t gx, std::uint32_t gy) {
-        const VkPipeline selected = index == 9u ? detailPipeline_ : index == 15u || index == 16u ? disparityPipeline_ : pipeline_;
+        const VkPipeline selected = index == 9u    ? (convert ? pipelines_->detailConvert : detailPipeline_)
+                                    : index == 14u ? pipelines_->load
+                                    : index == 8u  ? (convert ? pipelines_->detailGreenConvert : pipelines_->detailGreen)
+                                    : index == 15u ? pipelines_->gate
+                                    : index == 16u ? pipelines_->correct
+                                    : index == 17u ? pipelines_->chroma
+                                    : index == 18u ? pipelines_->quadOut
+                                    : index == 19u ? pipelines_->quadHot
+                                                   : pipeline_;
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, selected);
         pc.pass = index;
         vkCmdPushConstants(command, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        vkCmdDispatch(command, (gx + 15u) / 16u, (gy + 15u) / 16u, 1);
+        // The gate pass covers 32 x 16 blocks per workgroup (raw_disparity.comp TW).
+        const std::uint32_t tileX = index == 15u ? 32u : 16u;
+        vkCmdDispatch(command, (gx + tileX - 1u) / tileX, (gy + 15u) / 16u, 1);
     };
     // Raw rows into the cached image: a transfer for RAW16, an unpack for RAW10.
     if (f.hexadecaToQuad) {
@@ -499,11 +621,12 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
         memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     } else {
         VkBufferImageCopy region{};
+        region.bufferOffset = f.sourceOffset;
         region.bufferRowLength = f.rowStrideBytes / 2u;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent = {f.width, f.height, 1};
         // With the disparity correction the load goes to its input image.
-        vkCmdCopyBufferToImage(command, f.source, disparity ? scratch_.pd.image : scratch_.raw.image,
+        vkCmdCopyBufferToImage(command, f.source, disparity ? scratch_.green.image : scratch_.raw.image,
                                VK_IMAGE_LAYOUT_GENERAL, 1, &region);
         VkMemoryBarrier b{};
         b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -523,35 +646,55 @@ void RawRemosaicker::record(VkCommandBuffer command, std::uint32_t slot, const F
         memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
     stamp(1);
+    if (f.quadOut) {
+        // The quad samples to the destination, a workgroup per 32 x 32 blocks; with the hot pixel repair pass 18
+        // marks the blocks that need the costly tests (a bit each) and pass 19 finishes them, a mask word each.
+        pass(18u, (width / 2u + 1u) / 2u, (height / 2u + 1u) / 2u);
+        if (f.hotPixels) {
+            memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            const std::uint32_t maskWords = (width / 2u + 31u) / 32u * (height / 2u);
+            pass(19u, (maskWords + 255u) / 256u * 16u, 16u);  // 256 words per workgroup
+        }
+        stamp(3);
+        return;
+    }
     // One invocation per 2x2 pixel group (see the shader).
     const bool fast = f.quality == Quality::Fast;
     const bool detail = f.quality == Quality::Detail;
     if (detail) {
-        // Green + block moments per red/blue block, then Bayer out.
+        // Green + block moments per red/blue block (with the chroma stage also the cell statistics).
         pass(8u, (width + 1u) / 2u, (height + 1u) / 2u);
         memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         stamp(2);
-        pass(9u, (width + 1u) / 2u, (height + 1u) / 2u);
         if (convert) {
-            memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            stamp(6);  // thin-feature stage start (the pool of 8 is otherwise only the Hexadeca phase fit's)
-            ConvertPushConstants cpc{width, height, 0u, f.order, f.blackLevel, f.convertClip, width / 4u, height / 4u};
-            vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, convertPipeline_);
+            // The cell grids between: coarse / fine colour planes and the ratio disagreement, then the weights.
+            // The per-cell colour test's noise model: the frame's (gain field fit), else the stage's default.
+            const bool noise = f.noiseSlope > 0.0f || f.noiseFloor > 0.0f;
+            ConvertPushConstants cpc{width, height, 1u, f.order, f.blackLevel, f.convertClip, width / 4u, height / 4u,
+                                     noise ? f.noiseSlope : kConvertNoiseSlope, noise ? f.noiseFloor : kConvertNoiseFloor};
+            vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_->convert);
             vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, convertPipelineLayout_, 0, 1,
                                     &convertSets_[slot], 0, nullptr);
-            const auto convertPass = [&](std::uint32_t index, std::uint32_t gx, std::uint32_t gy) {
+            const auto convertPass = [&](std::uint32_t index) {
                 cpc.pass = index;
                 vkCmdPushConstants(command, convertPipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(cpc), &cpc);
-                vkCmdDispatch(command, (gx + 15u) / 16u, (gy + 15u) / 16u, 1);
+                // The blur's invocations make 8 rows each (raw_convert.comp BLUR_ROWS).
+                const std::uint32_t rowsPerGroup = index == 1u ? 128u : 16u;
+                vkCmdDispatch(command, (cpc.cw + 15u) / 16u, (cpc.ch + rowsPerGroup - 1u) / rowsPerGroup, 1);
             };
-            convertPass(0u, cpc.cw, cpc.ch);  // cell statistics
+            convertPass(1u);
             memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            convertPass(1u, cpc.cw, cpc.ch);  // coarse / fine colour planes, ratio disagreement
+            stamp(6);
+            convertPass(2u);
             memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            convertPass(2u, cpc.cw, cpc.ch);  // weights
-            memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            convertPass(3u, width, height);  // per pixel
             stamp(7);
+            vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &sets_[slot], 0,
+                                    nullptr);
+        }
+        pass(9u, (width + 1u) / 2u, (height + 1u) / 2u);  // Bayer out (with convert: into the raw image)
+        if (convert) {
+            memoryBarrier(command, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            pass(17u, (width + 1u) / 2u, (height + 1u) / 2u);  // the chroma stage into the destination
         }
     } else {
         // Block means / green + colour difference.

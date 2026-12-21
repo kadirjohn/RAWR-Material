@@ -45,6 +45,7 @@ inline OutputParameters outputParametersFrom(const develop::DevelopSettings& dev
     }
     out.fccSteps = develop.fccSteps;
     out.captureSharpenIterations = develop.captureSharpenIterations;
+    out.captureSharpenFineDetail = develop.captureSharpenFineDetail;
     out.lscEnabled = develop.lensShadingCorrectionEnabled;
     out.highlightReconstructionEnabled = develop.highlightReconstructionEnabled;
     out.highlightMethodLabel = highlightMethodLabel(develop.highlightReconstructionMethod);
@@ -57,8 +58,12 @@ inline OutputParameters outputParametersFrom(const develop::DevelopSettings& dev
 // Tonemap sliders plus the AgX block when the colour render profile renders
 // through AgX (resolved here, so callers pass the tone as frozen).
 inline ToneParameters toneParametersFrom(const tonemap::TonemapParams& tone,
-                                         tonemap_integration::ColorRenderProfile profile) {
+                                         tonemap_integration::ColorRenderProfile profile,
+                                         const std::string& lookDescription = {},
+                                         const std::string& lookDescriptionFilm = {}) {
     ToneParameters out;
+    out.lookDescription = lookDescription;
+    out.lookDescriptionFilm = lookDescriptionFilm;
     out.exposureEV = tone.exposureEV;
     out.blacks = tone.blackPointEV;
     out.shadows = tone.shadowLiftEV;
@@ -87,14 +92,15 @@ inline std::string buildPublicDescription(const develop::DevelopSettings& develo
                                           ChromaSubsampling subsampling, bool filmRendered,
                                           const std::string& filmDescription, float denoiseStrength = 0.0f,
                                           float denoiseNoiseA = 0.0f, float denoiseNoiseB = 0.0f,
-                                          bool rendererExport = false) {
+                                          bool rendererExport = false, bool chromaDenoise = false) {
     std::ostringstream out;
     out << (rendererExport ? kRenderedWith : kCapturedWith) << '\n'
         << (rendererExport ? "DNG re-render" : "Single frame") << "\n\nPARAMETERS\n"
         << formatOutputParameters(outputParametersFrom(develop, jpegQuality, subsampling, colorProfile));
     out << std::fixed << std::setprecision(2);
-    // Profiled wavelet denoise (pre-WB linear).
-    if (denoiseStrength > 0.0f) {
+    if (chromaDenoise) {
+        out << "\nDenoise parameters:\n- Chroma denoise (noise level measured from the image, luma untouched)\n";
+    } else if (denoiseStrength > 0.0f) {  // Profiled wavelet denoise (pre-WB linear).
         out << "\nDenoise parameters:\n"
             << "- Strength: " << denoiseStrength << '\n'
             << "- Detail: " << develop.denoiseDetail << '\n'
@@ -102,11 +108,13 @@ inline std::string buildPublicDescription(const develop::DevelopSettings& develo
             << "- Noise B: " << denoiseNoiseB << '\n'
             << std::setprecision(2);
     }
-    const ToneParameters described = toneParametersFrom(tone, develop.colorRenderProfile);
+    const ToneParameters described = toneParametersFrom(tone, develop.colorRenderProfile, develop.lookDescription,
+                                                        develop.lookDescriptionFilm);
     out << '\n' << formatAdaptiveTone(described) << '\n';
+    out << formatLookParameters(described, filmRendered);
     if (filmRendered)
         out << (filmDescription.empty() ? std::string("Film simulation") : filmDescription) << '\n';
-    else
+    else if (described.lookDescription.empty())
         out << formatToneParameters(described);
     return out.str();
 }

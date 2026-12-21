@@ -3,6 +3,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include <array>
 #include <cassert>
 #include <future>
 #include <cstring>
@@ -65,6 +66,10 @@ int main(int argc, char** argv) {
     j.dng.gps = rawrcam::metadata::makeGps(0, 0, -5432.1, std::nullopt, 1793059200123LL);
     j.mergedDng.gps = j.dng.gps;
     j.jpeg.output.gps = j.dng.gps;
+    // Rawr 17U fork: the photo aspect (XPan) and the digital zoom must survive the journal.
+    j.jpeg.output.aspectNum = 65;
+    j.jpeg.output.aspectDen = 24;
+    j.jpeg.output.digitalZoom = 2.0f;
     j.dng.deviceModel = "V2562";
     j.dng.deviceMake = "vivo";
     j.dng.deviceDisplayModel = "X300 Ultra";
@@ -107,6 +112,8 @@ int main(int argc, char** argv) {
     assert(restored.mergedDng.gps->altitude[0] == j.dng.gps->altitude[0]);
     assert(restored.jpeg.output.gps->altitude[0] == j.dng.gps->altitude[0]);
     assert(!restored.jpeg.output.gps->has_horizontal_error);
+    assert(restored.jpeg.output.aspectNum == 65 && restored.jpeg.output.aspectDen == 24);
+    assert(restored.jpeg.output.digitalZoom == 2.0f);
     // Profile-aware jobs written before adaptive tone, and before AgX, used
     // the same POD prefix. Recreate those on-disk layouts and ensure the newer
     // fields keep their defaults.
@@ -283,6 +290,44 @@ int main(int argc, char** argv) {
             ++seen;
         });
         assert(seen == 7);
+        // The slot writer (frames in caller-owned memory, e.g. mapped GPU readbacks) leaves the same bytes too, and
+        // never has a slot refilled while the writer still stores it.
+        {
+            std::array<std::vector<uint8_t>, 2> slots;
+            const auto slotPath = jobPath(root, "burst_slots.dng");
+            saveOverlappedSlots(slotPath, many, [&](size_t i, unsigned slot) -> const uint8_t* {
+                fill(i, slots[slot]);
+                return slots[slot].data();
+            });
+            assert(bytesOf(plainPath) == bytesOf(slotPath));
+            // The base DNG reads its frame back out of the durable journal.
+            const auto read = journalFrameReader(slotPath);
+            std::vector<uint8_t> frame;
+            for (size_t i : {size_t(6), size_t(0), size_t(3)}) {
+                read(i, frame);
+                std::vector<uint8_t> expected;
+                fill(i, expected);
+                assert(frame == expected);
+            }
+            bool outOfRange = false;
+            try {
+                read(7, frame);
+            } catch (const std::out_of_range&) {
+                outOfRange = true;
+            }
+            assert(outOfRange);
+            bool nullFailed = false;
+            try {
+                saveOverlappedSlots(slotPath, many, [&](size_t i, unsigned slot) -> const uint8_t* {
+                    if (i == 3) return nullptr;
+                    fill(i, slots[slot]);
+                    return slots[slot].data();
+                });
+            } catch (const std::runtime_error&) {
+                nullFailed = true;
+            }
+            assert(nullFailed && !std::filesystem::exists(slotPath + ".tmp") && bytesOf(plainPath) == bytesOf(slotPath));
+        }
         // A read that fails part-way leaves the committed journal alone and no temporary file behind.
         bool overlapFailed = false;
         try {
@@ -431,6 +476,8 @@ int main(int argc, char** argv) {
     const auto direct = loadHeader(directPath, directOffset);
     assert(direct.dng.gps && direct.mergedDng.gps && direct.jpeg.output.gps);
     assert(direct.dng.gps->altitude[0] == j.dng.gps->altitude[0]);
+    assert(direct.jpeg.output.aspectNum == 65 && direct.jpeg.output.aspectDen == 24 &&
+           direct.jpeg.output.digitalZoom == 2.0f);
     assert(directOffset == 24 && direct.referenceIndex == j.referenceIndex);
     assert(direct.dng.deviceDisplayModel == "X300 Ultra");
     assert(direct.dng.resolvedRecipe == j.dng.resolvedRecipe);
@@ -445,6 +492,18 @@ int main(int argc, char** argv) {
     // including the header-only path used by lazy multiframe loading.
     for (uint32_t iterations : {0u, 2u, 3u, 4u, 5u, 6u, 7u}) {
         j.jpeg.develop.captureSharpenIterations = iterations;
+        // The fine-detail flag shares the word (bit 31) and comes back with the level.
+        for (bool fineDetail : {false, true}) {
+            if (!iterations && fineDetail) continue;
+            j.jpeg.develop.captureSharpenFineDetail = fineDetail;
+            const auto path = jobPath(root, "sharp-fine.dng");
+            save(path, j, [&](size_t) { return j.frame.raw16; });
+            uint64_t offset = 0;
+            const auto header = loadHeader(path, offset);
+            assert(header.jpeg.develop.captureSharpenIterations == iterations);
+            assert(header.jpeg.develop.captureSharpenFineDetail == fineDetail);
+        }
+        j.jpeg.develop.captureSharpenFineDetail = false;
         for (bool acquisition : {false, true}) {
             const auto sharpeningPath = jobPath(root, acquisition ? "sharp-acquired.dng" : "sharp-burst.dng");
             if (acquisition) {
@@ -476,6 +535,29 @@ int main(int argc, char** argv) {
             constexpr size_t distortionBytes = sizeof(uint32_t) + sizeof(bool);  // absent optional
             constexpr size_t dcpBytes = sizeof(uint32_t) + sizeof(uint64_t);     // empty string
             size_t fieldEnd = acquisition ? bytes.size() - footerBytes : offset;
+            // v19/v20: without the photo aspect and digital zoom (three size-prefixed PODs) at the end.
+            constexpr size_t framingBytes = 3 * (sizeof(uint32_t) + sizeof(uint32_t));
+            bytes.erase(fieldEnd - framingBytes, framingBytes);
+            fieldEnd -= framingBytes;
+            {
+                auto v19 = bytes;
+                const uint64_t version = acquisition ? 0x524157524a4f4214ull : 0x524157524a4f4213ull;
+                std::memcpy(v19.data() + sizeof(uint32_t), &version, sizeof(version));
+                const auto legacyPath = jobPath(root, "v19-no-framing.dng");
+                {
+                    std::ofstream output(legacyPath, std::ios::binary);
+                    output.write(v19.data(), v19.size());
+                }
+                const auto legacy = loadHeader(legacyPath, offset);
+                assert(legacy.jpeg.output.gps && legacy.jpeg.output.aspectNum == 0 &&
+                       legacy.jpeg.output.aspectDen == 0 && legacy.jpeg.output.digitalZoom == 1.0f);
+                size_t count = 0;
+                (void)load(legacyPath, [&](CaptureJob&, size_t, const std::vector<uint8_t>& pixels) {
+                    assert(pixels == j.frame.raw16);
+                    ++count;
+                });
+                assert(count == 2);
+            }
             const size_t gpsBytes = sizeof(uint32_t) + sizeof(bool) + sizeof(uint32_t) + sizeof(tinydng_gps);
             bytes.erase(fieldEnd - gpsBytes, gpsBytes);
             fieldEnd -= gpsBytes;

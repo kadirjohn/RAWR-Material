@@ -106,8 +106,6 @@ internal fun CompactExposureButton(
     var rawTrackOffsetPx by remember(parameter) { mutableFloatStateOf(0f) }
     var dragging by remember(parameter) { mutableStateOf(false) }
     var gestureIndex by remember(parameter) { mutableIntStateOf(index) }
-    var lastTapMs by remember(parameter) { mutableStateOf(0L) }
-    val doubleTapMs = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
 
     val icon = when (parameter) {
         ExposureParameter.Shutter -> Icons.Outlined.ShutterSpeed
@@ -245,7 +243,7 @@ internal fun CompactExposureButton(
         modifier = modifier
             .then(
                 if (isEv && zeroEvId != null && zeroEvIndex != null && !isManualMeter) {
-                    Modifier.pointerInput(capability, zeroEvId, CapturePalette.tapSliderBar, doubleTapMs) {
+                    Modifier.pointerInput(capability, zeroEvId, CapturePalette.tapSliderBar) {
                         fun resetZeroEv() {
                             haptics.selection()
                             gestureIndex = zeroEvIndex
@@ -254,24 +252,18 @@ internal fun CompactExposureButton(
                                 dispatch(SetExposureCandidate(parameter, zeroEvId))
                             }
                         }
-                        detectTapGestures(
+                        detectTapsNoDoubleTapWait(
                             onTap = {
                                 if (!dragging && CapturePalette.tapSliderBar) {
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    if (now - lastTapMs < doubleTapMs) {
-                                        lastTapMs = 0L
-                                        resetZeroEv()
-                                        SliderBar.close()
-                                    } else {
-                                        lastTapMs = now
-                                        haptics.selection()
-                                        openBar()
-                                    }
+                                    haptics.selection()
+                                    openBar()
                                 }
                             },
-                            // Omit onDoubleTap when tapSliderBar is on so onTap fires immediately on release without waiting 300ms.
-                            onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
-                                if (!dragging) resetZeroEv()
+                            onDoubleTap = {
+                                if (!dragging) {
+                                    resetZeroEv()
+                                    SliderBar.close()
+                                }
                             },
                             onLongPress = {
                                 // EV has no auto/manual mode distinction: long-press
@@ -281,30 +273,25 @@ internal fun CompactExposureButton(
                         )
                     }
                 } else if (!isEv && interactive) {
-                    Modifier.pointerInput(parameter, capability.candidates.size, CapturePalette.tapSliderBar, doubleTapMs) {
+                    Modifier.pointerInput(parameter, capability.candidates.size, CapturePalette.tapSliderBar) {
                         fun unlockToAuto() {
                             CaptureTransitions.unlockModeFor(parameter, latestMode, latestSupportedModes)?.let {
                                 haptics.selection()
                                 dispatch(SetExposureMode(it))
                             }
                         }
-                        detectTapGestures(
+                        detectTapsNoDoubleTapWait(
                             onTap = {
                                 if (!dragging && CapturePalette.tapSliderBar) {
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    if (now - lastTapMs < doubleTapMs) {
-                                        lastTapMs = 0L
-                                        unlockToAuto()
-                                        SliderBar.close()
-                                    } else {
-                                        lastTapMs = now
-                                        haptics.selection()
-                                        openBar()
-                                    }
+                                    haptics.selection()
+                                    openBar()
                                 }
                             },
-                            onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
-                                if (!dragging) unlockToAuto()
+                            onDoubleTap = {
+                                if (!dragging) {
+                                    unlockToAuto()
+                                    SliderBar.close()
+                                }
                             },
                             onLongPress = {
                                 if (!dragging) {

@@ -1,6 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +60,6 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
 
     var dragging by remember { mutableStateOf(false) }
     var position by remember { mutableStateOf(FocusScrubPosition(0f)) }
-    var lastTapMs by remember { mutableStateOf(0L) }
-    val doubleTapMs = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
 
     // Single tap: horizontal slider bar across the focus range (near → far); AUTO returns to continuous AF.
     val barSteps = 60
@@ -123,34 +120,29 @@ internal fun CompactFocusButton(state: CaptureUiState, dispatch: CaptureDispatch
             },
         modifier = modifier
             .then(if (ladder == null) Modifier.graphicsLayer(alpha = .45f) else Modifier)
-            .pointerInput(state.capabilities.tapAfSupported, CapturePalette.tapSliderBar, doubleTapMs) {
+            .pointerInput(state.capabilities.tapAfSupported, CapturePalette.tapSliderBar) {
                 fun resetToAf() {
                     if (latestMode != FocusMode.Af) {
                         haptics.selection()
                         dispatch(SetFocusMode(FocusMode.Af))
                     }
                 }
-                detectTapGestures(
+                detectTapsNoDoubleTapWait(
                     onTap = {
                         if (!dragging && ladder != null && CapturePalette.tapSliderBar) {
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (now - lastTapMs < doubleTapMs) {
-                                lastTapMs = 0L
-                                resetToAf()
-                                SliderBar.close()
-                            } else {
-                                lastTapMs = now
-                                haptics.selection()
-                                openBar()
-                            }
+                            haptics.selection()
+                            openBar()
                         }
                     },
-                    // Omit onDoubleTap when tapSliderBar is on so onTap fires immediately on release without waiting 300ms.
-                    onDoubleTap = if (CapturePalette.tapSliderBar) null else { _ ->
-                        if (!dragging) resetToAf()
+                    onDoubleTap = {
+                        if (!dragging) {
+                            resetToAf()
+                            SliderBar.close()
+                        }
                     },
                     onLongPress = {
-                        if (dragging) return@detectTapGestures
+                        if (dragging) return@detectTapsNoDoubleTapWait
+                        haptics.longPress()
                         if (latestMode == FocusMode.Af && state.capabilities.tapAfSupported) {
                             dispatch(SetFocusMode(FocusMode.AfLock))
                         }

@@ -517,11 +517,12 @@ class CaptureSheetAndGesturesTest {
         val caps = CaptureFixtures.baseline()
         compose.setContent {
             val ctx = LocalContext.current
+            DockLayout.useForTests(2)
             LandscapeLayoutSettings.load(ctx)
             LandscapeLayoutSettings.update(keepBottom)
             CaptureTheme {
                 Box(Modifier.width(400.dp).height(800.dp)) {
-                    PhysicalCaptureLayout(
+                    ClassicCaptureLayout(
                         state = CaptureUiState(
                             capabilities = caps,
                             captureLayout = layoutMode,
@@ -664,6 +665,7 @@ class CaptureSheetAndGesturesTest {
         var settingsOpened = 0
         val caps = CaptureFixtures.baseline()
         compose.setContent {
+            DockLayout.useForTests(2)
             CaptureTheme {
                 CaptureTopBar(
                     state = CaptureUiState(capabilities = caps, captureMode = mode),
@@ -674,14 +676,18 @@ class CaptureSheetAndGesturesTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_JPEG).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("file_Dng").performClick()
         compose.onNodeWithTag("topbar_photo_aspect").assertIsDisplayed()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_SELF_TIMER).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("topbar_timer_ThreeSeconds").performClick()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_WHITE_BALANCE).assertIsDisplayed().performClick()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_MONITOR).assertIsDisplayed().performClick()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_SETTINGS).assertIsDisplayed().performClick()
         compose.waitForIdle()
-        assertTrue(actions.contains(com.rawr.camera.architecture.CycleOutputFormat))
-        assertTrue(actions.contains(com.rawr.camera.architecture.CycleSelfTimer))
+        assertTrue(actions.contains(com.rawr.camera.architecture.SetOutputFormat(com.rawr.camera.model.CaptureOutputFormat.Dng)))
+        assertTrue(actions.contains(com.rawr.camera.architecture.SetCaptureSelfTimer(com.rawr.camera.settings.model.SelfTimer.ThreeSeconds)))
         assertTrue(actions.contains(com.rawr.camera.architecture.ToggleWhiteBalancePanel))
         assertTrue(actions.contains(com.rawr.camera.architecture.ToggleMonitorPanel))
         assertEquals(1, settingsOpened)
@@ -689,8 +695,12 @@ class CaptureSheetAndGesturesTest {
         mode = CaptureMode.Video
         compose.waitForIdle()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_RESOLUTION).assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithTag("video_res_HD1080").performClick()
         compose.onNodeWithTag("topbar_video_aspect").assertExists()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_FPS).assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithTag("video_fps_60").performClick()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_VIDEO_LOG).assertExists().performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("topbar_video_codec").assertExists()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_SELF_TIMER).assertExists()
@@ -698,8 +708,8 @@ class CaptureSheetAndGesturesTest {
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_MONITOR).assertIsDisplayed()
         compose.onNodeWithTag(CaptureTestTags.TOPBAR_SETTINGS).assertIsDisplayed()
         compose.waitForIdle()
-        assertTrue(actions.contains(com.rawr.camera.architecture.CycleVideoResolution))
-        assertTrue(actions.contains(com.rawr.camera.architecture.CycleVideoFps))
+        assertTrue(actions.contains(com.rawr.camera.architecture.SetVideoResolution(com.rawr.camera.video.VideoResolutionMode.HD1080)))
+        assertTrue(actions.contains(com.rawr.camera.architecture.SetVideoFps(60)))
         assertTrue(actions.contains(com.rawr.camera.architecture.ToggleVideoLog))
     }
 
